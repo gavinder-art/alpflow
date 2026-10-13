@@ -1,0 +1,559 @@
+/* Campaign Page Scoped Styles */
+.campaign-page-container {
+  .campaign-header {
+    border-bottom: 1px solid rgba(22, 22, 22, 0.08);
+  }
+
+  .campaign-user-badge {
+    .status-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #10b981;
+      box-shadow: 0 0 10px #10b981;
+    }
+
+    .user-email {
+      font-weight: 600;
+      font-size: 0.9rem;
+      color: #161616;
+    }
+  }
+
+  .campaign-form-title {
+    font-weight: 700;
+    font-size: 1rem;
+    color: #161616;
+  }
+
+  .campaign-field-label {
+    font-weight: 600;
+    letter-spacing: 0.5px;
+  }
+
+  .campaign-table-title {
+    font-weight: 700;
+    font-size: 1rem;
+    color: #161616;
+  }
+
+  .campaign-table {
+    color: #161616;
+
+    .table-header-row {
+      border-bottom: 2px solid rgba(22, 22, 22, 0.08);
+    }
+
+    .campaign-th {
+      font-weight: 600;
+      font-size: 0.75rem;
+      letter-spacing: 0.5px;
+    }
+
+    .table-data-row {
+      border-bottom: 1px solid rgba(22, 22, 22, 0.08);
+      cursor: pointer;
+      transition: background-color 0.2s ease;
+
+      &:hover {
+        background-color: rgba(255, 144, 19, 0.04) !important;
+
+        td {
+          background-color: rgba(255, 144, 19, 0.04) !important;
+        }
+      }
+    }
+
+    .campaign-name {
+      font-weight: 600;
+      color: #161616;
+
+      .edit-name-trigger-btn {
+        opacity: 0;
+        transition: opacity 0.2s ease;
+      }
+
+      &:hover {
+        .edit-name-trigger-btn {
+          opacity: 0.7;
+
+          &:hover {
+            opacity: 1;
+          }
+        }
+      }
+    }
+
+    .campaign-agent {
+      color: #4b5563;
+    }
+
+    .campaign-retries-badge {
+      border-radius: 20px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      background: rgba(255, 144, 19, 0.08);
+      color: #EE5C06;
+      cursor: pointer;
+      transition: all 0.2s ease;
+
+      &:hover {
+        background: rgba(255, 144, 19, 0.15) !important;
+        transform: scale(1.05);
+      }
+    }
+
+    .campaign-retries-disabled-badge {
+      border-radius: 20px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      background: rgba(107, 114, 128, 0.08);
+      color: #6b7280;
+      cursor: pointer;
+      transition: all 0.2s ease;
+
+      &:hover {
+        background: rgba(107, 114, 128, 0.15) !important;
+        transform: scale(1.05);
+      }
+    }
+  }
+
+  /* Premium Metric Cards styling matching Dashboard card effects */
+  .metric-card {
+    padding: 1.25rem 1.5rem;
+    position: relative;
+    overflow: hidden;
+    background: #ffffff;
+    border: 1px solid rgba(22, 22, 22, 0.06);
+    border-radius: 16px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.01);
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+
+    &:hover {
+      transform: translateY(-2px);
+    }
+
+    &::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      right: 0;
+      width: 90px;
+      height: 90px;
+      border-radius: 50%;
+      pointer-events: none;
+      transition: all 0.3s ease;
+    }
+
+    &.theme-light-orange {
+      &::before {
+        background: radial-gradient(circle, rgba(255, 144, 19, 0.08) 0%, rgba(255, 255, 255, 0) 70%);
+      }
+
+      &:hover {
+        border-color: rgba(255, 144, 19, 0.25);
+        box-shadow: 0 8px 24px rgba(255, 144, 19, 0.08);
+      }
+    }
+
+    &.theme-green {
+      &::before {
+        background: radial-gradient(circle, rgba(16, 185, 129, 0.08) 0%, rgba(255, 255, 255, 0) 70%);
+      }
+
+      &:hover {
+        border-color: rgba(16, 185, 129, 0.25);
+        box-shadow: 0 8px 24px rgba(16, 185, 129, 0.08);
+      }
+    }
+
+    &.theme-purple {
+      &::before {
+        background: radial-gradient(circle, rgba(139, 92, 246, 0.08) 0%, rgba(255, 255, 255, 0) 70%);
+      }
+
+      &:hover {
+        border-color: rgba(139, 92, 246, 0.25);
+        box-shadow: 0 8px 24px rgba(139, 92, 246, 0.08);
+      }
+    }
+
+    &.theme-cyan {
+      &::before {
+        background: radial-gradient(circle, rgba(6, 182, 212, 0.08) 0%, rgba(255, 255, 255, 0) 70%);
+      }
+
+      &:hover {
+        border-color: rgba(6, 182, 212, 0.25);
+        box-shadow: 0 8px 24px rgba(6, 182, 212, 0.08);
+      }
+    }
+
+    &.theme-amber {
+      &::before {
+        background: radial-gradient(circle, rgba(245, 158, 11, 0.08) 0%, rgba(255, 255, 255, 0) 70%);
+      }
+
+      &:hover {
+        border-color: rgba(245, 158, 11, 0.25);
+        box-shadow: 0 8px 24px rgba(245, 158, 11, 0.08);
+      }
+    }
+  }
+
+  /* Tabs switcher styling */
+  .campaign-tabs-container {
+    display: flex;
+    gap: 0.5rem;
+    border-bottom: 1px solid rgba(22, 22, 22, 0.08);
+    padding-bottom: 0px;
+    margin-bottom: 1.5rem;
+
+    .campaign-tab-btn {
+      display: inline-flex;
+      align-items: center;
+      background: transparent;
+      border: none;
+      font-weight: 700;
+      font-size: 0.9rem;
+      color: #6b7280;
+      position: relative;
+      padding: 0.65rem 1rem;
+      cursor: pointer;
+      transition: color 0.2s ease;
+
+      .tab-icon {
+        color: #9ca3af;
+        transition: color 0.2s ease;
+      }
+
+      &:hover {
+        color: #161616;
+
+        .tab-icon {
+          color: #4b5563;
+        }
+      }
+
+      &.active {
+        color: #EE5C06;
+
+        .tab-icon {
+          color: #EE5C06;
+        }
+
+        &::after {
+          content: '';
+          position: absolute;
+          bottom: -1px;
+          left: 0;
+          width: 100%;
+          height: 2px;
+          background: #EE5C06;
+          border-radius: 2px;
+        }
+      }
+    }
+  }
+
+  /* Custom toggle switches for chart line/bar type selection */
+  .chart-toggle-pill {
+    display: inline-flex;
+    background: rgba(22, 22, 22, 0.04);
+    padding: 3px;
+    border-radius: 30px;
+    border: 1px solid rgba(22, 22, 22, 0.04);
+
+    .toggle-btn {
+      padding: 4px 14px;
+      font-size: 0.775rem;
+      font-weight: 700;
+      border-radius: 20px;
+      border: none;
+      background: transparent;
+      color: #4b5563;
+      transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+      cursor: pointer;
+
+      &:hover {
+        color: #161616;
+      }
+
+      &.active {
+        background: #ffffff;
+        color: #EE5C06;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05);
+      }
+    }
+  }
+
+  /* Theme color overrides for card hover highlights */
+  .metric-card {
+    &.theme-cyan:hover {
+      border-color: rgba(6, 182, 212, 0.25);
+      box-shadow: 0 8px 24px rgba(6, 182, 212, 0.08);
+    }
+
+    &.theme-light-orange:hover {
+      border-color: rgba(255, 144, 19, 0.25);
+      box-shadow: 0 8px 24px rgba(255, 144, 19, 0.08);
+    }
+
+    &.theme-amber:hover {
+      border-color: rgba(245, 158, 11, 0.25);
+      box-shadow: 0 8px 24px rgba(245, 158, 11, 0.08);
+    }
+  }
+
+  /* New Compact Analytics Dashboard Styles */
+  .analytics-dashboard-grid {
+    .glass-panel {
+      background: #ffffff;
+      border: 1px solid rgba(22, 22, 22, 0.05);
+      border-radius: 16px;
+      transition: all 0.3s ease;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.01);
+      
+      &:hover {
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.02);
+      }
+    }
+  }
+
+  .kpi-trend-badge {
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: 6px;
+    vertical-align: middle;
+    
+    &.trend-up {
+      background: rgba(16, 185, 129, 0.08);
+      color: #10b981;
+    }
+    &.trend-down {
+      background: rgba(239, 68, 68, 0.08);
+      color: #ef4444;
+    }
+    &.trend-neutral {
+      background: rgba(107, 114, 128, 0.08);
+      color: #6b7280;
+    }
+  }
+
+  .agent-leaderboard-table {
+    margin-bottom: 0;
+    font-size: 0.8rem;
+
+    th {
+      font-weight: 700;
+      text-transform: uppercase;
+      font-size: 0.65rem;
+      letter-spacing: 0.5px;
+      color: #6b7280;
+      border-bottom: 2px solid rgba(22, 22, 22, 0.04);
+      padding: 0.65rem 0.5rem;
+    }
+
+    td {
+      padding: 0.65rem 0.5rem;
+      vertical-align: middle;
+      border-bottom: 1px solid rgba(22, 22, 22, 0.03);
+      color: #161616;
+    }
+
+    tbody tr {
+      cursor: pointer;
+      transition: all 0.2s ease;
+
+      &:hover {
+        background-color: rgba(255, 144, 19, 0.03);
+      }
+
+      &.active-agent-row {
+        background-color: rgba(255, 144, 19, 0.06) !important;
+        td {
+          font-weight: 600;
+        }
+      }
+    }
+
+    .agent-avatar-circle {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #EE5C06 0%, #ffbe76 100%);
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 0.7rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-transform: uppercase;
+      flex-shrink: 0;
+    }
+  }
+
+  .main-chart-tab-pills {
+    display: inline-flex;
+    background: rgba(22, 22, 22, 0.03);
+    padding: 2px;
+    border-radius: 8px;
+    border: 1px solid rgba(22, 22, 22, 0.03);
+
+    button {
+      padding: 4px 12px;
+      font-size: 0.775rem;
+      font-weight: 600;
+      border-radius: 6px;
+      border: none;
+      background: transparent;
+      color: #4b5563;
+      transition: all 0.2s ease;
+      cursor: pointer;
+
+      &:hover {
+        color: #161616;
+      }
+
+      &.active {
+        background: #ffffff;
+        color: #EE5C06;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+      }
+    }
+  }
+
+  .active-filter-badge {
+    display: inline-flex;
+    align-items: center;
+    background: rgba(255, 144, 19, 0.08);
+    color: #EE5C06;
+    font-size: 0.725rem;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 20px;
+    border: 1px solid rgba(255, 144, 19, 0.15);
+    gap: 6px;
+
+    .clear-filter-x {
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      width: 14px;
+      height: 14px;
+      background: rgba(255, 144, 19, 0.15);
+      color: #EE5C06;
+      font-weight: 800;
+      font-size: 9px;
+      line-height: 1;
+      transition: all 0.2s ease;
+
+      &:hover {
+        background: #EE5C06;
+        color: #ffffff;
+      }
+    }
+  }
+}
+
+/* Campaign Retries Compact Professional Popover */
+.campaign-retry-popover {
+  --bs-popover-border-color: rgba(22, 22, 22, 0.08);
+  --bs-popover-border-radius: 8px;
+  --bs-popover-box-shadow: 0 4px 18px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.03);
+  --bs-popover-body-padding-x: 0;
+  --bs-popover-body-padding-y: 0;
+  border: 1px solid rgba(22, 22, 22, 0.08) !important;
+  border-radius: 8px !important;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.03) !important;
+  background: #ffffff !important;
+  min-width: 250px !important;
+  max-width: 290px !important;
+  z-index: 1070;
+  font-family: var(--font-sans, 'Inter', sans-serif);
+
+  .popover-arrow::before {
+    border-top-color: rgba(22, 22, 22, 0.08) !important;
+    border-bottom-color: rgba(22, 22, 22, 0.08) !important;
+  }
+
+  .popover-arrow::after {
+    border-top-color: #ffffff !important;
+    border-bottom-color: #ffffff !important;
+  }
+
+  .campaign-retry-popover-card {
+    background: #ffffff;
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+
+  .popover-header-compact {
+    padding-bottom: 6px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+
+    .popover-title-text {
+      font-size: 0.7rem;
+      font-weight: 700;
+      color: #6b7280;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .popover-count-text {
+      font-size: 0.68rem;
+      font-weight: 600;
+      color: #EE5C06;
+      background: rgba(238, 92, 6, 0.08);
+      padding: 1px 6px;
+      border-radius: 10px;
+    }
+  }
+
+  .popover-rows-compact {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .compact-retry-row {
+    padding: 3px 6px;
+    border-radius: 5px;
+    font-size: 0.74rem;
+    line-height: 1.35;
+    transition: background-color 0.12s ease;
+
+    &:hover {
+      background-color: #F9FAFB;
+    }
+
+    .compact-step-tag {
+      font-size: 0.68rem;
+      font-weight: 700;
+      color: #EE5C06;
+      min-width: 18px;
+    }
+
+    .compact-delay-text {
+      font-weight: 600;
+      color: #1f2937;
+    }
+
+    .compact-time-text {
+      font-size: 0.69rem;
+      color: #6b7280;
+      white-space: nowrap;
+      margin-left: auto;
+      padding-left: 10px;
+    }
+  }
+}

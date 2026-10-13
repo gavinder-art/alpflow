@@ -1,0 +1,40 @@
+name: Deploy to Staging
+
+on:
+  push:
+    branches:
+      - staging
+
+jobs:
+  deploy:
+    name: Deploy Staging Application
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Deploy to Staging EC2
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.STAGING_EC2_HOST || secrets.EC2_HOST }}
+          username: ${{ secrets.STAGING_EC2_USERNAME || secrets.EC2_USERNAME }}
+          key: ${{ secrets.STAGING_EC2_SSH_KEY || secrets.EC2_SSH_KEY }}
+          port: 22
+          command_timeout: 20m
+          script: |
+            echo "========================================="
+            echo "🚀 Starting Staging Deployment (AUTOMATIC)"
+            echo "========================================="
+            cd /home/ubuntu/codebase/alpever-staging
+            if [ "$(pwd)" != "/home/ubuntu/codebase/alpever-staging" ]; then
+              echo "❌ ERROR: Wrong directory!"
+              exit 1
+            fi
+            echo "📥 Fetching latest code from origin/staging..."
+            git fetch origin staging
+            echo "🧹 Resetting local changes in staging repository..."
+            git checkout -f staging
+            git reset --hard origin/staging
+            echo "🚀 Executing deploy-staging.sh..."
+            bash ./deploy-staging.sh

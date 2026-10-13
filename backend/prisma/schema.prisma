@@ -1,0 +1,296 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "windows"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                         String      @id @default(uuid())
+  email                      String      @unique
+  password                   String
+  role                       String      @default("USER")
+  org_id                     String?
+  created_date               DateTime    @default(now())
+  updated_date               DateTime    @default(now()) @updatedAt
+  is_deleted                 Boolean     @default(false)
+  proxy_tenant_id            String?
+  proxy_api_key              String?
+  webhook_url                String?
+  webhook_secret             String?
+  webhook_token_url          String?
+  webhook_security_mechanism String?     @default("HMAC")
+  name                       String?
+  phone                      String?
+  lastLogin                  DateTime?
+  updatedAt                  DateTime?
+  callAgents                 CallAgent[]
+  campaigns                  Campaign[]  @relation("UserCampaigns")
+  org                        Org?        @relation(fields: [org_id], references: [id])
+  walletTransactions         WalletTransaction[] @relation("UserWalletTransactions")
+  notificationRecipients     NotificationRecipient[]
+  workflows                  Workflow[]
+}
+
+model Org {
+  id              String        @id @default(uuid())
+  name            String        @unique
+  organization_id String?
+  created_date    DateTime      @default(now())
+  updated_date    DateTime      @default(now()) @updatedAt
+  is_deleted      Boolean       @default(false)
+  oem             Oem?          @relation(fields: [organization_id], references: [id])
+  users           User[]
+  ratePerMinute   Float         @default(0.0)
+  expiryDate      DateTime?
+  walletBalance   Float         @default(0.0)
+}
+
+model Oem {
+  id           String   @id @default(uuid())
+  name         String   @unique
+  created_date DateTime @default(now())
+  updated_date DateTime @default(now()) @updatedAt
+  is_deleted   Boolean  @default(false)
+  orgs         Org[]
+
+  @@map("Organization")
+}
+
+model Campaign {
+  id                  String     @id @default(uuid())
+  org_id              String?
+  name                String
+  agent_id            String?
+  status              String     @default("Running")
+  retry_enabled       Boolean    @default(false)
+  retry_max           Int        @default(3)
+  retry_intervals     Json       @default("[]")
+  calls_made          Int        @default(0)
+  calls_connected     Int        @default(0)
+  calls_not_connected Int        @default(0)
+  total_contacts      Int        @default(0)
+  is_api              Boolean    @default(false)
+  webhookTargetUrl    String?
+  agent_locked        Boolean    @default(false)
+  created_date        DateTime   @default(now())
+  updated_date        DateTime   @default(now()) @updatedAt
+  is_deleted          Boolean    @default(false)
+  summary_email_sent  Boolean    @default(false)
+  user_id             String?
+  workflow_enabled    Boolean    @default(false)
+  workflow_id         String?
+  agent               CallAgent? @relation(fields: [agent_id], references: [id])
+  workflow            Workflow?  @relation(fields: [workflow_id], references: [id])
+  user                User?      @relation("UserCampaigns", fields: [user_id], references: [id])
+  contacts            Contact[]
+  contactWorkflowStates ContactWorkflowState[]
+
+  @@index([org_id])
+  @@index([workflow_id])
+  @@index([user_id])
+  @@index([created_date])
+}
+
+model CallAgent {
+  id                String        @id @default(uuid())
+  org_id            String?
+  description       String?
+  agent_name        String
+  provider          String
+  workflow_id       String?
+  api_key           String?
+  proxy_workflow_id String?
+  parameters         Json          @default("[]")
+  goal_key           String?
+  goal_value         String?
+  source             String?
+  user_id            String?
+  system_instruction String?
+  first_message      String?
+  language           String?       @default("Hindi")
+  voice              String?       @default("meera")
+  calling_method     String?       @default("traditional")
+  deliverables       Json?         @default("[]")
+  created_at         DateTime      @default(now())
+  updated_at         DateTime      @default(now()) @updatedAt
+  is_deleted         Boolean       @default(false)
+  user               User?         @relation(fields: [user_id], references: [id])
+  callHistories      CallHistory[]
+  campaigns          Campaign[]
+
+  @@map("CallAgents")
+}
+
+model Contact {
+  id                 String    @id @default(uuid())
+  org_id             String?
+  campaign_id        String
+  name               String
+  number             String
+  additional_context Json?
+  status             String    @default("NOT_YET_CALLED")
+  attempts           Int       @default(0)
+  next_attempt_at    DateTime?
+  created_date       DateTime  @default(now())
+  updated_date       DateTime  @default(now()) @updatedAt
+  is_deleted         Boolean   @default(false)
+  is_called          Boolean   @default(false)
+  campaign           Campaign  @relation(fields: [campaign_id], references: [id])
+  workflowState      ContactWorkflowState?
+
+  @@index([campaign_id, number])
+  @@index([next_attempt_at])
+  @@index([org_id])
+  @@index([campaign_id, is_deleted])
+  @@index([campaign_id, status])
+}
+
+model CallHistory {
+  id                         String         @id @default(uuid())
+  org_id                     String?
+  call_id                    String
+  provider_call_id           String?
+  campaign_id                String?
+  agent_id                   String?
+  contact_number             String
+  contact_id                 String?        @default(uuid())
+  status                     String?
+  start_date                 DateTime?
+  end_date                   DateTime?
+  duration                   Int?
+  transcript                 String?
+  recording_url              String?
+  voice_call_summary_default String?
+  meaningful_conversation    Boolean?
+  conversation_tone          String?
+  call_end_reason            CallEndReason?
+  extracted_entities         Json?
+  created_date               DateTime       @default(now())
+  agent                      CallAgent?     @relation(fields: [agent_id], references: [id])
+
+  @@index([org_id, created_date])
+  @@index([call_id])
+  @@index([provider_call_id])
+  @@index([campaign_id])
+  @@index([agent_id])
+  @@index([status])
+  @@index([created_date])
+  @@index([campaign_id, created_date])
+  @@index([status, created_date])
+  @@index([call_end_reason])
+}
+
+model WorkerErrorLog {
+  id            String   @id @default(uuid())
+  org_id        String?
+  campaign_id   String?
+  job_id        String?
+  worker_type   String
+  error_message String
+  error_stack   String?
+  context       Json?
+  created_at    DateTime @default(now())
+}
+
+model WalletTransaction {
+  id                 String   @id @default(uuid())
+  userId             String
+  amount             Float
+  type               String // ADD, TRANSFER, DEDUCTION, REFUND
+  walletAmountBefore Float
+  walletAmountAfter  Float
+  remarks            String?
+  referenceId        String?
+  createdBy          String?
+  createdAt          DateTime @default(now())
+  user               User     @relation("UserWalletTransactions", fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([createdAt])
+  @@index([type])
+  @@index([referenceId])
+  @@index([userId, createdAt])
+  @@map("WalletTransactions")
+}
+
+enum CallEndReason {
+  CUSTOMER_HANGUP
+  INTERNAL_ERROR
+  AI_END_CALL
+  AI_VOICEMAIL
+  AI_TRANSFER
+  SILENCE_TIMEOUT
+  MAX_DURATION
+}
+
+model NotificationRecipient {
+  id          String   @id @default(uuid())
+  user_id     String
+  name        String?
+  designation String?
+  email       String?
+  phone       String?
+  active      Boolean  @default(true)
+  created_at  DateTime @default(now())
+  updated_at  DateTime @default(now()) @updatedAt
+  user        User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@map("NotificationRecipients")
+}
+
+model Workflow {
+  id                    String                 @id @default(uuid())
+  org_id                String?
+  user_id               String?
+  name                  String
+  description           String?
+  status                String                 @default("DRAFT") // DRAFT, ACTIVE, INACTIVE
+  nodes                 Json                   @default("[]")
+  edges                 Json                   @default("[]")
+  definition            Json?                  // Structured steps, conditions, step retries
+  created_at            DateTime               @default(now())
+  updated_at            DateTime               @default(now()) @updatedAt
+  is_deleted            Boolean                @default(false)
+  user                  User?                  @relation(fields: [user_id], references: [id])
+  campaigns             Campaign[]
+  contactWorkflowStates ContactWorkflowState[]
+
+  @@index([org_id])
+  @@index([user_id])
+  @@map("Workflows")
+}
+
+model ContactWorkflowState {
+  id                String    @id @default(uuid())
+  org_id            String?
+  campaign_id       String
+  contact_id        String    @unique
+  workflow_id       String
+  current_step_id   String?
+  current_agent_id  String?
+  current_branch_id String?
+  attempt_count     Int       @default(0)
+  step_attempts     Int       @default(0)
+  next_attempt_at   DateTime?
+  status            String    @default("IN_PROGRESS") // IN_PROGRESS, SUCCESS, FAILED, COMPLETED
+  final_outcome     String?
+  execution_history Json      @default("[]")
+  created_at        DateTime  @default(now())
+  updated_at        DateTime  @default(now()) @updatedAt
+  campaign          Campaign  @relation(fields: [campaign_id], references: [id], onDelete: Cascade)
+  contact           Contact   @relation(fields: [contact_id], references: [id], onDelete: Cascade)
+  workflow          Workflow  @relation(fields: [workflow_id], references: [id])
+
+  @@index([campaign_id])
+  @@index([workflow_id])
+  @@index([org_id])
+  @@index([status])
+  @@index([next_attempt_at])
+  @@map("ContactWorkflowStates")
+}
+

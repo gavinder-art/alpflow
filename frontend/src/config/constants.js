@@ -1,0 +1,16 @@
+export const CAMPAIGN_STATUS = {
+  RUNNING: 'Running',
+  PAUSED: 'Paused',
+  COMPLETED: 'Completed',
+  STOPPED: 'Stopped'
+};
+
+export const CALL_STATUS = {
+  INITIATED: 'INITIATED',
+  CANCELED: 'CANCELED',
+  CONNECTED: 'CONNECTED',
+  BUSY: 'BUSY',
+  NO_ANSWER: 'NO_ANSWER',
+  FAILED: 'FAILED',
+  FAILED_DND: 'FAILED_DND'
+};

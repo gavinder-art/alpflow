@@ -1,0 +1,779 @@
+
+const { Worker } = require('./_queue');
+const prisma = require('../config/prisma');
+const { CALL_STATUS, CAMPAIGN_STATUS } = require('../config/constants');
+const { triggerCampaignSummaryEmail } = require('../services/emailSummary.service');
+const { triggerCampaignSummaryWhatsApp } = require('../services/whatsappNotification.service');
+const { checkAndUpdateCampaignStatus } = require('../utils/campaignHelper');
+const { parseISTDate } = require('../utils/dateHelper');
+const { adjustToCallingWindow } = require('../utils/callingWindow');
+
+async function deductCallCredits(userId, durationInSeconds, callId) {
+  if (!userId || durationInSeconds <= 0) return;
+  try {
+    await prisma.$transaction(async (tx) => {
+      // 1. Idempotency Check: check if deduction transaction already exists for this callId
+      const existingTx = await tx.walletTransaction.findFirst({
+        where: {
+          referenceId: callId,
+          type: 'DEDUCTION'
+        }
+      });
+      if (existingTx) {
+        console.log(`[Wallet] Call ${callId} already billed. Skipping duplicate deduction.`);
+        return;
+      }
+
+      // 2. Retrieve user
+      const user = await tx.user.findUnique({
+        where: { id: userId }
+      });
+      if (!user) return;
+
+      // Find ORG Admin (the actual wallet owner)
+      let walletOwner = user;
+      if (user.org_id) {
+        const orgAdmin = await tx.user.findFirst({
+          where: {
+            org_id: user.org_id,
+            role: 'ADMIN',
+            is_deleted: false
+          },
+          orderBy: {
+            created_date: 'asc'
+          }
+        });
+        if (orgAdmin) {
+          walletOwner = orgAdmin;
+        }
+      }
+
+      // 3. Resolve effective ratePerMinute & deduct from Org wallet if applicable
+      let rate = 0;
+      let orgObj = null;
+      if (user.org_id) {
+        orgObj = await tx.org.findUnique({
+          where: { id: user.org_id }
+        });
+        if (orgObj) {
+          rate = orgObj.ratePerMinute || 0;
+        }
+      }
+
+      const chargedMinutes = Math.ceil(durationInSeconds / 60);
+      const deductionAmount = chargedMinutes * rate;
+      if (deductionAmount <= 0) return;
+
+      if (orgObj) {
+        // 4. Update ORG's walletBalance
+        const updatedOrg = await tx.org.update({
+          where: { id: orgObj.id },
+          data: {
+            walletBalance: { decrement: deductionAmount }
+          }
+        });
+
+        // 5. Create WalletTransaction under Admin userId
+        await tx.walletTransaction.create({
+          data: {
+            userId: walletOwner.id,
+            amount: -deductionAmount,
+            type: 'DEDUCTION',
+            walletAmountBefore: orgObj.walletBalance,
+            walletAmountAfter: updatedOrg.walletBalance,
+            remarks: `Dealer: ${user.name || user.email}`,
+            referenceId: callId,
+            createdBy: 'SYSTEM'
+          }
+        });
+
+        console.log(`[Wallet] Successfully deducted ₹${deductionAmount.toFixed(4)} from ORG ${orgObj.name} wallet balance (Call ID: ${callId})`);
+      }
+    });
+  } catch (err) {
+    console.error(`[Wallet Error] Failed to deduct call credits for call ${callId}:`, err.message);
+  }
+}
+
+function getIntervalInSeconds(intervalObj) {
+  if (!intervalObj || typeof intervalObj !== 'object') return 86400; // fallback to 1 day
+  const { type, value } = intervalObj;
+  const numValue = Number(value);
+  if (isNaN(numValue)) return 86400;
+
+  switch (String(type).toUpperCase()) {
+    case 'MIN':
+    case 'MINUTE':
+    case 'MINUTES':
+      return numValue * 60;
+    case 'HOUR':
+    case 'HOURS':
+      return numValue * 3600;
+    case 'DAY':
+    case 'DAYS':
+    default:
+      return numValue * 86400;
+  }
+}
+
+
+
+async function processWebhookJob(jobData, jobId = null) {
+  let data = jobData;
+  let currentJobId = jobId;
+
+  // Normalize Vistara AI webhook payload
+  const isVistara = Boolean(jobData?.event?.startsWith('call.') || jobData?.data?.callId || jobData?.callId);
+  if (isVistara) {
+    const vData = jobData.data || jobData;
+    const vMeta = vData.metadata || {};
+    const statusRaw = String(vData.status || '').toLowerCase();
+    let normalizedCallStatus = 'FAILED';
+    if (jobData.event === 'call.completed' || statusRaw === 'completed') {
+      normalizedCallStatus = 'ANSWERED';
+    } else if (statusRaw === 'busy') {
+      normalizedCallStatus = 'BUSY';
+    } else if (statusRaw === 'no-answer' || statusRaw === 'no_answer') {
+      normalizedCallStatus = 'NO_ANSWER';
+    } else if (statusRaw === 'cancelled' || statusRaw === 'canceled') {
+      normalizedCallStatus = 'CANCELLED';
+    }
+
+    let transcriptStr = null;
+    if (Array.isArray(vData.transcript)) {
+      transcriptStr = vData.transcript.map(t => `${t.role === 'agent' ? 'Priya' : (vData.name || 'Customer')}: ${t.content}`).join('\n');
+    } else if (typeof vData.transcript === 'string') {
+      transcriptStr = vData.transcript;
+    }
+
+    data = {
+      event_type: 'CC_VOICE_CALL_COMPLETE',
+      call_id: vData.callId || vData.call_id,
+      provider_call_id: vData.callId || vData.call_id,
+      call_status: normalizedCallStatus,
+      call_duration: vData.duration !== undefined ? vData.duration : 0,
+      recording_url: vData.recordingUrl || vData.recording_url || null,
+      voice_call_summary_default: vData.summary || null,
+      transcript: transcriptStr,
+      customer_mobile: vData.phone || vMeta.customer_mobile || vMeta.mobile_number,
+      customer_name: vData.name || vMeta.customer_name,
+      campaign_id: vMeta.campaign_id || null,
+      contact_id: vMeta.contact_id || null,
+      org_id: vMeta.org_id || null,
+      app_call_id: vMeta.app_call_id || null,
+      meaningful_conversation: vData.sentiment === 'positive' || (vData.answers && Object.keys(vData.answers).length > 0) || (Number(vData.duration) > 25),
+      answers: vData.answers || {},
+      sentiment: vData.sentiment || null,
+      ...(vData.answers || {})
+    };
+  } else if (jobData && typeof jobData === 'object' && jobData.data && (jobData.id || jobData.name)) {
+    data = jobData.data;
+    if (jobData.id) currentJobId = jobId || jobData.id;
+  }
+
+  const callId = data?.call_id || data?.provider_call_id;
+
+  // Robust orgId resolution if missing in payload
+  let orgIdResolved = data?.org_id;
+  if (!orgIdResolved && data) {
+    if (callId) {
+      const existingCall = await prisma.callHistory.findFirst({
+        where: {
+          OR: [
+            { provider_call_id: callId },
+            { call_id: callId }
+          ]
+        }
+      });
+      if (existingCall) {
+        orgIdResolved = existingCall.org_id;
+      }
+    }
+    const tenantId = data.tenant_id || data.userId;
+    if (!orgIdResolved && tenantId) {
+      const userObj = await prisma.user.findFirst({
+        where: {
+          OR: [
+            { email: tenantId },
+            { id: tenantId }
+          ]
+        }
+      });
+      if (userObj) {
+        orgIdResolved = userObj.org_id;
+      }
+    }
+    if (orgIdResolved) {
+      data.org_id = orgIdResolved;
+    }
+  }
+
+  let parsedSlot = null;
+  let parsedVk = null;
+  let parsedCallback = null;
+  let appointmentBooked = null;
+
+  try {
+    // Resolve exact campaign ID dynamically from payload, CallHistory, contact, or agent workflow
+    let resolvedCampaignId = data?.campaign_id || data?.campaignId || null;
+
+    let existing = null;
+    if (callId) {
+      existing = await prisma.callHistory.findFirst({
+        where: {
+          OR: [
+            { provider_call_id: callId },
+            { call_id: callId }
+          ]
+        }
+      });
+      if (existing && !resolvedCampaignId) {
+        resolvedCampaignId = existing.campaign_id;
+      }
+    }
+
+    const contactNumber = String(data?.customer_mobile || data?.phone_number || '').replace(/\D/g, '').slice(-10);
+
+    if (!existing && contactNumber) {
+      // Robust Fallback: check if we have a recently initiated call history for this phone number that has a random call_id
+      existing = await prisma.callHistory.findFirst({
+        where: {
+          ...(data?.org_id ? { org_id: data.org_id } : {}),
+          contact_number: contactNumber,
+          status: CALL_STATUS.INITIATED
+        },
+        orderBy: { created_date: 'desc' }
+      });
+
+      if (existing) {
+        console.log(`[Webhook Worker] Matching fallback: updating provider_call_id for existing record from ${existing.provider_call_id} to ${callId}`);
+        existing = await prisma.callHistory.update({
+          where: { id: existing.id },
+          data: { provider_call_id: callId }
+        });
+        if (!resolvedCampaignId) {
+          resolvedCampaignId = existing.campaign_id;
+        }
+        if (existing.org_id && !data.org_id) {
+          data.org_id = existing.org_id;
+        }
+      }
+    }
+
+    if (!resolvedCampaignId && contactNumber) {
+      const contactMatch = await prisma.contact.findFirst({
+        where: {
+          ...(data?.org_id ? { org_id: data.org_id } : {}),
+          number: contactNumber,
+          is_deleted: false
+        },
+        orderBy: { created_date: 'desc' }
+      });
+      if (contactMatch) {
+        resolvedCampaignId = contactMatch.campaign_id;
+      }
+    }
+
+    const workflowIdInPayload = data?.workflow_id || data?.workflowId;
+    if (!resolvedCampaignId && workflowIdInPayload && data?.org_id) {
+      const campaignByWorkflow = await prisma.campaign.findFirst({
+        where: {
+          org_id: data.org_id,
+          is_deleted: false,
+          agent: {
+            OR: [
+              { proxy_workflow_id: workflowIdInPayload },
+              { workflow_id: workflowIdInPayload }
+            ]
+          }
+        }
+      });
+      if (campaignByWorkflow) {
+        resolvedCampaignId = campaignByWorkflow.id;
+      }
+    }
+
+    if (!resolvedCampaignId && data?.org_id) {
+      const defaultApiCampaign = await prisma.campaign.findFirst({
+        where: {
+          org_id: data.org_id,
+          is_api: true,
+          is_deleted: false
+        }
+      });
+      if (defaultApiCampaign) {
+        resolvedCampaignId = defaultApiCampaign.id;
+      }
+    }
+
+    if (data?.event_type === "CC_VOICE_CALL_INITIATED") {
+      let orgId = data.org_id;
+
+      if (existing) {
+        console.log(`[Webhook Worker] CallHistory already exists for call_id ${callId} under campaign ${existing.campaign_id}. Proceeding to forward.`);
+      } else {
+        if (!orgId && resolvedCampaignId) {
+          const targetCamp = await prisma.campaign.findUnique({ where: { id: resolvedCampaignId } });
+          if (targetCamp) orgId = targetCamp.org_id;
+        }
+
+        if (!resolvedCampaignId) {
+          console.error('[Webhook Worker] Campaign ID could not be resolved for CC_VOICE_CALL_INITIATED event payload.');
+        } else {
+          const targetCampaign = await prisma.campaign.findUnique({
+            where: { id: resolvedCampaignId }
+          });
+
+          if (!targetCampaign) {
+            console.error(`[Webhook Worker] Resolved campaign ${resolvedCampaignId} not found in database.`);
+          } else {
+            const contactName = data.customer_name || 'Customer';
+
+            let contact = await prisma.contact.findFirst({
+              where: {
+                campaign_id: targetCampaign.id,
+                number: contactNumber,
+                is_deleted: false
+              }
+            });
+
+            let isNewContact = false;
+            if (!contact) {
+              const additionalContext = {};
+              const fieldsToExtract = ['vehicle_number', 'service_due_date', 'city', 'dealership_name', 'vehicle_model', 'service_type'];
+              fieldsToExtract.forEach(field => {
+                if (data[field] !== undefined && data[field] !== null && data[field] !== '') {
+                  additionalContext[field] = data[field];
+                }
+              });
+
+              contact = await prisma.contact.create({
+                data: {
+                  org_id: orgId || targetCampaign.org_id,
+                  campaign_id: targetCampaign.id,
+                  name: contactName,
+                  number: contactNumber,
+                  additional_context: additionalContext,
+                  is_called: true
+                }
+              });
+              isNewContact = true;
+            } else {
+              contact = await prisma.contact.update({
+                where: { id: contact.id },
+                data: { is_called: true }
+              });
+            }
+
+            await prisma.campaign.update({
+              where: { id: targetCampaign.id },
+              data: {
+                calls_made: { increment: 1 },
+                ...(isNewContact ? { total_contacts: { increment: 1 } } : {})
+              }
+            });
+
+            existing = await prisma.callHistory.create({
+              data: {
+                org_id: orgId || targetCampaign.org_id,
+                call_id: contact.id || callId,
+                provider_call_id: callId,
+                campaign_id: targetCampaign.id,
+                agent_id: targetCampaign.agent_id,
+                contact_number: contactNumber,
+                contact_id: contact.id,
+                status: CALL_STATUS.INITIATED,
+                created_date: new Date()
+              }
+            });
+
+            console.log(`[Webhook Worker] Successfully created CallHistory & Contact for CC_VOICE_CALL_INITIATED for call_id ${callId} (Campaign: ${targetCampaign.id})`);
+          }
+        }
+      }
+    }
+
+    let dbFields = {}
+
+    if (data?.event_type === "CC_VOICE_CALL_COMPLETE") {
+      const rawStatus = data.call_status;
+      let targetStatus = CALL_STATUS.FAILED;
+      if (rawStatus) {
+        const statusUpper = rawStatus.toUpperCase().replace(/[\s-]/g, '_');
+        if (statusUpper === 'ANSWERED' || statusUpper === 'COMPLETED') {
+          targetStatus = CALL_STATUS.CONNECTED;
+        } else if (statusUpper === 'BUSY') {
+          targetStatus = CALL_STATUS.BUSY;
+        } else if (statusUpper === 'NO_ANSWER') {
+          targetStatus = CALL_STATUS.NO_ANSWER;
+        } else if (statusUpper === 'CANCELED' || statusUpper === 'CANCELLED') {
+          targetStatus = CALL_STATUS.CANCELED;
+        } else if (statusUpper === 'FAILED_DND' || statusUpper === 'DND') {
+          targetStatus = CALL_STATUS.FAILED_DND;
+        } else if (statusUpper === 'FAILED') {
+          targetStatus = CALL_STATUS.FAILED;
+        } else {
+          targetStatus = statusUpper;
+        }
+      }
+
+      const rawDuration = data.call_duration !== undefined ? data.call_duration : (data.duration_seconds !== undefined ? data.duration_seconds : (data.duration !== undefined ? data.duration : 0));
+      const duration = rawDuration !== undefined ? Math.round(Number(rawDuration)) : 0;
+
+      const parseSafeDate = (val) => {
+        return parseISTDate(val);
+      };
+
+      const rawSlot = data.service_slot_booked_at;
+      if (rawSlot && typeof rawSlot === 'string' && !rawSlot.toLowerCase().includes('not booked')) {
+        parsedSlot = parseSafeDate(rawSlot);
+      } else if (rawSlot instanceof Date) {
+        parsedSlot = rawSlot;
+      }
+
+      const rawVk = data.vehicle_kilometers_travelled !== undefined ? data.vehicle_kilometers_travelled : data.vehicle_kilometers;
+      if (rawVk !== null && rawVk !== undefined) {
+        if (typeof rawVk === 'string' && rawVk.toLowerCase().includes('not mentioned')) {
+          parsedVk = 0;
+        } else {
+          const num = Number(rawVk);
+          parsedVk = isNaN(num) ? 0 : num;
+        }
+      }
+
+      const rawCallback = data['callback_date_&_time'] || data.callback_date_time || data.callback_date || data.callback_datetime || data.callback_time || data['Callback Date Time'] || data['callback date time'];
+      if (rawCallback && typeof rawCallback === 'string' && !rawCallback.toUpperCase().includes('TIME_NOT_SPECIFIED') && !rawCallback.toLowerCase().includes('not specified') && rawCallback !== '') {
+        parsedCallback = parseSafeDate(rawCallback);
+      } else if (rawCallback instanceof Date) {
+        parsedCallback = rawCallback;
+      }
+
+      const apptStatus = data.appointment_status;
+      appointmentBooked = data.appointment_booked !== undefined ? data.appointment_booked : null;
+      if (apptStatus && typeof apptStatus === 'string') {
+        if (apptStatus.toLowerCase() === 'yes') {
+          appointmentBooked = true;
+        } else if (apptStatus.toLowerCase() === 'no') {
+          appointmentBooked = false;
+        }
+      }
+
+      let parsedMeaningful = null;
+      if (data.meaningful_conversation !== undefined && data.meaningful_conversation !== null) {
+        parsedMeaningful = (data.meaningful_conversation === 'true' || data.meaningful_conversation === true) ? true : ((data.meaningful_conversation === 'false' || data.meaningful_conversation === false) ? false : null);
+      }
+      const coreKeys = [
+        'event_id', 'event_type', 'call_id', 'call_status', 'call_duration',
+        'phone_number', 'started_at', 'ended_at', 'recording_url', 'transcript',
+        'org_id', 'duration_seconds', 'duration', 'recording_file',
+        'start_date_time', 'end_date_time', 'disconnected_by', 'call_end_reason',
+        'voice_call_summary_default', 'meaningful_conversation', 'conversation_tone'
+      ];
+
+      const extractedEntities = {};
+      for (const [key, value] of Object.entries(data)) {
+        if (!coreKeys.includes(key)) {
+          extractedEntities[key] = value;
+        }
+      }
+
+      const validCallEndReasons = [
+        'CUSTOMER_HANGUP',
+        'INTERNAL_ERROR',
+        'AI_END_CALL',
+        'AI_VOICEMAIL',
+        'AI_TRANSFER',
+        'SILENCE_TIMEOUT',
+        'MAX_DURATION'
+      ];
+
+      let parsedCallEndReason = null;
+      if (data.call_end_reason && typeof data.call_end_reason === 'string') {
+        const upperReason = data.call_end_reason.toUpperCase().replace(/[\s-]/g, '_');
+        if (validCallEndReasons.includes(upperReason)) {
+          parsedCallEndReason = upperReason;
+        }
+      }
+
+      dbFields = {
+        status: targetStatus,
+        duration: duration,
+        start_date: parseSafeDate(data.started_at || data.start_date_time),
+        end_date: parseSafeDate(data.ended_at || data.end_date_time),
+        voice_call_summary_default: data.voice_call_summary_default || null,
+        meaningful_conversation: parsedMeaningful,
+        conversation_tone: data.conversation_tone || null,
+        transcript: (data.transcript && typeof data.transcript !== 'string') ? JSON.stringify(data.transcript) : (data.transcript || null),
+        recording_url: data.recording_url || data.recording_file || null,
+        call_end_reason: parsedCallEndReason,
+        extracted_entities: extractedEntities
+      };
+    } else if (data?.event_type === "CC_VOICE_CALL_UPDATED") {
+      dbFields = {
+        recording_url: data.recording_url || null,
+      }
+    } else {
+      console.log(`[Webhook Worker] Unknown event type: ${data?.event_type}`);
+      return
+    }
+
+    if (!existing && callId) {
+      existing = await prisma.callHistory.findFirst({
+        where: {
+          OR: [
+            { provider_call_id: callId },
+            { call_id: callId }
+          ]
+        }
+      });
+    }
+
+    const contactNumberForFallback = String(data.customer_mobile || data.phone_number || '').replace(/\D/g, '').slice(-10);
+
+    if (!existing && contactNumberForFallback) {
+      // Robust Fallback: check if we have a recently initiated call history for this phone number that has a random call_id
+      existing = await prisma.callHistory.findFirst({
+        where: {
+          ...(data.org_id ? { org_id: data.org_id } : {}),
+          contact_number: contactNumberForFallback,
+          status: CALL_STATUS.INITIATED
+        },
+        orderBy: { created_date: 'desc' }
+      });
+
+      if (existing) {
+        console.log(`[Webhook Worker] Matching fallback in COMPLETE: updating provider_call_id for existing record from ${existing.provider_call_id} to ${callId}`);
+        existing = await prisma.callHistory.update({
+          where: { id: existing.id },
+          data: { provider_call_id: callId }
+        });
+        if (existing.org_id && !data.org_id) {
+          data.org_id = existing.org_id;
+        }
+      }
+    }
+
+    if (existing) {
+      console.log(`[Webhook Worker] Updating existing CallHistory record: ${existing.id} (Call ID: ${callId})`);
+      const updateFields = {};
+      for (const [key, value] of Object.entries(dbFields)) {
+        if (value !== undefined && value !== null) {
+          updateFields[key] = value;
+        }
+      }
+      if (existing.extracted_entities?.is_test_call === true && updateFields.extracted_entities) {
+        updateFields.extracted_entities = { ...updateFields.extracted_entities, is_test_call: true };
+      }
+      await prisma.callHistory.update({
+        where: { id: existing.id },
+        data: updateFields
+      });
+
+      const isTerminalStatus = (status) => ['CONNECTED', 'NO_ANSWER', 'BUSY', 'FAILED', 'CANCELLED'].includes(status);
+      const wasAlreadyTerminal = isTerminalStatus(existing.status);
+
+      if (data?.event_type === "CC_VOICE_CALL_COMPLETE" && existing.contact_id) {
+        if (wasAlreadyTerminal) {
+          console.log(`[Webhook Worker] CallHistory record ${existing.id} already in terminal status (${existing.status}). Skipping duplicate call completion stats, billing, and workflow trigger.`);
+        } else {
+          const contact = await prisma.contact.findUnique({
+            where: { id: existing.contact_id },
+            include: { campaign: true }
+          });
+
+          if (contact) {
+            const campaign = contact.campaign;
+            const isCallConnected = (dbFields.status === CALL_STATUS.CONNECTED);
+
+            const contactContextUpdate = {
+              ...(contact.additional_context || {}),
+              appointment_booked: appointmentBooked,
+              service_slot_booked_at: parsedSlot,
+              vehicle_kilometers: parsedVk,
+              callback_date: parsedCallback,
+              service_not_booked_reason: data.service_not_booked_reason || null
+            };
+
+            if (isCallConnected) {
+              await prisma.$transaction([
+                prisma.contact.update({
+                  where: { id: contact.id },
+                  data: {
+                    status: 'CONNECTED',
+                    is_called: true,
+                    next_attempt_at: null,
+                    additional_context: contactContextUpdate
+                  }
+                }),
+                prisma.campaign.update({
+                  where: { id: campaign.id },
+                  data: {
+                    calls_connected: { increment: 1 }
+                  }
+                })
+              ]);
+              console.log(`[Webhook Worker] Contact ${contact.id} successfully connected. Marked as CONNECTED.`);
+
+              // Call Credit Deduction
+              if (campaign.user_id && existing?.extracted_entities?.is_test_call !== true) {
+                await deductCallCredits(campaign.user_id, dbFields.duration || 0, existing?.call_id || callId);
+              }
+
+              await checkAndUpdateCampaignStatus(campaign.id);
+            } else {
+              if (campaign.retry_enabled && contact.attempts <= campaign.retry_max) {
+                const intervalObj = Array.isArray(campaign.retry_intervals) ? campaign.retry_intervals[contact.attempts - 1] : null;
+                const delaySeconds = getIntervalInSeconds(intervalObj);
+                const nextAttempt = adjustToCallingWindow(new Date(Date.now() + (delaySeconds * 1000)));
+
+                await prisma.contact.update({
+                  where: { id: contact.id },
+                  data: {
+                    next_attempt_at: nextAttempt,
+                    is_called: false,
+                    additional_context: contactContextUpdate
+                  }
+                });
+                console.log(`[Webhook Worker] Contact ${contact.id} call failed (Retry ${contact.attempts}/${campaign.retry_max}). Scheduled retry in ${delaySeconds}s.`);
+              } else {
+                await prisma.$transaction([
+                  prisma.contact.update({
+                    where: { id: contact.id },
+                    data: {
+                      status: 'NOT_CONNECTED',
+                      is_called: true,
+                      next_attempt_at: null,
+                      additional_context: contactContextUpdate
+                    }
+                  }),
+                  prisma.campaign.update({
+                    where: { id: campaign.id },
+                    data: {
+                      calls_not_connected: { increment: 1 }
+                    }
+                  })
+                ]);
+                console.log(`[Webhook Worker] Contact ${contact.id} call failed. No retries left. Marked as NOT_CONNECTED.`);
+                if (!campaign.workflow_enabled) {
+                  await checkAndUpdateCampaignStatus(campaign.id);
+                }
+              }
+            }
+
+            if (campaign.workflow_enabled) {
+              try {
+                const { processCallResult } = require('../services/workflowEngine.service');
+                const fullCallRecord = {
+                  ...existing,
+                  ...dbFields
+                };
+                await processCallResult(contact.id, fullCallRecord);
+              } catch (wfErr) {
+                console.error('[Webhook Worker] Workflow processing error:', wfErr.message);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Retrieve campaign and user to forward webhook to campaign's webhookTargetUrl (or user's global webhook URL fallback)
+    try {
+      const targetCampaignId = resolvedCampaignId || existing?.campaign_id;
+
+      if (targetCampaignId) {
+        const campaign = await prisma.campaign.findUnique({
+          where: { id: targetCampaignId }
+        });
+        if (campaign) {
+          let user = null;
+          if (campaign.user_id) {
+            user = await prisma.user.findUnique({
+              where: { id: campaign.user_id }
+            });
+          }
+          // Check per-campaign webhookTargetUrl first, fallback to user.webhook_url
+          const targetWebhookUrl = campaign.webhookTargetUrl || (user ? user.webhook_url : null);
+          if (targetWebhookUrl) {
+            const forwardPayload = { ...data };
+            delete forwardPayload.tenant_id;
+            delete forwardPayload.event_id;
+            delete forwardPayload.event_type;
+            delete forwardPayload.user_turns;
+            delete forwardPayload.customer_mobile;
+            delete forwardPayload.org_id;
+            delete forwardPayload.campaign_id;
+            delete forwardPayload.provider_call_id;
+            delete forwardPayload.userId;
+            delete forwardPayload.workflow_id;
+            delete forwardPayload.workflowId;
+            delete forwardPayload.agent_id;
+            delete forwardPayload.contact_id;
+
+            if (existing?.call_id) {
+              forwardPayload.call_id = existing.call_id;
+            }
+
+            const { forwardWebhook } = require('../utils/webhookForwarder');
+            await forwardWebhook(user, forwardPayload, targetWebhookUrl);
+          }
+        }
+      }
+    } catch (forwardErr) {
+      console.error('[Webhook Worker] Failed to forward webhook:', forwardErr.message);
+    }
+
+  } catch (error) {
+    const activeJobId = currentJobId || (typeof data === 'object' && data?.jobId) || 'unknown';
+    console.error(`[Webhook Worker] Error processing webhook job ${activeJobId}:`, error.message);
+
+    // Resolve org_id and campaign_id if possible
+    let org_id = 'unknown';
+    let campaign_id = null;
+    try {
+      const existing = await prisma.callHistory.findFirst({
+        where: { call_id: callId }
+      });
+      if (existing) {
+        org_id = existing.org_id;
+        campaign_id = existing.campaign_id;
+      }
+    } catch (dbErr) {
+      console.error('[Webhook Worker] Failed to lookup call history for error logging:', dbErr.message);
+    }
+
+    try {
+      await prisma.workerErrorLog.create({
+        data: {
+          org_id: org_id,
+          campaign_id: campaign_id,
+          job_id: activeJobId,
+          worker_type: 'webhook',
+          error_message: error.message,
+          error_stack: error.stack,
+          context: {
+            step: 'webhook-processing',
+            call_id: callId,
+            event_type: data?.event_type
+          }
+        }
+      });
+    } catch (logErr) {
+      console.error('[Webhook Worker] Failed to write error to DB:', logErr.message);
+    }
+    // Return normally, do NOT re-throw, so job is removed from queue
+  }
+}
+
+const worker = new Worker(
+  'webhook-queue',
+  async job => {
+    await processWebhookJob(job.data, job.id);
+  },
+  {
+    concurrency: 1
+  }
+);
+
+module.exports = worker;
+module.exports.processWebhookJob = processWebhookJob;

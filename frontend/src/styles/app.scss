@@ -1,0 +1,17 @@
+@use 'variables' as *;
+@use 'bootstrap/scss/bootstrap' with (
+  $primary: #EE5C06,
+  $success: #10b981,
+  $danger: #ef4444,
+  $warning: #f59e0b,
+  $info: #06b6d4,
+  $body-bg: #F9FAFB,
+  $body-color: #161616,
+  $font-size-base: 0.875rem
+);
+@use 'global';
+@use 'login';
+@use 'dashboard';
+@use 'campaign';
+@use 'report';
+@use 'profile';

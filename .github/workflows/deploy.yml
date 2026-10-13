@@ -1,0 +1,35 @@
+name: Deploy to AWS EC2
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    name: Deploy Application
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Deploy to EC2
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USERNAME }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          port: 22
+          script: |
+            echo "========================================="
+            echo "🚀 Starting Production Deployment (AUTOMATIC)"
+            echo "========================================="
+            cd /home/ubuntu/codebase/alpever-A-New
+            echo "📥 Fetching latest code from origin/main..."
+            git fetch origin main
+            echo "🧹 Resetting local changes in production repository..."
+            git checkout -f main
+            git reset --hard origin/main
+            echo "Starting Alpever deployment..."
+            bash ./deploy.sh all

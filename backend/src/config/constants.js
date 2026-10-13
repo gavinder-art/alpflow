@@ -1,0 +1,22 @@
+const CAMPAIGN_STATUS = {
+  RUNNING: 'Running',
+  PAUSED: 'Paused',
+  COMPLETED: 'Completed',
+  STOPPED: 'Stopped'
+};
+
+const CALL_STATUS = {
+  NOT_YET_CALLED: "NOT_YET_CALLED",
+  INITIATED: 'INITIATED',
+  CANCELED: 'CANCELED',
+  CONNECTED: 'CONNECTED',
+  BUSY: 'BUSY',
+  NO_ANSWER: 'NO_ANSWER',
+  FAILED: 'FAILED',
+  FAILED_DND: 'FAILED_DND'
+};
+
+module.exports = {
+  CAMPAIGN_STATUS,
+  CALL_STATUS
+};

@@ -1,0 +1,530 @@
+@use 'variables' as *;
+@use 'sass:color';
+
+// ─── Login Page: Light Theme, Brand-Consistent ───────────────────────────────
+
+.login-page {
+  display: flex;
+  height: 100vh;
+  max-height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+  background: #F9FAFB;
+  position: relative;
+  font-family: var(--font-sans);
+
+  @media (max-width: 768px) {
+    flex-direction: column;
+    height: auto;
+    min-height: 100vh;
+    overflow-y: auto;
+  }
+}
+
+// ── Left Panel: Rich textured light background ───────────────────────────
+.login-page__left {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 1rem 1rem;
+  position: relative;
+  overflow: hidden;
+  background-color: #F9FAFB;
+  border-right: 1px solid hsl(var(--border));
+
+  // Layer 1 — Glowing orb top-right
+  &::before {
+    content: '';
+    position: absolute;
+    width: 560px;
+    height: 560px;
+    top: -200px;
+    right: -200px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255, 144, 19, 0.15) 0%, transparent 65%);
+    animation: orbPulse 7s ease-in-out infinite alternate;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  // Layer 2 — Glowing orb bottom-left
+  &::after {
+    content: '';
+    position: absolute;
+    width: 420px;
+    height: 420px;
+    bottom: -140px;
+    left: -130px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255, 144, 19, 0.1) 0%, transparent 65%);
+    animation: orbPulse 9s ease-in-out infinite alternate-reverse;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  // Layer 3 — Fine dot grid
+  .login-page__grid-bg {
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(rgba(255, 144, 19, 0.16) 1.5px, transparent 1.5px);
+    background-size: 26px 26px;
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  .login-page__brand {
+    position: relative;
+    z-index: 2;
+    text-align: center;
+    max-width: 440px;
+    width: 100%;
+  }
+
+  @media (max-width: 768px) {
+    width: 100%;
+    flex: none;
+    padding: 2.5rem 1.5rem;
+    border-right: none;
+    border-bottom: 1px solid hsl(var(--border));
+
+    .feature-badges {
+      display: none !important;
+    }
+  }
+}
+
+// ── AI Pulsing Ring Visual ──────────────────────────────────────────────
+.ai-visual {
+  position: relative;
+  width: 130px;
+  height: 130px;
+  margin: 0 auto 1rem;
+
+  .ai-core {
+    position: absolute;
+    inset: 50%;
+    transform: translate(-50%, -50%);
+    width: 70px;
+    height: 70px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, $primary 0%, #FF6B00 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow:
+      0 0 0 0 rgba(255, 144, 19, 0.3),
+      0 8px 28px rgba(255, 144, 19, 0.4);
+    animation: coreGlow 2.5s ease-in-out infinite;
+    z-index: 3;
+
+    svg {
+      color: #fff;
+      width: 30px;
+      height: 30px;
+    }
+  }
+
+  // Concentric expanding rings — orange tones
+  .ring {
+    position: absolute;
+    inset: 50%;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    animation: ringExpand 3s ease-out infinite;
+
+    &:nth-child(1) {
+      width: 70px;
+      height: 70px;
+      animation-delay: 0s;
+      border: 2px solid rgba(255, 144, 19, 0.45);
+    }
+
+    &:nth-child(2) {
+      width: 92px;
+      height: 92px;
+      animation-delay: 0.75s;
+      border: 2px solid rgba(255, 144, 19, 0.28);
+    }
+
+    &:nth-child(3) {
+      width: 114px;
+      height: 114px;
+      animation-delay: 1.5s;
+      border: 2px solid rgba(255, 144, 19, 0.14);
+    }
+
+    &:nth-child(4) {
+      width: 130px;
+      height: 130px;
+      animation-delay: 2.25s;
+      border: 2px solid rgba(255, 144, 19, 0.05);
+    }
+  }
+}
+
+// ── Soundwave bars ──────────────────────────────────────────────────────
+.soundwave {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 40px;
+  margin-bottom: 0.75rem;
+
+  .bar {
+    width: 4px;
+    border-radius: 2px;
+    background: linear-gradient(to top, $primary, #FFBA57);
+    animation: waveBar 1.2s ease-in-out infinite;
+
+    &:nth-child(1) {
+      height: 16px;
+      animation-delay: 0s;
+    }
+
+    &:nth-child(2) {
+      height: 28px;
+      animation-delay: 0.1s;
+    }
+
+    &:nth-child(3) {
+      height: 38px;
+      animation-delay: 0.2s;
+    }
+
+    &:nth-child(4) {
+      height: 22px;
+      animation-delay: 0.3s;
+    }
+
+    &:nth-child(5) {
+      height: 34px;
+      animation-delay: 0.15s;
+    }
+
+    &:nth-child(6) {
+      height: 18px;
+      animation-delay: 0.25s;
+    }
+
+    &:nth-child(7) {
+      height: 30px;
+      animation-delay: 0.05s;
+    }
+
+    &:nth-child(8) {
+      height: 40px;
+      animation-delay: 0.35s;
+    }
+
+    &:nth-child(9) {
+      height: 24px;
+      animation-delay: 0.45s;
+    }
+
+    &:nth-child(10) {
+      height: 14px;
+      animation-delay: 0.55s;
+    }
+
+    &:nth-child(11) {
+      height: 32px;
+      animation-delay: 0.18s;
+    }
+
+    &:nth-child(12) {
+      height: 20px;
+      animation-delay: 0.4s;
+    }
+  }
+}
+
+.login-page__brand-title {
+  font-family: var(--font-sans);
+  font-size: 1.9rem;
+  font-weight: 800;
+  color: #111827;
+  letter-spacing: -0.5px;
+  line-height: 1.25;
+  margin-bottom: 0.85rem;
+}
+
+.login-page__brand-desc {
+  font-size: 0.9rem;
+  color: #6B7280;
+  line-height: 1.75;
+  max-width: 340px;
+  margin: 0 auto 1rem;
+}
+
+// ── Feature Badges ────────────────────────────────────────────────────────
+.feature-badges {
+  .badge-item {
+    transition: transform 0.25s var(--ease), box-shadow 0.25s var(--ease), border-color 0.25s var(--ease);
+    cursor: default;
+
+    &:hover {
+      transform: translateY(-1.5px);
+      box-shadow: var(--shadow-md) !important;
+      border-color: rgba(255, 144, 19, 0.25) !important;
+    }
+  }
+}
+
+// ── Right Panel: Pure White Login Card ────────────────────────────────────
+.login-page__right {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2.5rem 2rem;
+  background: #ffffff;
+  position: relative;
+  flex-shrink: 0;
+
+  @media (max-width: 768px) {
+    width: 100%;
+    padding: 2rem 1.25rem;
+    background: #ffffff;
+  }
+}
+
+.login-card {
+  width: 100%;
+  max-width: 400px;
+  background: #ffffff;
+  border: 1px solid rgba(22, 22, 22, 0.07);
+  border-radius: 20px;
+  padding: 2.75rem 2.25rem;
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.03),
+    0 20px 56px rgba(0, 0, 0, 0.05),
+    0 1px 2px rgba(255, 144, 19, 0.03);
+  animation: fadeInUp 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: border-color 0.35s ease, box-shadow 0.35s ease;
+
+  &:hover {
+    border-color: rgba(255, 144, 19, 0.18);
+    box-shadow:
+      0 1px 3px rgba(0, 0, 0, 0.03),
+      0 24px 64px rgba(0, 0, 0, 0.07),
+      0 1px 2px rgba(255, 144, 19, 0.05);
+  }
+
+  @media (max-width: 480px) {
+    padding: 2.2rem 1.75rem;
+  }
+}
+
+.login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+
+  .form-group {
+    margin-bottom: 1.25rem;
+
+    .form-label {
+      color: #4B5563 !important;
+      font-size: 0.75rem !important;
+      font-weight: 600 !important;
+      letter-spacing: 0.4px;
+      margin-bottom: 0.5rem;
+      display: block;
+    }
+
+    .form-control {
+      height: 40px;
+      padding: 0.625rem 0.875rem;
+      font-size: 0.875rem;
+      border-radius: var(--r-md);
+      border: 1px solid #E5E7EB;
+      background: #ffffff;
+      color: hsl(var(--text));
+      transition: var(--t-fast);
+      box-sizing: border-box;
+
+      &:focus {
+        border-color: $primary !important;
+        box-shadow: 0 0 0 3px rgba(255, 144, 19, 0.15) !important;
+        outline: none;
+      }
+    }
+  }
+}
+
+// ── Submit Button & Form controls ───────────────────────────────────────────
+.glass-btn-primary {
+  height: 40px;
+  border-radius: var(--r-md);
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  background: linear-gradient(135deg, $primary 0%, #FF6B00 100%);
+  border: none;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(255, 144, 19, 0.28);
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+
+  &::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: -55%;
+    width: 200%;
+    height: 100%;
+    background: linear-gradient(to right,
+        rgba(255, 255, 255, 0) 0%,
+        rgba(255, 255, 255, 0.18) 50%,
+        rgba(255, 255, 255, 0) 100%);
+    transform: skewX(-25deg);
+    transition: 0.7s;
+  }
+
+  &:hover:not(:disabled) {
+    transform: translateY(-1.5px);
+    box-shadow: 0 6px 20px rgba(255, 144, 19, 0.38);
+
+    &::after {
+      left: 130%;
+    }
+  }
+
+  &:active:not(:disabled) {
+    transform: translateY(0);
+    box-shadow: 0 2px 8px rgba(255, 144, 19, 0.2);
+  }
+
+  &:disabled {
+    opacity: 0.7;
+    cursor: not-allowed;
+  }
+}
+
+// ── Demo credentials panel ──────────────────────────────────────────────────
+.login-demo-box {
+  margin-top: 1.5rem;
+  padding: 0.875rem 1.125rem;
+  background: hsl(var(--surface-alt));
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--r-md);
+  text-align: left;
+}
+
+.login-demo-box__title {
+  font-size: 0.725rem;
+  font-weight: 700;
+  color: hsl(var(--text-muted));
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 0.6rem;
+}
+
+.login-demo-box__grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.login-demo-box__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.775rem;
+
+  .role-badge {
+    font-size: 0.72rem;
+    padding: 0.2rem 0.6rem;
+    border-radius: var(--r-xs);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    border: 1px solid;
+
+    &--admin {
+      background: hsl(var(--info-bg));
+      color: hsl(var(--info));
+      border-color: hsl(var(--info-border));
+    }
+  }
+
+  code {
+    font-family: monospace;
+    font-size: 0.75rem;
+    color: hsl(var(--text));
+    background: hsl(var(--surface));
+    padding: 0.15rem 0.45rem;
+    border-radius: var(--r-xs);
+    border: 1px solid hsl(var(--border));
+  }
+}
+
+// ── Animations ───────────────────────────────────────────────────────────────
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes orbPulse {
+  from {
+    transform: scale(1);
+    opacity: 0.6;
+  }
+
+  to {
+    transform: scale(1.18);
+    opacity: 1;
+  }
+}
+
+@keyframes ringExpand {
+  0% {
+    opacity: 0.7;
+    transform: translate(-50%, -50%) scale(0.85);
+  }
+
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.18);
+  }
+}
+
+@keyframes coreGlow {
+
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 144, 19, 0.35), 0 8px 28px rgba(255, 144, 19, 0.4);
+  }
+
+  50% {
+    box-shadow: 0 0 0 14px rgba(255, 144, 19, 0), 0 12px 36px rgba(255, 144, 19, 0.6);
+  }
+}
+
+@keyframes waveBar {
+
+  0%,
+  100% {
+    transform: scaleY(0.35);
+    opacity: 0.5;
+  }
+
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}

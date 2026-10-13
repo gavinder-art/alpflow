@@ -1,0 +1,615 @@
+const prisma = require('../config/prisma');
+const Responder = require('../utils/responder');
+const aiService = require('../services/ai.service');
+const vistaraService = aiService;
+const { callQueue } = require('../queues/_queue');
+const crypto = require('crypto');
+const { isWithinCallingWindow } = require('../utils/callingWindow');
+
+function buildTestCallPayload(agent, mobileNumber, customerName, workflowId, body = {}) {
+  const cleaned = String(mobileNumber).replace(/[\s-()]/g, '');
+  const formattedMobile = cleaned.startsWith('+')
+    ? cleaned
+    : (cleaned.length === 10 ? `+91${cleaned}` : `+${cleaned}`);
+  const payload = { workflow_id: workflowId };
+  const parameters = Array.isArray(agent.parameters) ? agent.parameters : [];
+
+  if (parameters.length > 0) {
+    parameters.forEach(parameter => {
+      if (parameter.db_field === 'name') {
+        payload[parameter.key] = customerName;
+      } else if (parameter.db_field === 'number') {
+        payload[parameter.key] = formattedMobile;
+      } else {
+        payload[parameter.key] = (body && body[parameter.key] !== undefined) ? String(body[parameter.key]) : '';
+      }
+    });
+  } else {
+    payload.customer_name = customerName;
+    payload.mobile_number = formattedMobile;
+    payload.vehicle_number = (body && body.vehicle_number !== undefined) ? String(body.vehicle_number) : '';
+    payload.service_due_date = (body && body.service_due_date !== undefined) ? String(body.service_due_date) : '';
+    payload.service_type = (body && body.service_type !== undefined) ? String(body.service_type) : '';
+    payload.dealership_name = (body && body.dealership_name !== undefined) ? String(body.dealership_name) : '';
+    payload.city = (body && body.city !== undefined) ? String(body.city) : '';
+    payload.vehicle_model = (body && body.vehicle_model !== undefined) ? String(body.vehicle_model) : '';
+  }
+
+  return { payload, formattedMobile };
+}
+
+// Helper for CallAgent validation
+const validateCallAgentInput = (agent_name) => {
+  if (!agent_name || typeof agent_name !== 'string' || agent_name.trim() === '') {
+    return 'Agent name is required and must be a valid string.';
+  }
+  return null;
+};
+
+// GET /api/agent - List all active call agents (supports optional pagination and server-side filtering)
+const getAgents = async (req, res) => {
+  try {
+    const { page, limit, agentName, mappedUser, dateField, dateFrom, dateTo } = req.query;
+
+    const whereClause = {
+      is_deleted: false
+    };
+
+    if (req.user.role !== 'SUPERADMIN') {
+      if (req.user.org_id) {
+        whereClause.OR = [
+          { org_id: req.user.org_id },
+          { user_id: req.user.id }
+        ];
+      } else {
+        whereClause.user_id = req.user.id;
+      }
+    }
+
+    if (agentName && agentName.trim()) {
+      whereClause.agent_name = {
+        contains: agentName.trim(),
+        mode: 'insensitive'
+      };
+    }
+
+    if (mappedUser && mappedUser.trim()) {
+      whereClause.user = {
+        is: {
+          email: {
+            contains: mappedUser.trim(),
+            mode: 'insensitive'
+          }
+        }
+      };
+    }
+
+    if (dateFrom || dateTo) {
+      const field = dateField === 'updated' ? 'updated_at' : 'created_at';
+      whereClause[field] = {};
+
+      if (dateFrom) {
+        const fromDate = new Date(dateFrom);
+        fromDate.setHours(0, 0, 0, 0);
+        whereClause[field].gte = fromDate;
+      }
+
+      if (dateTo) {
+        const toDate = new Date(dateTo);
+        toDate.setHours(23, 59, 59, 999);
+        whereClause[field].lte = toDate;
+      }
+    }
+
+    if (page !== undefined || limit !== undefined) {
+      const pageNum = Math.max(1, parseInt(page, 10) || 1);
+      const limitNum = Math.max(1, parseInt(limit, 10) || 10);
+      const skip = (pageNum - 1) * limitNum;
+
+      const [agents, totalCount] = await Promise.all([
+        prisma.callAgent.findMany({
+          where: whereClause,
+          include: {
+            user: {
+              select: {
+                id: true,
+                email: true
+              }
+            }
+          },
+          orderBy: {
+            created_at: 'desc'
+          },
+          skip,
+          take: limitNum
+        }),
+        prisma.callAgent.count({
+          where: whereClause
+        })
+      ]);
+
+      return Responder.success(res, {
+        data: agents,
+        pagination: {
+          total: totalCount,
+          page: pageNum,
+          limit: limitNum,
+          totalPages: Math.ceil(totalCount / limitNum) || 1
+        }
+      });
+    }
+
+    const agents = await prisma.callAgent.findMany({
+      where: whereClause,
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true
+          }
+        }
+      },
+      orderBy: {
+        created_at: 'desc'
+      }
+    });
+    return Responder.success(res, agents);
+  } catch (error) {
+    console.error('Error fetching call agents:', error.message);
+    return Responder.error(res, 'Failed to retrieve call agents.');
+  }
+};
+
+// POST /api/agent/:agentId/test-call - Queue a standalone Super Admin agent verification call.
+const testCall = async (req, res) => {
+  try {
+    if (req.user.role !== 'SUPERADMIN') {
+      return Responder.forbidden(res, 'Super Admin privileges are required.');
+    }
+
+    const { mobile_number, customer_name } = req.body;
+    const cleanMobile = String(mobile_number || '').replace(/[\s-()]/g, '');
+    if (!/^\+?[1-9]\d{7,14}$/.test(cleanMobile)) {
+      return Responder.badRequest(res, 'Enter a valid mobile number.');
+    }
+
+    const agent = await prisma.callAgent.findFirst({
+      where: { id: req.params.agentId, is_deleted: false },
+      include: { user: true }
+    });
+    if (!agent) {
+      return Responder.notFound(res, 'Agent not found.');
+    }
+
+    const workflowId = agent.workflow_id || agent.proxy_workflow_id;
+    if (!workflowId) {
+      return Responder.badRequest(res, 'This agent does not have a configured provider workflow.');
+    }
+
+    const customerName = String(customer_name || 'Test User').trim() || 'Test User';
+    const { payload, formattedMobile } = buildTestCallPayload(agent, cleanMobile, customerName, workflowId, req.body);
+    const callId = crypto.randomUUID();
+    const orgId = agent.org_id || agent.user?.org_id || req.user.org_id || null;
+    const apiKey = agent.user?.proxy_api_key || agent.api_key || undefined;
+
+    // Enforce Global Calling Window (09:00 AM to 07:30 PM IST)
+    if (!isWithinCallingWindow()) {
+      return Responder.badRequest(res, 'Test calls can only be initiated during the calling window of 09:00 AM to 07:30 PM IST.');
+    }
+
+    await callQueue.add('trigger-call', {
+      call_id: callId,
+      contact_id: null,
+      contact_number: formattedMobile,
+      campaign_id: null,
+      is_test_call: true,
+      org_id: orgId,
+      campaign_agent_id: agent.id,
+      apiKey,
+      callApi: process.env.AGENT_CALL_API_URL,
+      payload,
+      workflowId,
+      source: agent.source || 'vistara-ai'
+    });
+
+    return Responder.success(res, { success: true, call_id: callId, status: 'accepted' }, 202);
+  } catch (error) {
+    console.error('Error queuing agent test call:', error.message);
+    return Responder.error(res, 'Failed to queue test call.');
+  }
+};
+
+// POST /api/agent - Create a new call agent and auto-provision on Vistara AI
+const createAgent = async (req, res) => {
+  try {
+    const {
+      agent_name,
+      description,
+      provider,
+      workflow_id,
+      api_key,
+      parameters,
+      goal_key,
+      goal_value,
+      source,
+      user_id,
+      system_instruction,
+      first_message,
+      language,
+      voice,
+      calling_method,
+      deliverables
+    } = req.body;
+
+    const validationError = validateCallAgentInput(agent_name);
+    if (validationError) {
+      return Responder.badRequest(res, validationError);
+    }
+
+    let parsedParams = undefined;
+    if (parameters !== undefined) {
+      if (Array.isArray(parameters)) {
+        parsedParams = parameters;
+      } else {
+        try {
+          parsedParams = typeof parameters === 'string' ? JSON.parse(parameters) : parameters;
+        } catch (e) {
+          return Responder.badRequest(res, 'Agent parameters must be a valid JSON array.');
+        }
+      }
+      if (!Array.isArray(parsedParams)) {
+        return Responder.badRequest(res, 'Agent parameters must be an array.');
+      }
+    }
+
+    let parsedDeliverables = undefined;
+    if (deliverables !== undefined) {
+      if (Array.isArray(deliverables)) {
+        parsedDeliverables = deliverables;
+      } else {
+        try {
+          parsedDeliverables = typeof deliverables === 'string' ? JSON.parse(deliverables) : deliverables;
+        } catch (e) {
+          return Responder.badRequest(res, 'Deliverables must be a valid JSON array.');
+        }
+      }
+      if (!Array.isArray(parsedDeliverables)) {
+        return Responder.badRequest(res, 'Deliverables must be an array.');
+      }
+    }
+
+    // Check if an agent with this name already exists under this tenant
+    const existingWhere = {
+      agent_name: {
+        equals: agent_name.trim(),
+        mode: 'insensitive'
+      }
+    };
+    if (req.user.role !== 'SUPERADMIN') {
+      existingWhere.org_id = req.user.org_id;
+    }
+    const existing = await prisma.callAgent.findFirst({
+      where: existingWhere
+    });
+
+    let targetOrgId = (req.user.role === 'SUPERADMIN' && req.body.org_id) ? req.body.org_id : req.user.org_id;
+    if (req.user.role === 'SUPERADMIN' && !req.body.org_id && user_id) {
+      const dbUser = await prisma.user.findUnique({ where: { id: user_id } });
+      if (dbUser && dbUser.org_id) {
+        targetOrgId = dbUser.org_id;
+      }
+    }
+
+    let targetWorkflowId = workflow_id ? workflow_id.trim() : null;
+
+    // Synchronize / Create at Vistara AI Voice Provider
+    try {
+      if (!targetWorkflowId) {
+        console.log(`[Agent Controller] Auto-provisioning new Voice Agent on Vistara AI for '${agent_name.trim()}'...`);
+        const vistaraRes = await vistaraService.createAgent({
+          name: agent_name.trim(),
+          system_instruction: system_instruction || `You are an AI assistant representing ${agent_name.trim()}. Keep replies warm, concise, and professional.`,
+          first_message: first_message || `नमस्ते.. मैं ${agent_name.trim()} से बात कर रही हूँ।`,
+          language: language || 'Hindi',
+          voice: voice || 'meera',
+          calling_method: calling_method || 'traditional',
+          deliverables: parsedDeliverables || [],
+          status: 'active'
+        });
+        targetWorkflowId = vistaraRes.agent?.id || vistaraRes.id || vistaraRes.data?.id;
+        console.log(`[Agent Controller] Successfully created agent at Vistara AI provider! ID: ${targetWorkflowId}`);
+      } else {
+        console.log(`[Agent Controller] Syncing agent details with existing Vistara AI agent ${targetWorkflowId}...`);
+        await vistaraService.updateAgent(targetWorkflowId, {
+          name: agent_name.trim(),
+          ...(system_instruction ? { system_instruction } : {}),
+          ...(first_message ? { first_message } : {}),
+          ...(voice ? { voice } : {}),
+          ...(language ? { language } : {}),
+          ...(calling_method ? { calling_method } : {}),
+          ...(parsedDeliverables ? { deliverables: parsedDeliverables } : {}),
+          status: 'active'
+        }).catch(err => console.warn(`[Agent Controller] Provider sync notice for ${targetWorkflowId}:`, err.message));
+      }
+    } catch (providerError) {
+      console.error(`[Agent Controller] Error communicating with Vistara AI provider:`, providerError.message);
+      if (!targetWorkflowId) {
+        return Responder.badRequest(res, `Failed to create agent on voice provider: ${providerError.message}`);
+      }
+    }
+
+    if (existing) {
+      if (existing.is_deleted) {
+        // Reactivate soft-deleted agent
+        const reactivated = await prisma.callAgent.update({
+          where: { id: existing.id },
+          data: {
+            provider: provider ? provider.trim() : 'Vistara AI',
+            workflow_id: targetWorkflowId,
+            api_key: api_key !== undefined ? (api_key ? api_key.trim() : null) : undefined,
+            parameters: parsedParams !== undefined ? parsedParams : undefined,
+            goal_key: goal_key !== undefined ? (goal_key ? goal_key.trim() : null) : undefined,
+            goal_value: goal_value !== undefined ? (goal_value ? goal_value.trim() : null) : undefined,
+            source: source !== undefined ? (source ? source.trim() : 'vistara-ai') : undefined,
+            user_id: user_id !== undefined ? (user_id ? user_id : null) : undefined,
+            org_id: targetOrgId,
+            system_instruction: system_instruction !== undefined ? system_instruction : existing.system_instruction,
+            first_message: first_message !== undefined ? first_message : existing.first_message,
+            language: language !== undefined ? language : existing.language,
+            voice: voice !== undefined ? voice : existing.voice,
+            calling_method: calling_method !== undefined ? calling_method : existing.calling_method,
+            deliverables: parsedDeliverables !== undefined ? parsedDeliverables : existing.deliverables,
+            is_deleted: false
+          }
+        });
+        return Responder.success(res, reactivated);
+      }
+      return Responder.badRequest(res, `An agent with name '${agent_name}' already exists.`);
+    }
+
+    const agent = await prisma.callAgent.create({
+      data: {
+        org_id: targetOrgId,
+        agent_name: agent_name.trim(),
+        description: description ? description.trim() : null,
+        provider: provider ? provider.trim() : 'Vistara AI',
+        workflow_id: targetWorkflowId,
+        api_key: api_key ? api_key.trim() : null,
+        parameters: parsedParams !== undefined ? parsedParams : undefined,
+        goal_key: goal_key ? goal_key.trim() : null,
+        goal_value: goal_value ? goal_value.trim() : null,
+        source: source ? source.trim() : 'vistara-ai',
+        user_id: user_id ? user_id : null,
+        system_instruction: system_instruction || null,
+        first_message: first_message || null,
+        language: language || 'Hindi',
+        voice: voice || 'meera',
+        calling_method: calling_method || 'traditional',
+        deliverables: parsedDeliverables !== undefined ? parsedDeliverables : undefined
+      }
+    });
+
+    return Responder.created(res, agent);
+  } catch (error) {
+    console.error('Error creating call agent:', error.message);
+    return Responder.error(res, 'Failed to deploy call agent.');
+  }
+};
+
+// PUT /api/agent/:id - Update an existing call agent and sync to Vistara AI
+const updateAgent = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const {
+      agent_name,
+      description,
+      provider,
+      workflow_id,
+      api_key,
+      parameters,
+      goal_key,
+      goal_value,
+      source,
+      user_id,
+      system_instruction,
+      first_message,
+      language,
+      voice,
+      calling_method,
+      deliverables
+    } = req.body;
+
+    const validationError = validateCallAgentInput(agent_name);
+    if (validationError) {
+      return Responder.badRequest(res, validationError);
+    }
+
+    let parsedParams = undefined;
+    if (parameters !== undefined) {
+      if (Array.isArray(parameters)) {
+        parsedParams = parameters;
+      } else {
+        try {
+          parsedParams = typeof parameters === 'string' ? JSON.parse(parameters) : parameters;
+        } catch (e) {
+          return Responder.badRequest(res, 'Agent parameters must be a valid JSON array.');
+        }
+      }
+      if (!Array.isArray(parsedParams)) {
+        return Responder.badRequest(res, 'Agent parameters must be an array.');
+      }
+    }
+
+    let parsedDeliverables = undefined;
+    if (deliverables !== undefined) {
+      if (Array.isArray(deliverables)) {
+        parsedDeliverables = deliverables;
+      } else {
+        try {
+          parsedDeliverables = typeof deliverables === 'string' ? JSON.parse(deliverables) : deliverables;
+        } catch (e) {
+          return Responder.badRequest(res, 'Deliverables must be a valid JSON array.');
+        }
+      }
+      if (!Array.isArray(parsedDeliverables)) {
+        return Responder.badRequest(res, 'Deliverables must be an array.');
+      }
+    }
+
+    // Verify agent exists and belongs to the tenant
+    const existingWhere = { id };
+    if (req.user.role !== 'SUPERADMIN') {
+      existingWhere.org_id = req.user.org_id;
+    }
+    const existing = await prisma.callAgent.findFirst({
+      where: existingWhere
+    });
+
+    if (!existing || existing.is_deleted) {
+      return Responder.notFound(res, 'Agent not found.');
+    }
+
+    if (existing.user_id && user_id !== undefined && user_id !== existing.user_id) {
+      return Responder.badRequest(res, 'The mapped user for this agent is permanent and cannot be modified.');
+    }
+
+    // Check if target agent name conflict exists under this tenant
+    if (existing.agent_name.trim().toLowerCase() !== agent_name.trim().toLowerCase()) {
+      const conflictWhere = {
+        agent_name: {
+          equals: agent_name.trim(),
+          mode: 'insensitive'
+        },
+        id: { not: id },
+        is_deleted: false
+      };
+      if (req.user.role !== 'SUPERADMIN') {
+        conflictWhere.org_id = req.user.org_id;
+      } else {
+        conflictWhere.org_id = existing.org_id;
+      }
+      const conflict = await prisma.callAgent.findFirst({
+        where: conflictWhere
+      });
+      if (conflict) {
+        return Responder.badRequest(res, `Agent name '${agent_name}' is already assigned to another agent.`);
+      }
+    }
+
+    const updateData = {
+      agent_name: agent_name.trim(),
+      description: description !== undefined ? (description ? description.trim() : null) : undefined,
+      provider: provider ? provider.trim() : existing.provider,
+      workflow_id: workflow_id !== undefined ? (workflow_id ? workflow_id.trim() : null) : undefined,
+      api_key: api_key !== undefined ? (api_key ? api_key.trim() : null) : undefined,
+      parameters: parsedParams !== undefined ? parsedParams : undefined,
+      goal_key: goal_key !== undefined ? (goal_key ? goal_key.trim() : null) : undefined,
+      goal_value: goal_value !== undefined ? (goal_value ? goal_value.trim() : null) : undefined,
+      source: source !== undefined ? (source ? source.trim() : 'vistara-ai') : undefined,
+      user_id: user_id !== undefined ? (user_id ? user_id : null) : undefined,
+      system_instruction: system_instruction !== undefined ? system_instruction : undefined,
+      first_message: first_message !== undefined ? first_message : undefined,
+      language: language !== undefined ? language : undefined,
+      voice: voice !== undefined ? voice : undefined,
+      calling_method: calling_method !== undefined ? calling_method : undefined,
+      deliverables: parsedDeliverables !== undefined ? parsedDeliverables : undefined
+    };
+
+    if (req.user.role === 'SUPERADMIN') {
+      if (req.body.org_id) {
+        updateData.org_id = req.body.org_id;
+      } else if (user_id) {
+        const dbUser = await prisma.user.findUnique({ where: { id: user_id } });
+        if (dbUser && dbUser.org_id) {
+          updateData.org_id = dbUser.org_id;
+        }
+      }
+    }
+
+    const updated = await prisma.callAgent.update({
+      where: { id },
+      data: updateData
+    });
+
+    // Bidirectional sync: update the agent on Vistara AI provider
+    const targetWorkflowId = updated.workflow_id || existing.workflow_id;
+    if (targetWorkflowId) {
+      try {
+        console.log(`[Agent Controller] Syncing update to Vistara AI provider for agent ${targetWorkflowId}...`);
+        const vistaraUpdateFields = {
+          name: updated.agent_name,
+          status: 'active'
+        };
+        if (updated.system_instruction !== null && updated.system_instruction !== undefined) {
+          vistaraUpdateFields.system_instruction = updated.system_instruction;
+        }
+        if (updated.first_message !== null && updated.first_message !== undefined) {
+          vistaraUpdateFields.first_message = updated.first_message;
+        }
+        if (updated.voice) vistaraUpdateFields.voice = updated.voice;
+        if (updated.language) vistaraUpdateFields.language = updated.language;
+        if (updated.calling_method) vistaraUpdateFields.calling_method = updated.calling_method;
+        if (updated.deliverables && Array.isArray(updated.deliverables)) {
+          vistaraUpdateFields.deliverables = updated.deliverables;
+        }
+
+        await vistaraService.updateAgent(targetWorkflowId, vistaraUpdateFields);
+        console.log(`[Agent Controller] Successfully synced update to Vistara AI agent ${targetWorkflowId}`);
+      } catch (vistaraErr) {
+        console.error(`[Agent Controller] Failed to update agent at Vistara AI provider:`, vistaraErr.message);
+      }
+    }
+
+    return Responder.success(res, updated);
+  } catch (error) {
+    console.error('Error updating call agent:', error.message);
+    return Responder.error(res, 'Failed to update call agent details.');
+  }
+};
+
+// DELETE /api/agent/:id - Soft Delete a call agent and pause it on Vistara AI
+const deleteAgent = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const existingAgentWhere = { id };
+    if (req.user.role !== 'SUPERADMIN') {
+      existingAgentWhere.org_id = req.user.org_id;
+    }
+    const existing = await prisma.callAgent.findFirst({
+      where: existingAgentWhere
+    });
+
+    if (!existing || existing.is_deleted) {
+      return Responder.notFound(res, 'Agent not found or already deleted.');
+    }
+
+    await prisma.callAgent.update({
+      where: { id },
+      data: { is_deleted: true }
+    });
+
+    // Pause agent on Vistara AI provider
+    if (existing.workflow_id) {
+      try {
+        await vistaraService.pauseAgent(existing.workflow_id);
+        console.log(`[Agent Controller] Successfully paused Vistara AI agent ${existing.workflow_id}`);
+      } catch (vistaraErr) {
+        console.error(`[Agent Controller] Failed to pause agent on Vistara AI provider:`, vistaraErr.message);
+      }
+    }
+
+    return Responder.success(res, { message: 'Call agent has been successfully soft-deleted and paused at provider.' });
+  } catch (error) {
+    console.error('Error soft-deleting agent:', error.message);
+    return Responder.error(res, 'Failed to remove call agent.');
+  }
+};
+
+module.exports = {
+  getAgents,
+  testCall,
+  createAgent,
+  updateAgent,
+  deleteAgent
+};
