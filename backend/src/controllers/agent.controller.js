@@ -192,10 +192,7 @@ const testCall = async (req, res) => {
     const orgId = agent.org_id || agent.user?.org_id || req.user.org_id || null;
     const apiKey = agent.user?.proxy_api_key || agent.api_key || undefined;
 
-    // Enforce Global Calling Window (09:00 AM to 07:30 PM IST)
-    if (!isWithinCallingWindow()) {
-      return Responder.badRequest(res, 'Test calls can only be initiated during the calling window of 09:00 AM to 07:30 PM IST.');
-    }
+    // Test calls can be initiated at any time 24/7 (calling window limitation bypassed)
 
     await callQueue.add('trigger-call', {
       call_id: callId,
