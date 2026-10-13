@@ -1,15 +1,13 @@
 #!/bin/bash
 
 # ==============================================================================
-# Production Deployment Script for Alpever 
+# Production Deployment Script for Alpflow
 # ==============================================================================
-# This script runs directly on the AWS EC2 instances.
-# It can deploy either the Web/API tier, the Worker tier, or both (single instance).
+# This script runs directly on the VPS / EC2 instances.
+# Deploys the Alpflow API + In-Process Queue Workers and builds Frontend assets.
 #
 # Usage:
-#   ./deploy.sh web      # Deploys Backend API, runs migrations, builds and copies frontend
-#   ./deploy.sh worker   # Deploys Backend SQS Queue Worker process
-#   ./deploy.sh all      # Deploys everything (default)
+#   ./deploy.sh
 # ==============================================================================
 
 # Exit immediately if any command exits with a non-zero status
@@ -17,31 +15,26 @@ set -e
 
 # Determine the directory where this script is located dynamically
 PROJECT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
-BACKEND_PM2_NAME="alpever-api"
-WORKER_PM2_NAME="alpever-worker"
-
-# Parse and validate the role parameter
-ROLE=${1:-all}
-if [ "$ROLE" != "web" ] && [ "$ROLE" != "worker" ] && [ "$ROLE" != "all" ]; then
-  echo "❌ Error: Invalid role '$ROLE' specified."
-  echo "Usage: $0 [web|worker|all]"
-  exit 1
-fi
+BACKEND_PM2_NAME="alpflow-api"
 
 echo "========================================="
-echo "🚀 Starting Production Deployment on EC2"
-echo "👉 Target Role: $ROLE"
+echo "🚀 Starting Production Deployment for Alpflow"
+echo "👉 Target PM2 App: $BACKEND_PM2_NAME"
 echo "========================================="
 
 # Navigate to project root directory
 cd "$PROJECT_DIR"
 
+# Safety Guard: Ensure .env exists
+if [ ! -f backend/.env ]; then
+  echo "❌ SAFETY ERROR: backend/.env not found! Please create backend/.env before running deploy.sh."
+  exit 1
+fi
+
 # Safety Guard: Ensure production script is not executed against staging environment
-if [ -f backend/.env ]; then
-  if grep -q "alpever_staging" backend/.env; then
-    echo "❌ SAFETY ERROR: Production script detected staging database reference in backend/.env!"
-    exit 1
-  fi
+if grep -q "alpflow_staging" backend/.env 2>/dev/null; then
+  echo "❌ SAFETY ERROR: Production script detected staging database reference in backend/.env!"
+  exit 1
 fi
 
 # 1. Pull latest code from repository
@@ -50,62 +43,41 @@ git reset --hard HEAD
 git pull origin main
 
 # 2. Build and Deploy Backend dependencies
-echo -e "\n🔧 Step 2: Setting up Backend dependencies..."
+echo -e "\n🔧 Step 2: Setting up Backend dependencies & Prisma..."
 cd backend
 npm install --omit=dev --prefer-offline --no-audit
 npx prisma generate
 npx prisma migrate deploy
-
 cd "$PROJECT_DIR"
 
+# 3. Build Frontend Vite Assets (compiled into backend/public)
+echo -e "\n🎨 Step 3: Compiling Frontend Vite Assets..."
+echo "  Cleaning backend/public folder for fresh build..."
+rm -rf backend/public
+cd frontend
+npm install --prefer-offline --no-audit
+NODE_OPTIONS="--max-old-space-size=768" npm run build
+cd "$PROJECT_DIR"
 
-
-# 3. Build Frontend (Web/All roles only)
-if [ "$ROLE" = "web" ] || [ "$ROLE" = "all" ]; then
-  echo -e "\n🎨 Step 3: Compiling Frontend Vite Assets..."
-  echo "  Deleting backend/public folder for clean build..."
-  rm -rf backend/public
-  cd frontend
-  npm install --prefer-offline --no-audit
-  NODE_OPTIONS="--max-old-space-size=768" npm run build
-  cd "$PROJECT_DIR"
+# 4. Restart Process Manager in PM2
+echo -e "\n🔄 Step 4: Restarting PM2 Node.js process ($BACKEND_PM2_NAME)..."
+cd backend
+if pm2 describe "$BACKEND_PM2_NAME" > /dev/null 2>&1; then
+  echo "  Restarting existing PM2 Server: $BACKEND_PM2_NAME..."
+  pm2 restart "$BACKEND_PM2_NAME" --update-env
+else
+  echo "  Starting new PM2 Server: $BACKEND_PM2_NAME..."
+  pm2 start src/server.js --name "$BACKEND_PM2_NAME" --time
 fi
-
-# 4. Restart Process Managers in PM2
-echo -e "\n🔄 Step 4: Restarting PM2 Node.js processes..."
-
-# Restart Web API (Web/All roles only)
-if [ "$ROLE" = "web" ] || [ "$ROLE" = "all" ]; then
-  cd backend
-  if pm2 describe "$BACKEND_PM2_NAME" > /dev/null 2>&1; then
-    echo "  Restarting PM2 API Server..."
-    pm2 restart "$BACKEND_PM2_NAME" --update-env
-  else
-    echo "  Starting PM2 API Server..."
-    pm2 start src/server.js --name "$BACKEND_PM2_NAME" --time
-  fi
-  cd "$PROJECT_DIR"
-fi
-
-# Restart Queue Worker (Worker/All roles only)
-if [ "$ROLE" = "worker" ] || [ "$ROLE" = "all" ]; then
-  cd backend
-  if pm2 describe "$WORKER_PM2_NAME" > /dev/null 2>&1; then
-    echo "  Restarting PM2 Queue Worker..."
-    pm2 restart "$WORKER_PM2_NAME" --update-env
-  else
-    echo "  Starting PM2 Queue Worker..."
-    pm2 start src/worker.js --name "$WORKER_PM2_NAME" --time
-  fi
-  cd "$PROJECT_DIR"
-fi
+cd "$PROJECT_DIR"
 
 echo -e "\n========================================="
-echo "✅ Production Deployment Completed Successfully!"
+echo "✅ Alpflow Deployment Completed Successfully!"
 echo "========================================="
 pm2 status
 
 # 5. Send Deployment Notification Email via Resend
-echo -e "\n📧 Step 5: Sending Production Deployment Notification Email via Resend..."
-node backend/scripts/notify-deployment.js --env=production --status=success || echo "⚠️ Warning: Failed to send deployment email notification"
-
+echo -e "\n📧 Step 5: Sending Production Deployment Notification Email..."
+if [ -f backend/scripts/notify-deployment.js ]; then
+  node backend/scripts/notify-deployment.js --env=production --status=success || echo "⚠️ Warning: Failed to send deployment email notification"
+fi
