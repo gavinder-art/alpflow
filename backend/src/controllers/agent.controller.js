@@ -160,6 +160,49 @@ const getAgents = async (req, res) => {
   }
 };
 
+// GET /api/agent/:id - Retrieve a single call agent by ID
+const getAgentById = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const whereClause = {
+      id,
+      is_deleted: false
+    };
+
+    if (req.user.role !== 'SUPERADMIN') {
+      if (req.user.org_id) {
+        whereClause.OR = [
+          { org_id: req.user.org_id },
+          { user_id: req.user.id }
+        ];
+      } else {
+        whereClause.user_id = req.user.id;
+      }
+    }
+
+    const agent = await prisma.callAgent.findFirst({
+      where: whereClause,
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true
+          }
+        }
+      }
+    });
+
+    if (!agent) {
+      return Responder.notFound(res, 'Agent not found.');
+    }
+
+    return Responder.success(res, agent);
+  } catch (error) {
+    console.error('Error fetching call agent by ID:', error.message);
+    return Responder.error(res, 'Failed to retrieve call agent.');
+  }
+};
+
 // POST /api/agent/:agentId/test-call - Queue a standalone Super Admin agent verification call.
 const testCall = async (req, res) => {
   try {
@@ -605,6 +648,7 @@ const deleteAgent = async (req, res) => {
 
 module.exports = {
   getAgents,
+  getAgentById,
   testCall,
   createAgent,
   updateAgent,

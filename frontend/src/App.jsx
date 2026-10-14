@@ -11,6 +11,7 @@ import CampaignDetail from './pages/CampaignDetail';
 import Report from './pages/Report';
 import AdminPanel from './pages/AdminPanel';
 import AdminCallHistory from './pages/AdminCallHistory';
+import AgentFormPage from './pages/AgentFormPage';
 import DeveloperPage from './pages/DeveloperPage';
 import Wallet from './pages/Wallet';
 import Workflows from './pages/Workflows';
@@ -144,6 +145,16 @@ function App() {
             <Route path="/admin/agents" element={
               <AdminOnlyRoute>
                 <AdminPanel tab="agents" />
+              </AdminOnlyRoute>
+            } />
+            <Route path="/admin/agents/create" element={
+              <AdminOnlyRoute>
+                <AgentFormPage />
+              </AdminOnlyRoute>
+            } />
+            <Route path="/admin/agents/edit/:id" element={
+              <AdminOnlyRoute>
+                <AgentFormPage />
               </AdminOnlyRoute>
             } />
             <Route path="/admin/call-history" element={

@@ -171,26 +171,7 @@ function AdminPanel({ tab }) {
   const [editOrgName, setEditOrgName] = useState('');
   const [updatingOrg, setUpdatingOrg] = useState(false);
 
-  const [agentModalOpen, setAgentModalOpen] = useState(false);
-  const [editingAgent, setEditingAgent] = useState(null); // null for create, agent object for edit
-  const [agentModalTab, setAgentModalTab] = useState('settings'); // 'settings' | 'prompt' | 'parameters'
-  const [agentForm, setAgentForm] = useState({
-    agent_name: '',
-    provider: 'Vistara AI',
-    workflow_id: '',
-    source: 'vistara-ai',
-    description: '',
-    parameters: [],
-    goal_key: '',
-    goal_value: '',
-    user_id: '',
-    system_instruction: '',
-    first_message: '',
-    language: 'Hindi',
-    voice: 'meera',
-    calling_method: 'traditional',
-    deliverables: []
-  });
+  const [editingAgent, setEditingAgent] = useState(null); // active agent object for test calls
   const [testCallModalOpen, setTestCallModalOpen] = useState(false);
   const [testCallForm, setTestCallForm] = useState({ mobile_number: '', customer_name: 'Test User' });
   const [testCalling, setTestCalling] = useState(false);
@@ -629,32 +610,17 @@ function AdminPanel({ tab }) {
   ];
 
   // Agent form actions
+  // Agent navigation actions - Navigates to dedicated page instead of opening popup modal
   const openAgentCreate = () => {
-    setEditingAgent(null);
-    setUserDropdownOpen(false);
-    setUserSearchQuery('');
-    setAgentModalTab('settings');
-    setAgentForm({
-      agent_name: '',
-      provider: 'Vistara AI',
-      workflow_id: '',
-      source: 'vistara-ai',
-      description: '',
-      parameters: [
-        { label: "Customer Name", key: "customer_name", required: true, db_field: "name" },
-        { label: "Mobile Number", key: "mobile_number", required: true, db_field: "number" }
-      ],
-      goal_key: '',
-      goal_value: '',
-      user_id: '',
-      system_instruction: '',
-      first_message: '',
-      language: 'Hindi',
-      voice: 'meera',
-      calling_method: 'traditional',
-      deliverables: []
-    });
-    setAgentModalOpen(true);
+    navigate('/admin/agents/create');
+  };
+
+  const openAgentEdit = (agent) => {
+    navigate(`/admin/agents/edit/${agent.id}`);
+  };
+
+  const openAgentDuplicate = (agent) => {
+    navigate('/admin/agents/create', { state: { duplicateFrom: agent } });
   };
 
   const parseAgentParameters = (params) => {
@@ -671,46 +637,15 @@ function AdminPanel({ tab }) {
     return [];
   };
 
-  const openAgentEdit = (agent) => {
-    setEditingAgent(agent);
-    setUserDropdownOpen(false);
-    setUserSearchQuery('');
-    setAgentModalTab('settings');
-    const parsed = parseAgentParameters(agent.parameters);
-    setAgentForm({
-      agent_name: agent.agent_name || '',
-      provider: agent.provider || 'Vistara AI',
-      workflow_id: agent.workflow_id || '',
-      source: agent.source || 'vistara-ai',
-      description: agent.description || '',
-      parameters: parsed.length > 0
-        ? parsed.map(p => ({ ...p }))
-        : defaultParameters.map(p => ({ ...p })),
-      goal_key: agent.goal_key || '',
-      goal_value: agent.goal_value || '',
-      user_id: agent.user_id || '',
-      system_instruction: agent.system_instruction || '',
-      first_message: agent.first_message || '',
-      language: agent.language || 'Hindi',
-      voice: agent.voice || 'meera',
-      calling_method: agent.calling_method || 'traditional',
-      deliverables: Array.isArray(agent.deliverables) ? agent.deliverables : []
-    });
-    setAgentModalOpen(true);
-  };
-
   const agentTestParameters = useMemo(() => {
-    const rawForm = parseAgentParameters(agentForm?.parameters);
     const rawEditing = parseAgentParameters(editingAgent?.parameters);
-    const rawParams = rawForm.length > 0 ? rawForm : rawEditing;
-
-    return rawParams.filter(p => {
+    return rawEditing.filter(p => {
       if (!p || typeof p !== 'object') return false;
       const key = (p.key || '').trim().toLowerCase();
       const dbField = (p.db_field || '').trim().toLowerCase();
       return dbField !== 'name' && dbField !== 'number' && key !== 'customer_name' && key !== 'mobile_number';
     });
-  }, [agentForm, editingAgent]);
+  }, [editingAgent]);
 
   const getInitialTestValue = (param) => {
     const key = (param.key || '').trim().toLowerCase();
@@ -747,13 +682,19 @@ function AdminPanel({ tab }) {
     return `Test ${param.label || param.key}`;
   };
 
-  const openTestCallModal = () => {
+  const openTestCallModal = (agent) => {
+    const targetAgent = agent || editingAgent;
+    if (!targetAgent) return;
+    setEditingAgent(targetAgent);
     const initialForm = {
       mobile_number: '',
-      customer_name: 'Test User'
+      customer_name: 'Test Customer'
     };
-    agentTestParameters.forEach(param => {
-      if (param.key) {
+    const parsed = parseAgentParameters(targetAgent.parameters);
+    parsed.forEach(param => {
+      const key = (param.key || '').trim().toLowerCase();
+      const dbField = (param.db_field || '').trim().toLowerCase();
+      if (dbField !== 'name' && dbField !== 'number' && key !== 'customer_name' && key !== 'mobile_number') {
         initialForm[param.key] = getInitialTestValue(param);
       }
     });
@@ -791,121 +732,6 @@ function AdminPanel({ tab }) {
     } finally {
       testCallInFlight.current = false;
       setTestCalling(false);
-    }
-  };
-
-  // Duplicate Agent action (SUPERADMIN only) - opens the Create Agent modal
-  // pre-filled with the selected agent's data, but always creates a NEW agent
-  // (editingAgent stays null so saveAgent() takes the "create" path), and the
-  // Mapped User field is always reset to Unassigned.
-  const openAgentDuplicate = (agent) => {
-    setEditingAgent(null);
-    setUserDropdownOpen(false);
-    setUserSearchQuery('');
-    setAgentModalTab('settings');
-    const parsed = parseAgentParameters(agent.parameters);
-    setAgentForm({
-      agent_name: `${agent.agent_name} (Copy)`,
-      provider: agent.provider || 'Vistara AI',
-      workflow_id: '',
-      source: agent.source || 'vistara-ai',
-      description: agent.description || '',
-      parameters: parsed.length > 0
-        ? parsed.map(p => ({ ...p }))
-        : defaultParameters.map(p => ({ ...p })),
-      goal_key: agent.goal_key || '',
-      goal_value: agent.goal_value || '',
-      user_id: '',
-      system_instruction: agent.system_instruction || '',
-      first_message: agent.first_message || '',
-      language: agent.language || 'Hindi',
-      voice: agent.voice || 'meera',
-      calling_method: agent.calling_method || 'traditional',
-      deliverables: Array.isArray(agent.deliverables) ? agent.deliverables : []
-    });
-    setAgentModalOpen(true);
-  };
-
-  const handleAddParameter = () => {
-    setAgentForm(prev => ({
-      ...prev,
-      parameters: [
-        ...prev.parameters,
-        { label: '', key: '', required: false, db_field: '' }
-      ]
-    }));
-  };
-
-  const handleRemoveParameter = (index) => {
-    setAgentForm(prev => ({
-      ...prev,
-      parameters: prev.parameters.filter((_, idx) => idx !== index)
-    }));
-  };
-
-  const handleUpdateParameter = (index, field, value) => {
-    setAgentForm(prev => ({
-      ...prev,
-      parameters: prev.parameters.map((p, idx) => {
-        if (idx === index) {
-          return { ...p, [field]: value };
-        }
-        return p;
-      })
-    }));
-  };
-
-  const saveAgent = async (e) => {
-    e.preventDefault();
-
-    // Validate parameter keys
-    if (Array.isArray(agentForm.parameters)) {
-      const keys = agentForm.parameters.map(p => (p.key || '').trim().toLowerCase());
-      const hasEmptyKey = agentForm.parameters.some(p => !(p.key || '').trim());
-      if (hasEmptyKey) {
-        showToast('All parameter keys must be filled out.', 'danger');
-        return;
-      }
-      const uniqueKeys = new Set(keys);
-      if (uniqueKeys.size !== keys.length) {
-        showToast('Parameter keys must be unique. Duplicate keys are not allowed.', 'danger');
-        return;
-      }
-
-      const hasEmptyLabel = agentForm.parameters.some(p => !(p.label || '').trim());
-      if (hasEmptyLabel) {
-        showToast('All parameter labels must be filled out.', 'danger');
-        return;
-      }
-
-      if (agentForm.goal_key) {
-        const goalKeyTrimmed = agentForm.goal_key.trim();
-        const goalKeyRegex = /^[a-zA-Z0-9_]+$/;
-        if (!goalKeyRegex.test(goalKeyTrimmed)) {
-          showToast('Goal Parameter Key must contain only letters, numbers, and underscores (no spaces or special characters).', 'danger');
-          return;
-        }
-      }
-    }
-
-    try {
-      if (editingAgent) {
-        // Edit Agent
-        await axios.put(`/api/agent/${editingAgent.id}`, agentForm, {
-          headers: { 'X-CSRF-Token': document.cookie.match(/__Secure-csrf=([^;]+)/)?.[1] || '' }
-        });
-        showToast('Agent updated successfully.');
-      } else {
-        // Create Agent
-        await axios.post('/api/agent', agentForm, {
-          headers: { 'X-CSRF-Token': document.cookie.match(/__Secure-csrf=([^;]+)/)?.[1] || '' }
-        });
-        showToast('Agent deployed successfully.');
-      }
-      setAgentModalOpen(false);
-      fetchAgents();
-    } catch (err) {
-      showToast(err.response?.data?.message || 'Failed to save agent.', 'danger');
     }
   };
 
@@ -1910,7 +1736,12 @@ function AdminPanel({ tab }) {
                         {currentUser?.role === 'SUPERADMIN' && (
                           <td className="text-end">
                             <div className="d-flex justify-content-end gap-2">
-                              <button className="btn btn-sm btn-outline-secondary border-0 p-1.5" onClick={() => openAgentEdit(a)} style={{ borderRadius: '6px' }} title="Update agent configurations">
+                              <button className="btn btn-sm btn-outline-success border-0 p-1.5" onClick={() => openTestCallModal(a)} style={{ borderRadius: '6px' }} title="Place live verification test call">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                                  <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path>
+                                </svg>
+                              </button>
+                              <button className="btn btn-sm btn-outline-secondary border-0 p-1.5" onClick={() => openAgentEdit(a)} style={{ borderRadius: '6px' }} title="Update agent configurations on dedicated page">
                                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                                   <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
                                   <path d="M18.5 2.5a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
@@ -2091,484 +1922,6 @@ function AdminPanel({ tab }) {
         </div>
       )}
 
-      {/* AGENT CREATE/EDIT BOOTSTRAP MODAL DIALOG */}
-      {agentModalOpen && (
-        <div className="modal show d-block" tabIndex="-1" style={{ background: 'rgba(22, 22, 22, 0.45)', backdropFilter: 'blur(4px)', zIndex: 1050 }}>
-          <div className="modal-dialog modal-dialog-centered" style={{ maxWidth: '980px' }}>
-            <div className="modal-content border-0 shadow-lg" style={{ borderRadius: '18px', overflow: 'hidden' }}>
-              <div className="modal-header border-bottom px-4 pt-4 pb-3" style={{ background: '#fafbfc' }}>
-                <div className="d-flex align-items-center gap-2">
-                  <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: 'linear-gradient(135deg, #FF6B00 0%, #FF8800 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff' }}>
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
-                      <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-                      <line x1="12" x2="12" y1="19" y2="22"></line>
-                    </svg>
-                  </div>
-                  <div>
-                    <div className="d-flex align-items-center gap-2">
-                      <h5 className="modal-title font-weight-bold mb-0" style={{ fontWeight: 800 }}>
-                        {editingAgent ? 'Configure Voice Agent' : 'Create Voice Agent'}
-                      </h5>
-                      <span className="badge" style={{ backgroundColor: 'rgba(255, 107, 0, 0.1)', color: '#FF6B00', fontSize: '0.72rem', fontWeight: 700, borderRadius: '6px', padding: '4px 8px' }}>
-                        Vistara AI Provider
-                      </span>
-                    </div>
-                    <p className="text-secondary small mb-0" style={{ fontSize: '0.75rem' }}>
-                      Automated 2-way sync: modifications in this builder immediately sync with the voice telephony provider.
-                    </p>
-                  </div>
-                </div>
-                <div className="d-flex align-items-center gap-2">
-                  {editingAgent && currentUser?.role === 'SUPERADMIN' && (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1.5"
-                      onClick={openTestCallModal}
-                      style={{ borderRadius: '8px', fontWeight: 600, fontSize: '0.8rem', padding: '6px 12px' }}
-                    >
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                        <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path>
-                      </svg>
-                      Test Call
-                    </button>
-                  )}
-                  <button type="button" className="btn-close" onClick={() => setAgentModalOpen(false)} aria-label="Close"></button>
-                </div>
-              </div>
-
-              {/* Navigation Tabs */}
-              <div className="px-4 pt-3 border-bottom bg-white d-flex gap-2">
-                <button
-                  type="button"
-                  className={`btn btn-sm ${agentModalTab === 'settings' ? 'btn-primary' : 'btn-light'}`}
-                  onClick={() => setAgentModalTab('settings')}
-                  style={{ borderRadius: '8px', fontWeight: 600, fontSize: '0.8rem', padding: '6px 14px' }}
-                >
-                  1. Core & Telephony
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${agentModalTab === 'prompt' ? 'btn-primary' : 'btn-light'}`}
-                  onClick={() => setAgentModalTab('prompt')}
-                  style={{ borderRadius: '8px', fontWeight: 600, fontSize: '0.8rem', padding: '6px 14px' }}
-                >
-                  2. Voice Persona & Instructions
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${agentModalTab === 'parameters' ? 'btn-primary' : 'btn-light'}`}
-                  onClick={() => setAgentModalTab('parameters')}
-                  style={{ borderRadius: '8px', fontWeight: 600, fontSize: '0.8rem', padding: '6px 14px' }}
-                >
-                  3. Goals & Call Parameters
-                </button>
-              </div>
-
-              <form onSubmit={saveAgent}>
-                <div className="modal-body p-4" style={{ maxHeight: '68vh', overflowY: 'auto' }}>
-                  {/* TAB 1: CORE & TELEPHONY */}
-                  {agentModalTab === 'settings' && (
-                    <div className="row g-3">
-                      <div className="col-md-6">
-                        <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>Agent Display Name *</label>
-                        <input
-                          type="text"
-                          required
-                          className="form-control"
-                          value={agentForm.agent_name}
-                          onChange={(e) => setAgentForm({ ...agentForm, agent_name: e.target.value })}
-                          placeholder="e.g. Sales Hyundai (Priya)"
-                          style={{ borderRadius: '10px', fontSize: '0.85rem' }}
-                        />
-                      </div>
-                      <div className="col-md-6">
-                        <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>Telephony Provider</label>
-                        <input
-                          type="text"
-                          disabled
-                          className="form-control bg-light"
-                          value="Vistara AI (Active Integration)"
-                          style={{ borderRadius: '10px', fontSize: '0.85rem' }}
-                        />
-                      </div>
-
-                      <div className="col-12">
-                        <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>Description</label>
-                        <textarea
-                          className="form-control"
-                          rows="2"
-                          value={agentForm.description || ''}
-                          onChange={(e) => setAgentForm({ ...agentForm, description: e.target.value })}
-                          placeholder="e.g. Hyundai automobile outbound booking verification voice agent"
-                          style={{ borderRadius: '10px', fontSize: '0.85rem' }}
-                        />
-                      </div>
-
-                      <div className="col-md-4">
-                        <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>Voice</label>
-                        <select
-                          className="form-select"
-                          value={agentForm.voice || 'meera'}
-                          onChange={(e) => setAgentForm({ ...agentForm, voice: e.target.value })}
-                          style={{ borderRadius: '10px', fontSize: '0.85rem' }}
-                        >
-                          <option value="meera">Meera (Female Hindi - Natural & Warm)</option>
-                          <option value="mishka">Mishka (Female Hindi - Conversational)</option>
-                          <option value="aarti">Aarti (Female Hindi - Professional)</option>
-                          <option value="rohan">Rohan (Male Hindi - Energetic)</option>
-                          <option value="aravind">Aravind (Male Hindi - Executive)</option>
-                        </select>
-                      </div>
-
-                      <div className="col-md-4">
-                        <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>Primary Language</label>
-                        <select
-                          className="form-select"
-                          value={agentForm.language || 'Hindi'}
-                          onChange={(e) => setAgentForm({ ...agentForm, language: e.target.value })}
-                          style={{ borderRadius: '10px', fontSize: '0.85rem' }}
-                        >
-                          <option value="Hindi">Hindi (Devanagari)</option>
-                          <option value="English">English</option>
-                          <option value="Hinglish">Hinglish</option>
-                          <option value="Marathi">Marathi</option>
-                          <option value="Gujarati">Gujarati</option>
-                          <option value="Tamil">Tamil</option>
-                          <option value="Telugu">Telugu</option>
-                          <option value="Kannada">Kannada</option>
-                          <option value="Bengali">Bengali</option>
-                          <option value="Punjabi">Punjabi</option>
-                        </select>
-                      </div>
-
-                      <div className="col-md-4">
-                        <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>Calling Method</label>
-                        <select
-                          className="form-select"
-                          value={agentForm.calling_method || 'traditional'}
-                          onChange={(e) => setAgentForm({ ...agentForm, calling_method: e.target.value })}
-                          style={{ borderRadius: '10px', fontSize: '0.85rem' }}
-                        >
-                          <option value="traditional">Traditional (Outbound PSTN)</option>
-                        </select>
-                      </div>
-
-                      <div className="col-md-6">
-                        <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>
-                          Provider Workflow / Agent ID <span className="text-muted">(Optional)</span>
-                        </label>
-                        <input
-                          type="text"
-                          className="form-control"
-                          value={agentForm.workflow_id || ''}
-                          onChange={(e) => setAgentForm({ ...agentForm, workflow_id: e.target.value })}
-                          placeholder="Auto-provisioned on Vistara AI if blank"
-                          style={{ borderRadius: '10px', fontSize: '0.85rem' }}
-                        />
-                        <div className="text-muted small mt-1" style={{ fontSize: '0.72rem' }}>
-                          Leave empty to automatically create a new agent on Vistara AI, or paste an existing agent ID.
-                        </div>
-                      </div>
-
-                      <div className="col-md-6 position-relative">
-                        <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>Mapped Dealership User</label>
-                        <div
-                          className="form-select text-start d-flex justify-content-between align-items-center"
-                          onClick={() => {
-                            if (editingAgent?.user_id) return;
-                            setUserDropdownOpen(!userDropdownOpen);
-                            setUserSearchQuery('');
-                          }}
-                          style={{
-                            borderRadius: '10px',
-                            fontSize: '0.85rem',
-                            cursor: editingAgent?.user_id ? 'not-allowed' : 'pointer',
-                            backgroundColor: editingAgent?.user_id ? '#e9ecef' : '#fff',
-                            opacity: editingAgent?.user_id ? 0.85 : 1,
-                            minHeight: '38px'
-                          }}
-                        >
-                          <span className={agentForm.user_id ? 'text-dark' : 'text-muted'}>
-                            {users.find(u => u.id === agentForm.user_id)?.email || 'Select User (Unassigned)'}
-                          </span>
-                          {!editingAgent?.user_id && (
-                            <span className="dropdown-caret" style={{ borderTop: '4px solid #6c757d', borderRight: '4px solid transparent', borderLeft: '4px solid transparent', display: 'inline-block', width: 0, height: 0, marginLeft: '5px' }}></span>
-                          )}
-                        </div>
-
-                        {userDropdownOpen && (
-                          <>
-                            <div
-                              style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 999 }}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setUserDropdownOpen(false);
-                              }}
-                            />
-                            <div
-                              className="card border shadow-lg mt-1 p-2 position-absolute w-100"
-                              style={{
-                                zIndex: 1000,
-                                borderRadius: '12px',
-                                maxHeight: '250px',
-                                overflow: 'hidden',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                backgroundColor: '#fff'
-                              }}
-                            >
-                              <div className="mb-2">
-                                <input
-                                  type="text"
-                                  className="form-control form-control-sm"
-                                  placeholder="Search user..."
-                                  value={userSearchQuery}
-                                  onChange={(e) => setUserSearchQuery(e.target.value)}
-                                  autoFocus
-                                  style={{ borderRadius: '8px', fontSize: '0.85rem' }}
-                                  onClick={(e) => e.stopPropagation()}
-                                />
-                              </div>
-                              <div style={{ overflowY: 'auto', flex: 1, maxHeight: '180px' }}>
-                                <div
-                                  className="dropdown-item py-2 px-2.5 text-muted"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setAgentForm({ ...agentForm, user_id: '' });
-                                    setUserDropdownOpen(false);
-                                  }}
-                                  style={{ cursor: 'pointer', fontSize: '0.875rem', borderBottom: '1px solid rgba(0, 0, 0, 0.06)' }}
-                                >
-                                  Select User (Unassigned)
-                                </div>
-                                {users
-                                  .filter(u => (u.email || '').toLowerCase().includes(userSearchQuery.toLowerCase()))
-                                  .map(u => (
-                                    <div
-                                      key={u.id}
-                                      className={`dropdown-item py-2 px-2.5 ${u.id === agentForm.user_id ? 'bg-primary text-white' : 'text-dark'}`}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setAgentForm({ ...agentForm, user_id: u.id });
-                                        setUserDropdownOpen(false);
-                                      }}
-                                      style={{ cursor: 'pointer', fontSize: '0.875rem', borderBottom: '1px solid rgba(0, 0, 0, 0.06)' }}
-                                    >
-                                      {u.email}
-                                    </div>
-                                  ))
-                                }
-                              </div>
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* TAB 2: VOICE PERSONA & INSTRUCTIONS */}
-                  {agentModalTab === 'prompt' && (
-                    <div className="d-flex flex-column gap-3">
-                      <div>
-                        <div className="d-flex justify-content-between align-items-center mb-1">
-                          <label className="form-label small text-dark mb-0" style={{ fontWeight: 700 }}>
-                            First Message / Opening Line
-                          </label>
-                          <span className="badge bg-warning-subtle text-warning-emphasis" style={{ fontSize: '0.68rem', fontWeight: 600 }}>
-                            Spoken directly as audio
-                          </span>
-                        </div>
-                        <input
-                          type="text"
-                          className="form-control"
-                          value={agentForm.first_message || ''}
-                          onChange={(e) => setAgentForm({ ...agentForm, first_message: e.target.value })}
-                          placeholder="नमस्ते.. मैं हुंडई से प्रिया बोल रही हूँ। आपकी कार बुकिंग को लेकर बस दो मिनट बात हो सकती है?"
-                          style={{ borderRadius: '10px', fontSize: '0.85rem' }}
-                        />
-                        <div className="text-secondary small mt-1" style={{ fontSize: '0.73rem' }}>
-                          ⚠️ <strong>Vistara Rule:</strong> Do NOT put <code className="text-dark">{'{{tokens}}'}</code> in the first message. It is converted to audio immediately by TTS.
-                        </div>
-                      </div>
-
-                      <div>
-                        <div className="d-flex justify-content-between align-items-center mb-1">
-                          <label className="form-label small text-dark mb-0" style={{ fontWeight: 700 }}>
-                            System Instruction (Agent Persona & Master Script)
-                          </label>
-                          <span className="text-muted small" style={{ fontSize: '0.72rem' }}>
-                            Full 10-section instructions for Priya / Agent
-                          </span>
-                        </div>
-                        <textarea
-                          className="form-control font-monospace"
-                          rows="14"
-                          value={agentForm.system_instruction || ''}
-                          onChange={(e) => setAgentForm({ ...agentForm, system_instruction: e.target.value })}
-                          placeholder="# PRIYA — Booking & Delivery Verification Voice Agent&#10;&#10;## 1. Identity & Persona&#10;You are Priya, a customer care executive calling on behalf of Hyundai...&#10;&#10;## 2. Language & Speech Rules&#10;Speak in natural Devanagari Hindi..."
-                          style={{ borderRadius: '10px', fontSize: '0.82rem', lineHeight: '1.45', backgroundColor: '#fafbfc' }}
-                        />
-                        <div className="text-secondary small mt-1" style={{ fontSize: '0.73rem' }}>
-                          Placeholders like <code className="text-dark">{'{{customer_name}}'}</code>, <code className="text-dark">{'{{vehicle_model}}'}</code> are dynamically injected at call time.
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* TAB 3: GOALS & CALL PARAMETERS */}
-                  {agentModalTab === 'parameters' && (
-                    <div className="d-flex flex-column gap-3">
-                      <div className="row g-3 p-3 bg-light rounded-3 border">
-                        <div className="col-md-6">
-                          <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>Goal Parameter Key</label>
-                          <input
-                            type="text"
-                            className="form-control"
-                            value={agentForm.goal_key || ''}
-                            onChange={(e) => setAgentForm({ ...agentForm, goal_key: e.target.value.trim() })}
-                            placeholder="e.g. Booking Confirmed"
-                            style={{ borderRadius: '10px', fontSize: '0.85rem' }}
-                          />
-                        </div>
-                        <div className="col-md-6">
-                          <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>Goal Success Value</label>
-                          <input
-                            type="text"
-                            className="form-control"
-                            value={agentForm.goal_value || ''}
-                            onChange={(e) => setAgentForm({ ...agentForm, goal_value: e.target.value })}
-                            placeholder="e.g. Yes"
-                            style={{ borderRadius: '10px', fontSize: '0.85rem' }}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="border rounded-3 p-3 bg-white">
-                        <div className="d-flex justify-content-between align-items-center mb-2">
-                          <div>
-                            <h6 style={{ fontWeight: 800, fontSize: '0.875rem', margin: 0 }} className="text-dark">Dynamic Call Variables</h6>
-                            <span className="text-secondary" style={{ fontSize: '0.72rem' }}>Mapped fields injected into call script & webhook results.</span>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-outline-primary d-flex align-items-center gap-1"
-                            onClick={handleAddParameter}
-                            style={{ fontSize: '0.75rem', borderRadius: '6px', padding: '4px 10px' }}
-                          >
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                              <line x1="12" y1="5" x2="12" y2="19"></line>
-                              <line x1="5" y1="12" x2="19" y2="12"></line>
-                            </svg>
-                            Add Field
-                          </button>
-                        </div>
-
-                        <div className="table-responsive border rounded-2" style={{ maxHeight: '280px', overflowY: 'auto' }}>
-                          <table className="table table-sm align-middle mb-0" style={{ fontSize: '0.8rem' }}>
-                            <thead className="bg-light sticky-top">
-                              <tr>
-                                <th style={{ width: '28%', fontWeight: 700, padding: '6px' }} className="text-secondary small">Display Label</th>
-                                <th style={{ width: '28%', fontWeight: 700, padding: '6px' }} className="text-secondary small">Variable Key</th>
-                                <th style={{ width: '14%', fontWeight: 700, padding: '6px' }} className="text-center text-secondary small">Required</th>
-                                <th style={{ width: '20%', fontWeight: 700, padding: '6px' }} className="text-secondary small">DB Field</th>
-                                <th style={{ width: '10%', fontWeight: 700, padding: '6px' }} className="text-center text-secondary small">Action</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {Array.isArray(agentForm.parameters) && agentForm.parameters.map((param, index) => {
-                                const isSystem = index === 0 || index === 1;
-                                return (
-                                  <tr key={param.key || `param-${index}`}>
-                                    <td style={{ padding: '4px' }}>
-                                      <input
-                                        type="text"
-                                        required
-                                        className="form-control form-control-sm"
-                                        value={param.label}
-                                        onChange={(e) => handleUpdateParameter(index, 'label', e.target.value)}
-                                        placeholder="e.g. Vehicle Model"
-                                        style={{ borderRadius: '6px', fontSize: '0.75rem' }}
-                                      />
-                                    </td>
-                                    <td style={{ padding: '4px' }}>
-                                      <input
-                                        type="text"
-                                        required
-                                        disabled={isSystem}
-                                        className="form-control form-control-sm font-monospace"
-                                        value={param.key}
-                                        onChange={(e) => handleUpdateParameter(index, 'key', e.target.value.replace(/[^a-zA-Z0-9_]/g, ''))}
-                                        placeholder="e.g. vehicle_model"
-                                        style={{ borderRadius: '6px', fontSize: '0.725rem' }}
-                                      />
-                                    </td>
-                                    <td style={{ padding: '4px' }} className="text-center">
-                                      <input
-                                        type="checkbox"
-                                        disabled={isSystem}
-                                        className="form-check-input m-0"
-                                        checked={param.required === true || param.required === 'true'}
-                                        onChange={(e) => handleUpdateParameter(index, 'required', e.target.checked)}
-                                        style={{ cursor: 'pointer' }}
-                                      />
-                                    </td>
-                                    <td style={{ padding: '4px' }}>
-                                      <select
-                                        disabled={isSystem}
-                                        className="form-select form-select-sm"
-                                        value={param.db_field || ''}
-                                        onChange={(e) => handleUpdateParameter(index, 'db_field', e.target.value || undefined)}
-                                        style={{ borderRadius: '6px', fontSize: '0.725rem' }}
-                                      >
-                                        <option value="">None</option>
-                                        <option value="name">Name</option>
-                                        <option value="number">Number</option>
-                                      </select>
-                                    </td>
-                                    <td style={{ padding: '4px' }} className="text-center">
-                                      <button
-                                        type="button"
-                                        disabled={isSystem}
-                                        className="btn btn-sm btn-outline-danger border-0 p-1"
-                                        onClick={() => handleRemoveParameter(index)}
-                                        style={{ borderRadius: '6px' }}
-                                      >
-                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                                          <polyline points="3 6 5 6 21 6"></polyline>
-                                          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                                        </svg>
-                                      </button>
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <div className="modal-footer border-top bg-light px-4 py-3 d-flex justify-content-between">
-                  <div className="text-muted small" style={{ fontSize: '0.75rem' }}>
-                    {agentForm.workflow_id ? `Provider Agent: ${agentForm.workflow_id}` : 'Will be automatically created at Vistara AI'}
-                  </div>
-                  <div className="d-flex gap-2">
-                    <button type="button" className="btn btn-light py-2 px-3" style={{ borderRadius: '10px', fontSize: '0.85rem' }} onClick={() => setAgentModalOpen(false)}>
-                      Cancel
-                    </button>
-                    <button type="submit" className="glass-btn-primary py-2 px-4" style={{ borderRadius: '10px', fontSize: '0.85rem' }}>
-                      {editingAgent ? 'Save & Sync with Provider' : 'Create & Provision Agent'}
-                    </button>
-                  </div>
-                </div>
-              </form>
-            </div>
-          </div>
-        </div>
-      )}
 
       {testCallModalOpen && editingAgent && currentUser?.role === 'SUPERADMIN' && (
         <div className="modal show d-block" tabIndex="-1" style={{ background: 'rgba(22, 22, 22, 0.45)', backdropFilter: 'blur(4px)', zIndex: 1060 }}>

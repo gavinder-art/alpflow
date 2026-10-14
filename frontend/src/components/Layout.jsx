@@ -47,6 +47,8 @@ function Layout() {
     if (pathname.startsWith('/profile')) return 'My Profile';
     if (pathname.startsWith('/admin/dashboard')) return 'Admin Console';
     if (pathname.startsWith('/admin/users')) return 'User Accounts';
+    if (pathname.startsWith('/admin/agents/create')) return 'Create Voice Agent';
+    if (pathname.startsWith('/admin/agents/edit')) return 'Configure Voice Agent';
     if (pathname.startsWith('/admin/agents')) return 'Telephony Agents';
     if (pathname.startsWith('/admin/call-history')) return 'Admin Call History';
     if (pathname.startsWith('/dashboard')) return 'Dealer console';
@@ -150,7 +152,7 @@ function Layout() {
                     <span className="sidebar__link-text">OEMs</span>
                   </Link>
                 )}
-                <Link to="/admin/agents" className={`sidebar__link ${location.pathname === '/admin/agents' ? 'sidebar__link--active' : ''}`}>
+                <Link to="/admin/agents" className={`sidebar__link ${location.pathname.startsWith('/admin/agents') ? 'sidebar__link--active' : ''}`}>
                   <span className="sidebar__link-icon">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                       <rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect>
