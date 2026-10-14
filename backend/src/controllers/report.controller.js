@@ -182,7 +182,6 @@ const buildCallLogsWhere = async (query, orgId, user) => {
 const callListSelect = {
   id: true,
   call_id: true,
-  provider_call_id: true,
   campaign_id: true,
   agent_id: true,
   contact_number: true,
@@ -1038,14 +1037,14 @@ const syncCallWithProvider = async (req, res) => {
       return Responder.notFound(res, 'Call record not found.');
     }
 
-    const providerCallId = call.provider_call_id || call.call_id;
-    if (!providerCallId) {
-      return Responder.badRequest(res, 'No provider call ID found on this record.');
+    const callId = call.call_id;
+    if (!callId) {
+      return Responder.badRequest(res, 'No call ID found on this record.');
     }
 
     const vistaraService = require('../services/ai.service');
-    console.log(`[Call Sync] Querying Vistara AI GET /api/v1/calls/${providerCallId}...`);
-    const authoritative = await vistaraService.getCall(providerCallId);
+    console.log(`[Call Sync] Querying Vistara AI GET /api/v1/calls/${callId}...`);
+    const authoritative = await vistaraService.getCall(callId);
     
     if (!authoritative) {
       return Responder.error(res, 'No response received from Vistara AI.');

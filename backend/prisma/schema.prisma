@@ -62,9 +62,9 @@ model Oem {
 
 model Campaign {
   id                  String     @id @default(uuid())
-  org_id              String?
+  org_id              String
   name                String
-  agent_id            String?
+  agent_id            String
   status              String     @default("Running")
   retry_enabled       Boolean    @default(false)
   retry_max           Int        @default(3)
@@ -80,12 +80,12 @@ model Campaign {
   updated_date        DateTime   @default(now()) @updatedAt
   is_deleted          Boolean    @default(false)
   summary_email_sent  Boolean    @default(false)
-  user_id             String?
+  user_id             String
   workflow_enabled    Boolean    @default(false)
   workflow_id         String?
-  agent               CallAgent? @relation(fields: [agent_id], references: [id])
+  agent               CallAgent  @relation(fields: [agent_id], references: [id])
   workflow            Workflow?  @relation(fields: [workflow_id], references: [id])
-  user                User?      @relation("UserCampaigns", fields: [user_id], references: [id])
+  user                User       @relation("UserCampaigns", fields: [user_id], references: [id])
   contacts            Contact[]
   contactWorkflowStates ContactWorkflowState[]
 
@@ -148,7 +148,6 @@ model CallHistory {
   id                         String         @id @default(uuid())
   org_id                     String?
   call_id                    String
-  provider_call_id           String?
   campaign_id                String?
   agent_id                   String?
   contact_number             String
@@ -169,7 +168,6 @@ model CallHistory {
 
   @@index([org_id, created_date])
   @@index([call_id])
-  @@index([provider_call_id])
   @@index([campaign_id])
   @@index([agent_id])
   @@index([status])

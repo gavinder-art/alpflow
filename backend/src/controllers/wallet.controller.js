@@ -181,10 +181,10 @@ const getTransactionHistory = async (req, res) => {
       if (matchingCampaignIds.length > 0) {
         const calls = await prisma.callHistory.findMany({
           where: { campaign_id: { in: matchingCampaignIds } },
-          select: { call_id: true, provider_call_id: true, id: true },
+          select: { call_id: true, id: true },
           take: 1000
         });
-        campaignCallIds = calls.flatMap(c => [c.call_id, c.provider_call_id, c.id]).filter(Boolean);
+        campaignCallIds = calls.flatMap(c => [c.call_id, c.id]).filter(Boolean);
       }
 
       const orConditions = [];
@@ -237,7 +237,6 @@ const getTransactionHistory = async (req, res) => {
           where: {
             OR: [
               { call_id: { in: chunk } },
-              { provider_call_id: { in: chunk } },
               { id: { in: chunk } }
             ]
           }
@@ -277,7 +276,6 @@ const getTransactionHistory = async (req, res) => {
     const callHistoryMap = new Map();
     callHistories.forEach(ch => {
       if (ch.call_id) callHistoryMap.set(ch.call_id, ch);
-      if (ch.provider_call_id) callHistoryMap.set(ch.provider_call_id, ch);
       if (ch.id) callHistoryMap.set(ch.id, ch);
     });
     const campaignMap = new Map(campaigns.map(c => [c.id, { name: c.name, dealerName: c.user ? (c.user.name || c.user.email) : 'N/A' }]));

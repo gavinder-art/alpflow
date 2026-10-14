@@ -218,7 +218,7 @@ async function processCallTriggerJob(job) {
         });
 
         if (activeInFlightCall) {
-          console.warn(`[Call Worker] Contact ${contact_id} (${resolvedContactNumber}) already has an active in-flight call (ID: ${activeInFlightCall.id}, Call ID: ${activeInFlightCall.call_id || activeInFlightCall.provider_call_id}) triggered < 2m ago. Skipping duplicate call trigger.`);
+          console.warn(`[Call Worker] Contact ${contact_id} (${resolvedContactNumber}) already has an active in-flight call (ID: ${activeInFlightCall.id}, Call ID: ${activeInFlightCall.call_id}) triggered < 2m ago. Skipping duplicate call trigger.`);
           return;
         }
       }
@@ -295,12 +295,11 @@ async function processCallTriggerJob(job) {
       request_id = vistaraRes.callId || vistaraRes.call_id || vistaraRes.id || appCallId;
       status = 'INITIATED';
 
-      // 3. Create initial CallHistory record with application call_id and provider_call_id
+      // 3. Create initial CallHistory record with Vistara call_id
       await prisma.callHistory.create({
         data: {
           org_id: resolvedOrgId,
-          call_id: appCallId,
-          provider_call_id: request_id,
+          call_id: request_id,
           campaign_id: campaign_id || null,
           agent_id: campaign_agent_id || null,
           contact_number: resolvedContactNumber,
@@ -361,7 +360,6 @@ async function processCallTriggerJob(job) {
               data: {
                 org_id: resolvedOrgId,
                 call_id: failedCallId,
-                provider_call_id: `failed-trigger-${crypto.randomUUID()}`,
                 campaign_id: campaign_id,
                 agent_id: campaign_agent_id || null,
                 contact_number: resolvedContactNumber,

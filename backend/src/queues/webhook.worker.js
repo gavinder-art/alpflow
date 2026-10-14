@@ -221,8 +221,7 @@ async function processWebhookJob(jobData, jobId = null) {
 
     data = {
       event_type: 'CC_VOICE_CALL_COMPLETE',
-      call_id: resolvedAppCallId,
-      provider_call_id: resolvedCallId,
+      call_id: resolvedCallId,
       call_status: normalizedCallStatus,
       call_duration: durationVal,
       recording_url: callDetails.recordingUrl || callDetails.recording_url || rawPayload.recordingUrl || null,
@@ -266,9 +265,7 @@ async function processWebhookJob(jobData, jobId = null) {
     console.log(`==========================================================================\n`);
   }
 
-  const providerCallId = data?.provider_call_id;
-  const appCallId = data?.call_id || data?.app_call_id;
-  const callId = providerCallId || appCallId;
+  const callId = data?.call_id || data?.app_call_id;
 
   // Robust orgId resolution if missing in payload
   let orgIdResolved = data?.org_id;
@@ -277,8 +274,8 @@ async function processWebhookJob(jobData, jobId = null) {
       const existingCall = await prisma.callHistory.findFirst({
         where: {
           OR: [
-            ...(providerCallId ? [{ provider_call_id: providerCallId }] : []),
-            ...(appCallId ? [{ provider_call_id: appCallId }, { call_id: appCallId }] : [])
+            { call_id: callId },
+            ...(data?.app_call_id ? [{ call_id: data.app_call_id }] : [])
           ]
         },
         orderBy: { created_date: 'desc' }
@@ -316,22 +313,13 @@ async function processWebhookJob(jobData, jobId = null) {
     let resolvedCampaignId = data?.campaign_id || data?.campaignId || null;
 
     let existing = null;
-    // 1. Try exact provider_call_id first (most specific, avoids matching previous attempts for same contact)
-    if (providerCallId) {
-      existing = await prisma.callHistory.findFirst({
-        where: { provider_call_id: providerCallId },
-        orderBy: { created_date: 'desc' }
-      });
-    }
-
-    // 2. Fallback to callId or app_call_id matching (ordered by latest created_date)
-    if (!existing && callId) {
+    // 1. Try callId or app_call_id matching (ordered by latest created_date)
+    if (callId) {
       existing = await prisma.callHistory.findFirst({
         where: {
           OR: [
-            { provider_call_id: callId },
             { call_id: callId },
-            ...(data?.app_call_id ? [{ call_id: data.app_call_id }, { provider_call_id: data.app_call_id }] : [])
+            ...(data?.app_call_id ? [{ call_id: data.app_call_id }] : [])
           ]
         },
         orderBy: { created_date: 'desc' }
@@ -344,7 +332,7 @@ async function processWebhookJob(jobData, jobId = null) {
     const contactNumber = String(data?.customer_mobile || data?.phone_number || '').replace(/\D/g, '').slice(-10);
 
     if (!existing && contactNumber) {
-      // Robust Fallback: check if we have a recently initiated call history for this phone number that has a random call_id
+      // Robust Fallback: check if we have a recently initiated call history for this phone number
       existing = await prisma.callHistory.findFirst({
         where: {
           ...(data?.org_id ? { org_id: data.org_id } : {}),
@@ -355,10 +343,10 @@ async function processWebhookJob(jobData, jobId = null) {
       });
 
       if (existing) {
-        console.log(`[Webhook Worker] Matching fallback: updating provider_call_id for existing record from ${existing.provider_call_id} to ${callId}`);
+        console.log(`[Webhook Worker] Matching fallback: updating call_id for existing record from ${existing.call_id} to ${callId}`);
         existing = await prisma.callHistory.update({
           where: { id: existing.id },
-          data: { provider_call_id: callId }
+          data: { call_id: callId }
         });
         if (!resolvedCampaignId) {
           resolvedCampaignId = existing.campaign_id;
@@ -482,8 +470,7 @@ async function processWebhookJob(jobData, jobId = null) {
             existing = await prisma.callHistory.create({
               data: {
                 org_id: orgId || targetCampaign.org_id,
-                call_id: contact.id || callId,
-                provider_call_id: callId,
+                call_id: callId,
                 campaign_id: targetCampaign.id,
                 agent_id: targetCampaign.agent_id,
                 contact_number: contactNumber,
@@ -623,20 +610,12 @@ async function processWebhookJob(jobData, jobId = null) {
       return
     }
 
-    if (!existing && providerCallId) {
-      existing = await prisma.callHistory.findFirst({
-        where: { provider_call_id: providerCallId },
-        orderBy: { created_date: 'desc' }
-      });
-    }
-
     if (!existing && callId) {
       existing = await prisma.callHistory.findFirst({
         where: {
           OR: [
-            { provider_call_id: callId },
             { call_id: callId },
-            ...(data.app_call_id ? [{ call_id: data.app_call_id }, { provider_call_id: data.app_call_id }] : [])
+            ...(data.app_call_id ? [{ call_id: data.app_call_id }] : [])
           ]
         },
         orderBy: { created_date: 'desc' }
@@ -646,7 +625,7 @@ async function processWebhookJob(jobData, jobId = null) {
     const contactNumberForFallback = String(data.customer_mobile || data.phone_number || '').replace(/\D/g, '').slice(-10);
 
     if (!existing && contactNumberForFallback) {
-      // Robust Fallback: check if we have a recently initiated call history for this phone number that has a random call_id
+      // Robust Fallback: check if we have a recently initiated call history for this phone number
       existing = await prisma.callHistory.findFirst({
         where: {
           ...(data.org_id ? { org_id: data.org_id } : {}),
@@ -657,10 +636,10 @@ async function processWebhookJob(jobData, jobId = null) {
       });
 
       if (existing) {
-        console.log(`[Webhook Worker] Matching fallback in COMPLETE: updating provider_call_id for existing record from ${existing.provider_call_id} to ${callId}`);
+        console.log(`[Webhook Worker] Matching fallback in COMPLETE: updating call_id for existing record from ${existing.call_id} to ${callId}`);
         existing = await prisma.callHistory.update({
           where: { id: existing.id },
-          data: { provider_call_id: callId }
+          data: { call_id: callId }
         });
         if (existing.org_id && !data.org_id) {
           data.org_id = existing.org_id;
@@ -685,8 +664,7 @@ async function processWebhookJob(jobData, jobId = null) {
         existing = await prisma.callHistory.create({
           data: {
             org_id: defaultOrgId,
-            call_id: data.call_id || callId,
-            provider_call_id: callId,
+            call_id: callId || data.call_id,
             campaign_id: resolvedCampaignId || null,
             agent_id: defaultAgentId,
             contact_number: data.customer_mobile || null,
@@ -866,7 +844,6 @@ async function processWebhookJob(jobData, jobId = null) {
             delete forwardPayload.customer_mobile;
             delete forwardPayload.org_id;
             delete forwardPayload.campaign_id;
-            delete forwardPayload.provider_call_id;
             delete forwardPayload.userId;
             delete forwardPayload.workflow_id;
             delete forwardPayload.workflowId;

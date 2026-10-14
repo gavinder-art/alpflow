@@ -764,9 +764,9 @@ async function processCallResult(contactId, callHistory) {
     }
 
     // Idempotency guard: prevent duplicate webhook deliveries for the exact same call from double-incrementing attempts
-    const callIdentifier = callHistory.id || callHistory.call_id || callHistory.provider_call_id;
+    const callIdentifier = callHistory.id || callHistory.call_id;
     const historyList = Array.isArray(state.execution_history) ? state.execution_history : [];
-    if (callIdentifier && historyList.some(h => (h.callHistoryId && h.callHistoryId === callIdentifier) || (h.callId && h.callId === callIdentifier) || (h.providerCallId && h.providerCallId === callIdentifier))) {
+    if (callIdentifier && historyList.some(h => (h.callHistoryId && h.callHistoryId === callIdentifier) || (h.callId && h.callId === callIdentifier))) {
       console.log(`[WorkflowEngine] Webhook for call ${callIdentifier} has already been processed for contact ${contact.id}. Skipping duplicate.`);
       return;
     }
@@ -893,7 +893,6 @@ async function processCallResult(contactId, callHistory) {
         const historyEntry = {
           callHistoryId: callHistory.id,
           callId: callHistory.call_id,
-          providerCallId: callHistory.provider_call_id,
           stepId: currentStepId,
           agentId: state.current_agent_id,
           status: 'RETRY_SCHEDULED',
