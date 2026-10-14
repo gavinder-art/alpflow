@@ -17,7 +17,8 @@ import {
   Phone, 
   Volume2, 
   Globe, 
-  Layers 
+  Layers,
+  Target 
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -289,6 +290,79 @@ export default function AgentFormPage() {
     }));
   };
 
+  // Deliverables Handlers
+  const handleAddDeliverable = () => {
+    if (Array.isArray(agentForm.deliverables) && agentForm.deliverables.length >= 20) {
+      showToast('Maximum 20 deliverables allowed per agent by Vistara AI.', 'danger');
+      return;
+    }
+    const currentList = Array.isArray(agentForm.deliverables) ? agentForm.deliverables : [];
+    const isFirst = currentList.length === 0;
+    const newDeliverable = {
+      id: Date.now(),
+      question: '',
+      type: 'fixed',
+      options: 'Yes, No, Not Sure',
+      description: '',
+      isGoal: isFirst,
+      goalValue: isFirst ? 'Yes' : ''
+    };
+    setAgentForm(prev => ({
+      ...prev,
+      deliverables: [...(prev.deliverables || []), newDeliverable]
+    }));
+  };
+
+  const handleRemoveDeliverable = (index) => {
+    setAgentForm(prev => {
+      const currentList = Array.isArray(prev.deliverables) ? prev.deliverables : [];
+      const updated = currentList.filter((_, idx) => idx !== index);
+      const goalItem = updated.find(d => d.isGoal);
+      return {
+        ...prev,
+        deliverables: updated,
+        goal_key: goalItem ? goalItem.question : '',
+        goal_value: goalItem ? goalItem.goalValue : ''
+      };
+    });
+  };
+
+  const handleUpdateDeliverable = (index, field, value) => {
+    setAgentForm(prev => {
+      const currentList = Array.isArray(prev.deliverables) ? prev.deliverables : [];
+      const updated = currentList.map((item, idx) => {
+        if (idx === index) {
+          const newItem = { ...item, [field]: value };
+          if (field === 'type') {
+            if (value === 'short') {
+              newItem.options = '';
+            } else if (value === 'fixed' && !newItem.options) {
+              newItem.options = 'Yes, No, Not Sure';
+            }
+          }
+          if (field === 'isGoal' && value === false) {
+            newItem.goalValue = '';
+          } else if (field === 'isGoal' && value === true && !newItem.goalValue) {
+            newItem.goalValue = newItem.options ? newItem.options.split(',')[0].trim() : 'Yes';
+          }
+          return newItem;
+        }
+        if (field === 'isGoal' && value === true) {
+          return { ...item, isGoal: false, goalValue: '' };
+        }
+        return item;
+      });
+
+      const goalItem = updated.find(d => d.isGoal);
+      return {
+        ...prev,
+        deliverables: updated,
+        goal_key: goalItem ? goalItem.question : prev.goal_key,
+        goal_value: goalItem ? goalItem.goalValue : prev.goal_value
+      };
+    });
+  };
+
   // Submit & Save Agent
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -328,6 +402,23 @@ export default function AgentFormPage() {
           setActiveTab('parameters');
           return;
         }
+      }
+    }
+
+    // Validate deliverables
+    if (Array.isArray(agentForm.deliverables) && agentForm.deliverables.length > 0) {
+      const hasEmptyQuestion = agentForm.deliverables.some(d => !(d.question || '').trim());
+      if (hasEmptyQuestion) {
+        showToast('All deliverable questions must have a valid question title.', 'danger');
+        setActiveTab('deliverables');
+        return;
+      }
+      const questions = agentForm.deliverables.map(d => (d.question || '').trim().toLowerCase());
+      const uniqueQuestions = new Set(questions);
+      if (uniqueQuestions.size !== questions.length) {
+        showToast('Deliverable questions must be unique. Duplicate questions are not allowed.', 'danger');
+        setActiveTab('deliverables');
+        return;
       }
     }
 
@@ -988,7 +1079,7 @@ export default function AgentFormPage() {
               )}
 
               {/* TAB 4: DELIVERABLES */}
-              {activeTab === 'deliverables' && Array.isArray(agentForm.deliverables) && (
+              {activeTab === 'deliverables' && (
                 <div className="d-flex flex-column gap-3">
                   <div className="d-flex justify-content-between align-items-center mb-1">
                     <div>
@@ -996,46 +1087,174 @@ export default function AgentFormPage() {
                         Post-Call Extraction Deliverables
                       </h6>
                       <span className="text-secondary" style={{ fontSize: '0.75rem' }}>
-                        Questions evaluated by Vistara AI upon call completion and returned in call results.
+                        Questions evaluated by Vistara AI upon call completion and returned in call results. Up to 20 deliverables supported.
                       </span>
                     </div>
-                    <span className="badge bg-primary-subtle text-primary" style={{ fontSize: '0.75rem', fontWeight: 700 }}>
-                      {agentForm.deliverables.length} Deliverable Questions
-                    </span>
+                    <div className="d-flex align-items-center gap-2">
+                      <span className="badge bg-light text-secondary border font-monospace" style={{ fontSize: '0.75rem', fontWeight: 600 }}>
+                        {(agentForm.deliverables || []).length} / 20 Deliverables
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary d-flex align-items-center gap-1.5 shadow-sm"
+                        onClick={handleAddDeliverable}
+                        style={{ borderRadius: '8px', fontSize: '0.82rem', fontWeight: 600, padding: '7px 14px' }}
+                      >
+                        <Plus size={15} />
+                        Add Deliverable
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="row g-3">
-                    {agentForm.deliverables.map((item, idx) => (
-                      <div className="col-md-6" key={item.id || idx}>
-                        <div className="card h-100 border p-3" style={{ borderRadius: '12px', background: item.isGoal ? 'rgba(255, 107, 0, 0.03)' : '#fff', borderColor: item.isGoal ? '#FF6B00' : '#e2e8f0' }}>
-                          <div className="d-flex justify-content-between align-items-start mb-2">
-                            <span className="badge bg-light text-secondary border font-monospace" style={{ fontSize: '0.72rem' }}>
-                              #{idx + 1} · {item.type || 'fixed'}
-                            </span>
-                            {item.isGoal && (
-                              <span className="badge bg-success-subtle text-success border border-success-subtle" style={{ fontSize: '0.72rem', fontWeight: 700 }}>
-                                Primary Goal ({item.goalValue})
-                              </span>
-                            )}
-                          </div>
-                          <h6 className="text-dark mb-1" style={{ fontWeight: 700, fontSize: '0.9rem' }}>
-                            {item.question}
-                          </h6>
-                          {item.description && (
-                            <p className="text-secondary small mb-2" style={{ fontSize: '0.78rem' }}>
-                              {item.description}
-                            </p>
-                          )}
-                          {item.options && (
-                            <div className="mt-auto pt-2 border-top">
-                              <span className="text-muted small" style={{ fontSize: '0.7rem' }}>Options: </span>
-                              <span className="small text-dark font-weight-bold" style={{ fontSize: '0.75rem' }}>{item.options}</span>
+                  {(!agentForm.deliverables || agentForm.deliverables.length === 0) ? (
+                    <div className="text-center py-5 border rounded-3 bg-light">
+                      <Target size={36} className="text-muted mb-2 opacity-50" />
+                      <h6 className="text-dark fw-bold mb-1">No Deliverables Configured</h6>
+                      <p className="text-secondary small mb-3">Add extraction questions that Vistara AI evaluates after each call to capture leads, appointments, or reasons.</p>
+                      <button type="button" className="btn btn-primary btn-sm" onClick={handleAddDeliverable} style={{ borderRadius: '8px' }}>
+                        <Plus size={14} className="me-1" /> Add First Deliverable
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="row g-3">
+                      {agentForm.deliverables.map((item, idx) => (
+                        <div className="col-12" key={item.id || idx}>
+                          <div 
+                            className="card border shadow-sm" 
+                            style={{ 
+                              borderRadius: '12px', 
+                              borderColor: item.isGoal ? '#10b981' : '#e2e8f0',
+                              background: item.isGoal ? 'rgba(16, 185, 129, 0.02)' : '#fff'
+                            }}
+                          >
+                            {/* Card Header */}
+                            <div className="card-header bg-transparent px-3 py-2 border-bottom d-flex justify-content-between align-items-center">
+                              <div className="d-flex align-items-center gap-2">
+                                <span className="badge bg-dark-subtle text-dark border font-monospace" style={{ fontSize: '0.72rem', fontWeight: 700 }}>
+                                  #{idx + 1}
+                                </span>
+                                <select
+                                  className="form-select form-select-sm"
+                                  value={item.type || 'fixed'}
+                                  onChange={(e) => handleUpdateDeliverable(idx, 'type', e.target.value)}
+                                  style={{ width: 'auto', fontSize: '0.78rem', borderRadius: '6px', fontWeight: 600, padding: '4px 28px 4px 10px' }}
+                                >
+                                  <option value="fixed">Fixed Options (Multiple Choice)</option>
+                                  <option value="short">Short Text (Free-Form / Date / Reason)</option>
+                                </select>
+                              </div>
+
+                              <div className="d-flex align-items-center gap-2">
+                                <button
+                                  type="button"
+                                  className={`btn btn-sm d-flex align-items-center gap-1 ${item.isGoal ? 'btn-success text-white' : 'btn-outline-secondary'}`}
+                                  onClick={() => handleUpdateDeliverable(idx, 'isGoal', !item.isGoal)}
+                                  style={{ borderRadius: '6px', fontSize: '0.74rem', fontWeight: 600, padding: '4px 10px' }}
+                                  title={item.isGoal ? 'Primary conversion goal (active)' : 'Set as primary conversion goal for campaign stats'}
+                                >
+                                  <Target size={13} />
+                                  {item.isGoal ? `Primary Goal (${item.goalValue || 'Success'})` : 'Set as Goal'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline-danger border-0 p-1"
+                                  onClick={() => handleRemoveDeliverable(idx)}
+                                  style={{ borderRadius: '6px' }}
+                                  title="Delete deliverable"
+                                >
+                                  <Trash2 size={15} />
+                                </button>
+                              </div>
                             </div>
-                          )}
+
+                            {/* Card Body */}
+                            <div className="card-body p-3">
+                              <div className="row g-2">
+                                <div className={item.type === 'fixed' ? 'col-md-6' : 'col-12'}>
+                                  <label className="form-label small text-dark mb-1" style={{ fontWeight: 700 }}>
+                                    Question / Output Key <span className="text-danger">*</span>
+                                  </label>
+                                  <input
+                                    type="text"
+                                    required
+                                    className="form-control form-control-sm font-weight-bold"
+                                    value={item.question || ''}
+                                    onChange={(e) => handleUpdateDeliverable(idx, 'question', e.target.value)}
+                                    placeholder="e.g. Interest, Appointment Booked, Reason for refusal"
+                                    style={{ borderRadius: '8px', fontSize: '0.85rem' }}
+                                  />
+                                  <div className="text-muted small mt-1" style={{ fontSize: '0.72rem' }}>
+                                    Key returned in <code>data.answers</code> after call completion.
+                                  </div>
+                                </div>
+
+                                {item.type === 'fixed' && (
+                                  <div className="col-md-6">
+                                    <label className="form-label small text-dark mb-1" style={{ fontWeight: 700 }}>
+                                      Allowed Options <span className="text-muted fw-normal">(Comma separated)</span> <span className="text-danger">*</span>
+                                    </label>
+                                    <input
+                                      type="text"
+                                      required
+                                      className="form-control form-control-sm font-monospace"
+                                      value={item.options || ''}
+                                      onChange={(e) => handleUpdateDeliverable(idx, 'options', e.target.value)}
+                                      placeholder="e.g. Yes, No, Not Sure"
+                                      style={{ borderRadius: '8px', fontSize: '0.82rem' }}
+                                    />
+                                    <div className="text-muted small mt-1" style={{ fontSize: '0.72rem' }}>
+                                      Vistara AI strictly classifies the answer into one of these exact tokens.
+                                    </div>
+                                  </div>
+                                )}
+
+                                {item.isGoal && (
+                                  <div className="col-12 mt-2">
+                                    <div className="p-2.5 rounded-2" style={{ background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.25)' }}>
+                                      <div className="d-flex justify-content-between align-items-center mb-1">
+                                        <label className="form-label small text-success-emphasis mb-0" style={{ fontWeight: 700 }}>
+                                          Target Goal Success Value (Counts as Call Converted)
+                                        </label>
+                                        <span className="badge bg-success text-white" style={{ fontSize: '0.68rem' }}>
+                                          Campaign Conversion Metric
+                                        </span>
+                                      </div>
+                                      <input
+                                        type="text"
+                                        required
+                                        className="form-control form-control-sm border-success"
+                                        value={item.goalValue || ''}
+                                        onChange={(e) => handleUpdateDeliverable(idx, 'goalValue', e.target.value)}
+                                        placeholder="e.g. Yes"
+                                        style={{ borderRadius: '6px', fontSize: '0.82rem' }}
+                                      />
+                                      <div className="text-muted small mt-1" style={{ fontSize: '0.72rem' }}>
+                                        When the customer answer matches this exact value, the call is recorded as a successful conversion in analytics.
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+
+                                <div className="col-12 mt-2">
+                                  <label className="form-label small text-dark mb-1" style={{ fontWeight: 700 }}>
+                                    Extraction Instruction / Description <span className="text-muted fw-normal">(Optional prompt guideline for evaluator)</span>
+                                  </label>
+                                  <input
+                                    type="text"
+                                    className="form-control form-control-sm"
+                                    value={item.description || ''}
+                                    onChange={(e) => handleUpdateDeliverable(idx, 'description', e.target.value)}
+                                    placeholder="e.g. Yes only if customer agreed to a visit date. Use customer's own words."
+                                    style={{ borderRadius: '8px', fontSize: '0.82rem' }}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
