@@ -149,7 +149,7 @@ model CallHistory {
   org_id                     String?
   call_id                    String
   campaign_id                String?
-  agent_id                   String?
+  agent_id                   String
   contact_number             String
   contact_id                 String?        @default(uuid())
   status                     String?
@@ -164,7 +164,7 @@ model CallHistory {
   call_end_reason            CallEndReason?
   extracted_entities         Json?
   created_date               DateTime       @default(now())
-  agent                      CallAgent?     @relation(fields: [agent_id], references: [id])
+  agent                      CallAgent      @relation(fields: [agent_id], references: [id])
 
   @@index([org_id, created_date])
   @@index([call_id])

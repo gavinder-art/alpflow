@@ -264,6 +264,10 @@ async function processCallTriggerJob(job) {
         });
         finalWorkflowId = dbCampaign?.agent?.id;
       }
+      if (!finalWorkflowId) {
+        const fallbackAgent = await prisma.callAgent.findFirst({ where: { is_deleted: false }, select: { id: true } });
+        if (fallbackAgent) finalWorkflowId = fallbackAgent.id;
+      }
 
       if (finalWorkflowId) {
         bodyPayload.workflow_id = finalWorkflowId;
@@ -301,7 +305,7 @@ async function processCallTriggerJob(job) {
           org_id: resolvedOrgId,
           call_id: request_id,
           campaign_id: campaign_id || null,
-          agent_id: campaign_agent_id || null,
+          agent_id: finalWorkflowId || campaign_agent_id,
           contact_number: resolvedContactNumber,
           contact_id: contact_id,
           extracted_entities: is_test_call === true && isStandaloneTestCall ? { is_test_call: true } : undefined,
@@ -361,7 +365,7 @@ async function processCallTriggerJob(job) {
                 org_id: resolvedOrgId,
                 call_id: failedCallId,
                 campaign_id: campaign_id,
-                agent_id: campaign_agent_id || null,
+                agent_id: campaign_agent_id || campaign?.agent_id || finalWorkflowId,
                 contact_number: resolvedContactNumber,
                 contact_id: contact_id,
                 status: 'FAILED',
