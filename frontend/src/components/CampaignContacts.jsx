@@ -441,6 +441,7 @@ function CampaignContacts({ campaignId, campaignName, campaignStatus, showUpload
         if (!key) return true;
         const normalized = String(key).toLowerCase().replace(/[^a-z0-9]/g, '');
         const excludedKeys = [
+          'answers',
           'tenantid',
           'userturns',
           'customermobile',
@@ -551,7 +552,9 @@ function CampaignContacts({ campaignId, campaignName, campaignStatus, showUpload
 
         const dynamicEntityValues = entityKeys.map(key => {
           const val = ent?.[key];
-          return `"${val !== undefined && val !== null ? String(val).replace(/"/g, '""') : ''}"`;
+          if (val === undefined || val === null) return '""';
+          const formatted = (typeof val === 'object') ? JSON.stringify(val) : String(val);
+          return `"${formatted.replace(/"/g, '""')}"`;
         });
 
         return [...contactValues, ...outcomeValues, ...dynamicEntityValues];

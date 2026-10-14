@@ -1918,6 +1918,7 @@ const exportWorkflowCampaignExcel = async (req, res) => {
       if (!key) return true;
       const normalized = String(key).toLowerCase().replace(/[^a-z0-9]/g, '');
       return (
+        normalized === 'answers' ||
         normalized === 'tenantid' ||
         normalized === 'userturns' ||
         normalized === 'customermobile' ||

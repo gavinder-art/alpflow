@@ -1085,7 +1085,7 @@ const syncCallWithProvider = async (req, res) => {
         conversation_tone: vData.sentiment || call.conversation_tone,
         extracted_entities: {
           ...(typeof call.extracted_entities === 'object' ? call.extracted_entities : {}),
-          answers: vData.answers || (call.extracted_entities && call.extracted_entities.answers) || {}
+          ...(vData.answers || {})
         }
       },
       include: { agent: true }
