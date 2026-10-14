@@ -122,6 +122,19 @@ async function processWebhookJob(jobData, jobId = null) {
   let data = jobData;
   let currentJobId = jobId;
 
+  let rawJsonPretty;
+  try {
+    rawJsonPretty = JSON.stringify(jobData, null, 2);
+  } catch {
+    rawJsonPretty = String(jobData);
+  }
+
+  console.log(`\n==================== [WEBHOOK WORKER: PROCESSING JOB] ====================`);
+  console.log(`Job ID: ${currentJobId || 'N/A'}`);
+  console.log(`-------------------- EXACT RAW WEBHOOK JSON --------------------`);
+  console.log(rawJsonPretty);
+  console.log(`----------------------------------------------------------------`);
+
   // Normalize Vistara AI webhook payload
   const isVistara = Boolean(jobData?.event?.startsWith('call.') || jobData?.data?.callId || jobData?.callId);
   if (isVistara) {
@@ -166,9 +179,29 @@ async function processWebhookJob(jobData, jobId = null) {
       sentiment: vData.sentiment || null,
       ...(vData.answers || {})
     };
+
+    console.log(`[Webhook Worker] Vistara AI Event: ${jobData?.event || 'N/A'} | Call ID: ${data.call_id} | Status: ${data.call_status}`);
+    console.log(`-------------------- MAPPED / NORMALIZED JSON --------------------`);
+    try {
+      console.log(JSON.stringify(data, null, 2));
+    } catch {
+      console.log(data);
+    }
+    console.log(`==========================================================================\n`);
   } else if (jobData && typeof jobData === 'object' && jobData.data && (jobData.id || jobData.name)) {
     data = jobData.data;
     if (jobData.id) currentJobId = jobId || jobData.id;
+    console.log(`[Webhook Worker] Generic Telephony Event | Call ID: ${data?.call_id || 'N/A'}`);
+    console.log(`-------------------- MAPPED / NORMALIZED JSON --------------------`);
+    try {
+      console.log(JSON.stringify(data, null, 2));
+    } catch {
+      console.log(data);
+    }
+    console.log(`==========================================================================\n`);
+  } else {
+    console.log(`[Webhook Worker] Direct Payload without normalization.`);
+    console.log(`==========================================================================\n`);
   }
 
   const callId = data?.call_id || data?.provider_call_id;
