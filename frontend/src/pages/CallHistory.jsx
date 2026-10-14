@@ -626,11 +626,27 @@ function CallHistory() {
                       <span className={`badge px-2 py-1 rounded-2 text-capitalize`} style={{
                         fontSize: '0.7rem',
                         fontWeight: 600,
-                        backgroundColor: call.status === 'CONNECTED' || call.status === 'COMPLETED' ? '#ECFDF5' : call.status === 'INITIATED' ? '#EFF6FF' : '#FEF2F2',
-                        color: call.status === 'CONNECTED' || call.status === 'COMPLETED' ? '#059669' : call.status === 'INITIATED' ? '#2563EB' : '#DC2626',
-                        border: `1px solid ${call.status === 'CONNECTED' || call.status === 'COMPLETED' ? '#A7F3D0' : call.status === 'INITIATED' ? '#BFDBFE' : '#FCA5A5'}`
+                        backgroundColor: 
+                          call.status === 'CONNECTED' || call.status === 'COMPLETED' ? '#ECFDF5' 
+                          : call.status === 'INITIATED' ? '#EFF6FF' 
+                          : call.status === 'BUSY' ? '#FFF7ED'
+                          : call.status === 'NO_ANSWER' ? '#FEFCE8'
+                          : '#FEF2F2',
+                        color: 
+                          call.status === 'CONNECTED' || call.status === 'COMPLETED' ? '#059669' 
+                          : call.status === 'INITIATED' ? '#2563EB' 
+                          : call.status === 'BUSY' ? '#C2410C'
+                          : call.status === 'NO_ANSWER' ? '#A16207'
+                          : '#DC2626',
+                        border: `1px solid ${
+                          call.status === 'CONNECTED' || call.status === 'COMPLETED' ? '#A7F3D0' 
+                          : call.status === 'INITIATED' ? '#BFDBFE' 
+                          : call.status === 'BUSY' ? '#FFEDD5'
+                          : call.status === 'NO_ANSWER' ? '#FEF08A'
+                          : '#FCA5A5'
+                        }`
                       }}>
-                        {call.status ? call.status.toLowerCase() : 'unknown'}
+                        {call.status ? (call.status === 'NO_ANSWER' ? 'No Answer' : call.status.toLowerCase().replace(/_/g, ' ')) : 'unknown'}
                       </span>
                     </td>
                     <td className="text-end" style={{ paddingRight: '20px' }} onClick={(e) => e.stopPropagation()}>

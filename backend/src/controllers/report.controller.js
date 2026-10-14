@@ -1065,10 +1065,12 @@ const syncCallWithProvider = async (req, res) => {
     } else if (vStatus === 'cancelled' || vStatus === 'canceled') {
       targetStatus = 'CANCELLED';
     } else if (vStatus === 'failed' || vEvent === 'call.failed') {
-      // Safety safeguard: If this call was already recorded as CONNECTED or has transcript/audio,
-      // do not let a failed status from GET /api/v1/calls overwrite it to FAILED (0s)
-      if (call.status === 'CONNECTED' || (call.duration > 0 && call.recording_url)) {
-        console.warn(`[Call Sync] Provider returned failed for call ${call.id}, but local record already has connected status / recording. Retaining CONNECTED.`);
+      // Safety safeguard:
+      // Vistara AI's REST endpoint (GET /api/v1/calls/:id) collapses non-connected calls into generic "failed".
+      // Therefore, if the local record ALREADY received an explicit telephony status from the live webhook
+      // (such as BUSY, NO_ANSWER, CONNECTED, or CANCELLED), DO NOT downgrade it to generic FAILED!
+      if (['CONNECTED', 'BUSY', 'NO_ANSWER', 'CANCELLED'].includes(call.status) || (call.duration > 0 && call.recording_url)) {
+        console.warn(`[Call Sync] Provider returned generic failed for call ${call.id}, but local record already has specific status '${call.status}'. Retaining status.`);
         targetStatus = call.status;
       } else {
         targetStatus = 'FAILED';
@@ -1087,6 +1089,9 @@ const syncCallWithProvider = async (req, res) => {
       : (call.duration || 0);
 
     const recordingUrl = vData.recordingUrl || vData.recording_url || call.recording_url;
+    const summaryVal = (vData.summary && !vData.summary.toLowerCase().includes('status: failed'))
+      ? vData.summary
+      : (call.voice_call_summary_default || vData.summary);
 
     const updated = await prisma.callHistory.update({
       where: { id: call.id },
@@ -1094,8 +1099,8 @@ const syncCallWithProvider = async (req, res) => {
         status: targetStatus,
         duration: durationVal,
         transcript: transcriptStr,
-        recording_url: vData.recordingUrl || vData.recording_url || call.recording_url,
-        voice_call_summary_default: vData.summary || call.voice_call_summary_default,
+        recording_url: recordingUrl,
+        voice_call_summary_default: summaryVal,
         meaningful_conversation: vData.meaningfulConversation !== undefined ? Boolean(vData.meaningfulConversation) : call.meaningful_conversation,
         conversation_tone: vData.sentiment || call.conversation_tone,
         extracted_entities: {

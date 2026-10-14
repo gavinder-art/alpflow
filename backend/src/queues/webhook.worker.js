@@ -178,8 +178,10 @@ async function processWebhookJob(jobData, jobId = null) {
 
     let durationVal = callDetails.duration !== undefined ? Number(callDetails.duration) : (rawPayload.duration !== undefined ? Number(rawPayload.duration) : 0);
 
-    // If webhook reports failed or has zero duration/transcript, check authoritative status via GET /api/v1/calls/:callId
-    if (resolvedCallId && (normalizedCallStatus === 'FAILED' || durationVal === 0 || !transcriptStr)) {
+    // Only query authoritative status via GET /api/v1/calls/:callId if webhook reports generic FAILED
+    // (to recover cases where call completed but initial webhook event was failed).
+    // Do NOT query for BUSY or NO_ANSWER, because Vistara's REST API collapses non-connected calls into generic "failed".
+    if (resolvedCallId && normalizedCallStatus === 'FAILED') {
       try {
         const vistaraService = require('../services/ai.service');
         const authoritative = await vistaraService.getCall(resolvedCallId);
@@ -202,7 +204,7 @@ async function processWebhookJob(jobData, jobId = null) {
               ? authData.transcript.map(t => `${t.role === 'agent' ? 'Priya' : (authData.customerName || authData.name || 'Customer')}: ${t.content}`).join('\n')
               : authData.transcript;
           }
-          if (authData.summary) {
+          if (authData.summary && (!authData.summary.toLowerCase().includes('status: failed') || !callDetails.summary)) {
             callDetails.summary = authData.summary;
           }
           if (authData.answers && Object.keys(authData.answers).length > 0) {
