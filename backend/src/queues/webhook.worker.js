@@ -570,35 +570,14 @@ async function processWebhookJob(jobData, jobId = null) {
         }
       }
 
-      const validCallEndReasons = [
-        'CUSTOMER_HANGUP',
-        'INTERNAL_ERROR',
-        'AI_END_CALL',
-        'AI_VOICEMAIL',
-        'AI_TRANSFER',
-        'SILENCE_TIMEOUT',
-        'MAX_DURATION'
-      ];
-
-      let parsedCallEndReason = null;
-      if (data.call_end_reason && typeof data.call_end_reason === 'string') {
-        const upperReason = data.call_end_reason.toUpperCase().replace(/[\s-]/g, '_');
-        if (validCallEndReasons.includes(upperReason)) {
-          parsedCallEndReason = upperReason;
-        }
-      }
-
       dbFields = {
         status: targetStatus,
         duration: duration,
-        start_date: parseSafeDate(data.started_at || data.start_date_time),
-        end_date: parseSafeDate(data.ended_at || data.end_date_time),
         voice_call_summary_default: data.voice_call_summary_default || null,
         meaningful_conversation: parsedMeaningful,
         conversation_tone: data.conversation_tone || null,
         transcript: (data.transcript && typeof data.transcript !== 'string') ? JSON.stringify(data.transcript) : (data.transcript || null),
         recording_url: data.recording_url || data.recording_file || null,
-        call_end_reason: parsedCallEndReason,
         extracted_entities: extractedEntities
       };
     } else if (data?.event_type === "CC_VOICE_CALL_UPDATED") {
@@ -671,14 +650,11 @@ async function processWebhookJob(jobData, jobId = null) {
             contact_id: data.contact_id || null,
             status: dbFields.status || CALL_STATUS.CONNECTED,
             duration: dbFields.duration || 0,
-            start_date: dbFields.start_date || new Date(),
-            end_date: dbFields.end_date || new Date(),
             voice_call_summary_default: dbFields.voice_call_summary_default,
             transcript: dbFields.transcript,
             recording_url: dbFields.recording_url,
             meaningful_conversation: dbFields.meaningful_conversation,
             conversation_tone: dbFields.conversation_tone,
-            call_end_reason: dbFields.call_end_reason,
             extracted_entities: {
               ...(dbFields.extracted_entities || {}),
               is_direct_call: true

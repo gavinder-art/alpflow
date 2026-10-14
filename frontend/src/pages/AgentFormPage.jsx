@@ -509,19 +509,6 @@ export default function AgentFormPage() {
                 <h3 className="mb-0 text-dark" style={{ fontWeight: 800, fontSize: '1.45rem' }}>
                   {isEditMode ? agentForm.agent_name || 'Configure Voice Agent' : 'Create New Voice Agent'}
                 </h3>
-                <span 
-                  className="badge" 
-                  style={{ 
-                    backgroundColor: 'rgba(255, 107, 0, 0.12)', 
-                    color: '#FF6B00', 
-                    fontSize: '0.75rem', 
-                    fontWeight: 700, 
-                    borderRadius: '8px', 
-                    padding: '6px 10px' 
-                  }}
-                >
-                  Vistara AI Provider
-                </span>
                 {(isEditMode || agentForm.id) && (
                   <span className="badge bg-success-subtle text-success border border-success-subtle" style={{ fontSize: '0.75rem', fontWeight: 600, borderRadius: '8px', padding: '6px 10px' }}>
                     Active Synced

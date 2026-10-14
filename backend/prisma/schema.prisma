@@ -153,15 +153,12 @@ model CallHistory {
   contact_number             String
   contact_id                 String?        @default(uuid())
   status                     String?
-  start_date                 DateTime?
-  end_date                   DateTime?
   duration                   Int?
   transcript                 String?
   recording_url              String?
   voice_call_summary_default String?
   meaningful_conversation    Boolean?
   conversation_tone          String?
-  call_end_reason            CallEndReason?
   extracted_entities         Json?
   created_date               DateTime       @default(now())
   agent                      CallAgent      @relation(fields: [agent_id], references: [id])
@@ -174,7 +171,6 @@ model CallHistory {
   @@index([created_date])
   @@index([campaign_id, created_date])
   @@index([status, created_date])
-  @@index([call_end_reason])
 }
 
 model WorkerErrorLog {
@@ -208,16 +204,6 @@ model WalletTransaction {
   @@index([referenceId])
   @@index([userId, createdAt])
   @@map("WalletTransactions")
-}
-
-enum CallEndReason {
-  CUSTOMER_HANGUP
-  INTERNAL_ERROR
-  AI_END_CALL
-  AI_VOICEMAIL
-  AI_TRANSFER
-  SILENCE_TIMEOUT
-  MAX_DURATION
 }
 
 model NotificationRecipient {

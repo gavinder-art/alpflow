@@ -336,7 +336,7 @@ const getTransactionHistory = async (req, res) => {
           deductedCredits: Math.abs(tx.amount),
           walletAmountBefore: tx.walletAmountBefore,
           walletAmountAfter: tx.walletAmountAfter,
-          createdAt: callHistory.start_date || callHistory.created_date || tx.createdAt,
+          createdAt: callHistory.created_date || tx.createdAt,
           campaignName: campaignName,
           dealerName: dealerName || userDisplayName,
           status: callHistory.status || 'N/A'

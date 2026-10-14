@@ -2181,7 +2181,7 @@ const exportWorkflowCampaignExcel = async (req, res) => {
         }
 
         // 2. Last Call Date
-        const lastCallDate = lastCall ? formatDate(lastCall.created_date || lastCall.start_date) : (nodeHistory.length > 0 ? formatDate(nodeHistory[nodeHistory.length - 1].timestamp) : '');
+        const lastCallDate = lastCall ? formatDate(lastCall.created_date) : (nodeHistory.length > 0 ? formatDate(nodeHistory[nodeHistory.length - 1].timestamp) : '');
 
         // 3. Last Call Recording (Smart Rollup: prioritize connected call with recording)
         let recordingUrl = '-';
@@ -2212,9 +2212,6 @@ const exportWorkflowCampaignExcel = async (req, res) => {
         }
         if (!outcome && hasConnectedCallBefore && lastStatusUpper.includes('NO_ANSWER')) {
           outcome = 'Follow-up Unanswered';
-        }
-        if (!outcome && lastCall?.call_end_reason) {
-          outcome = lastCall.call_end_reason;
         }
 
         // 6. Dynamic Extracted Entities Values for this Agent
@@ -2297,10 +2294,10 @@ const exportWorkflowCampaignExcel = async (req, res) => {
       contactAgentAttemptCount[key] = (contactAgentAttemptCount[key] || 0) + 1;
       const attemptNum = contactAgentAttemptCount[key];
 
-      const callDate = formatDate(h.created_date || h.start_date);
+      const callDate = formatDate(h.created_date);
       const durationStr = formatDurationSeconds(h.duration);
       const recording = h.recording_url || '-';
-      const endReason = h.call_end_reason || '';
+      const endReason = '';
       const ent = h.extracted_entities || {};
       const tone = h.conversation_tone || ent.conversation_tone || '';
 

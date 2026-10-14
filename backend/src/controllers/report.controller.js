@@ -187,13 +187,10 @@ const callListSelect = {
   contact_number: true,
   contact_id: true,
   status: true,
-  start_date: true,
-  end_date: true,
   duration: true,
   recording_url: true,
   meaningful_conversation: true,
   conversation_tone: true,
-  call_end_reason: true,
   created_date: true,
   agent: {
     select: {
@@ -956,24 +953,8 @@ const getCallEndReasons = async (req, res) => {
       }
     }
 
-    where.call_end_reason = {
-      not: null
-    };
-
-    const callEndReasons = await prisma.callHistory.groupBy({
-      by: ['call_end_reason'],
-      where,
-      _count: {
-        _all: true
-      }
-    });
-
-    const result = callEndReasons.map(item => ({
-      reason: item.call_end_reason,
-      count: item._count._all
-    })).sort((a, b) => b.count - a.count);
-
-    return Responder.success(res, result);
+    // call_end_reason is no longer tracked by the provider
+    return Responder.success(res, []);
   } catch (error) {
     console.error('Error fetching call end reasons report:', error.message);
     return Responder.error(res, 'Failed to retrieve call end reasons.');
