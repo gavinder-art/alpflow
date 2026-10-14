@@ -31,6 +31,7 @@ function AdminCallHistory() {
   const [dateFilterDropdownOpen, setDateFilterDropdownOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [totalCallsCount, setTotalCallsCount] = useState(0);
+  const [syncingCallId, setSyncingCallId] = useState(null);
 
   const location = useLocation();
 
@@ -279,6 +280,22 @@ function AdminCallHistory() {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
     return `${mins}m ${secs}s`;
+  };
+
+  // Sync / Verify Call with Vistara AI Provider
+  const handleSyncCall = async (callId) => {
+    setSyncingCallId(callId);
+    try {
+      const res = await axios.post(`/api/report/calls/${callId}/sync`);
+      if (res.data?.success) {
+        const updated = res.data.data;
+        setCalls(prev => prev.map(c => c.id === callId ? { ...c, ...updated } : c));
+      }
+    } catch (err) {
+      console.error('Failed to sync call with Vistara AI:', err);
+    } finally {
+      setSyncingCallId(null);
+    }
   };
 
   // Audio Playback Helper Functions
@@ -643,6 +660,25 @@ function AdminCallHistory() {
                             </svg>
                           </button>
                         )}
+                        <button
+                          className="btn btn-sm btn-outline-secondary border-0 p-1.5"
+                          onClick={() => handleSyncCall(call.id)}
+                          disabled={syncingCallId === call.id}
+                          style={{ borderRadius: '6px' }}
+                          title="Sync / Refresh latest status from Vistara AI"
+                        >
+                          <svg 
+                            width="14" 
+                            height="14" 
+                            viewBox="0 0 24 24" 
+                            fill="none" 
+                            stroke="currentColor" 
+                            strokeWidth="2.5"
+                            style={{ animation: syncingCallId === call.id ? 'spin 1s linear infinite' : 'none' }}
+                          >
+                            <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
+                          </svg>
+                        </button>
                         <button
                           className="btn btn-sm btn-outline-primary border-0 p-1.5"
                           onClick={() => handleOpenDetails(call.id)}

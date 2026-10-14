@@ -1022,11 +1022,101 @@ const getCallById = async (req, res) => {
   }
 };
 
+// POST & GET /api/report/calls/:id/sync - Fetch authoritative call record directly from Vistara AI and synchronize DB
+const syncCallWithProvider = async (req, res) => {
+  try {
+    const where = { id: req.params.id };
+    if (req.user.role !== 'SUPERADMIN') {
+      where.org_id = req.user.org_id;
+    }
+    const call = await prisma.callHistory.findFirst({
+      where,
+      include: { agent: true }
+    });
+
+    if (!call) {
+      return Responder.notFound(res, 'Call record not found.');
+    }
+
+    const providerCallId = call.provider_call_id || call.call_id;
+    if (!providerCallId) {
+      return Responder.badRequest(res, 'No provider call ID found on this record.');
+    }
+
+    const vistaraService = require('../services/ai.service');
+    console.log(`[Call Sync] Querying Vistara AI GET /api/v1/calls/${providerCallId}...`);
+    const authoritative = await vistaraService.getCall(providerCallId);
+    
+    if (!authoritative) {
+      return Responder.error(res, 'No response received from Vistara AI.');
+    }
+
+    const vData = authoritative.data || authoritative;
+    const vEvent = String(authoritative.event || '').toLowerCase();
+    const vStatus = String(vData.status || '').toLowerCase();
+
+    let targetStatus = call.status;
+    if (vEvent === 'call.completed' || vStatus === 'completed') {
+      targetStatus = 'CONNECTED';
+    } else if (vStatus === 'busy') {
+      targetStatus = 'BUSY';
+    } else if (vStatus === 'no-answer' || vStatus === 'no_answer') {
+      targetStatus = 'NO_ANSWER';
+    } else if (vStatus === 'cancelled' || vStatus === 'canceled') {
+      targetStatus = 'CANCELLED';
+    } else if (vStatus === 'failed' || vEvent === 'call.failed') {
+      targetStatus = 'FAILED';
+    }
+
+    let transcriptStr = call.transcript;
+    if (Array.isArray(vData.transcript)) {
+      transcriptStr = vData.transcript.map(t => `${t.role === 'agent' ? (call.agent?.agent_name || 'Agent') : (vData.customerName || 'Customer')}: ${t.content}`).join('\n');
+    } else if (typeof vData.transcript === 'string' && vData.transcript.trim()) {
+      transcriptStr = vData.transcript;
+    }
+
+    const durationVal = vData.duration !== undefined ? Number(vData.duration) : call.duration;
+
+    const updated = await prisma.callHistory.update({
+      where: { id: call.id },
+      data: {
+        status: targetStatus,
+        duration: durationVal,
+        transcript: transcriptStr,
+        recording_url: vData.recordingUrl || vData.recording_url || call.recording_url,
+        voice_call_summary_default: vData.summary || call.voice_call_summary_default,
+        meaningful_conversation: vData.meaningfulConversation !== undefined ? Boolean(vData.meaningfulConversation) : call.meaningful_conversation,
+        conversation_tone: vData.sentiment || call.conversation_tone,
+        extracted_entities: {
+          ...(typeof call.extracted_entities === 'object' ? call.extracted_entities : {}),
+          answers: vData.answers || (call.extracted_entities && call.extracted_entities.answers) || {},
+          last_synced_at: new Date().toISOString()
+        }
+      },
+      include: { agent: true }
+    });
+
+    console.log(`[Call Sync] Successfully synced call ${call.id} with Vistara AI. Status: ${targetStatus}, Duration: ${durationVal}s`);
+
+    const { agent, ...rest } = updated;
+    return Responder.success(res, {
+      ...rest,
+      agent: agent ? agent.agent_name : '',
+      provider_event: authoritative.event,
+      provider_status: vData.status
+    });
+  } catch (error) {
+    console.error('Error syncing call with Vistara AI:', error.message);
+    return Responder.error(res, `Failed to sync call with Vistara AI: ${error.message}`);
+  }
+};
+
 module.exports = {
   getCallLogs,
   getCallAnalytics,
   getDenialReasons,
   getCallEndReasons,
   getCallById,
+  syncCallWithProvider,
   exportCallLogsCsv
 };

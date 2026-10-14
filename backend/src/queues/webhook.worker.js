@@ -119,14 +119,19 @@ function getIntervalInSeconds(intervalObj) {
 
 
 async function processWebhookJob(jobData, jobId = null) {
-  let data = jobData;
-  let currentJobId = jobId;
+  // Extract actual webhook payload from queue job wrapper if present ({ id, name, data })
+  const rawPayload = (jobData && typeof jobData === 'object' && jobData.data && (jobData.name || jobData.id))
+    ? jobData.data
+    : jobData;
+
+  let data = rawPayload;
+  let currentJobId = jobId || (jobData && jobData.id ? jobData.id : null);
 
   let rawJsonPretty;
   try {
-    rawJsonPretty = JSON.stringify(jobData, null, 2);
+    rawJsonPretty = JSON.stringify(rawPayload, null, 2);
   } catch {
-    rawJsonPretty = String(jobData);
+    rawJsonPretty = String(rawPayload);
   }
 
   console.log(`\n==================== [WEBHOOK WORKER: PROCESSING JOB] ====================`);
@@ -136,13 +141,22 @@ async function processWebhookJob(jobData, jobId = null) {
   console.log(`----------------------------------------------------------------`);
 
   // Normalize Vistara AI webhook payload
-  const isVistara = Boolean(jobData?.event?.startsWith('call.') || jobData?.data?.callId || jobData?.callId);
+  const isVistara = Boolean(
+    rawPayload?.event?.startsWith('call.') || 
+    rawPayload?.callId || 
+    rawPayload?.data?.callId || 
+    jobData?.event?.startsWith('call.')
+  );
+
   if (isVistara) {
-    const vData = jobData.data || jobData;
-    const vMeta = vData.metadata || {};
-    const statusRaw = String(vData.status || '').toLowerCase();
+    const eventName = String(rawPayload.event || jobData?.event || '').toLowerCase();
+    // In Vistara AI, call details (status, duration, transcript, summary, answers) reside inside rawPayload.data
+    const callDetails = (rawPayload.data && typeof rawPayload.data === 'object') ? rawPayload.data : rawPayload;
+    const vMeta = callDetails.metadata || rawPayload.metadata || {};
+    const statusRaw = String(callDetails.status || rawPayload.status || '').toLowerCase();
+
     let normalizedCallStatus = 'FAILED';
-    if (jobData.event === 'call.completed' || statusRaw === 'completed') {
+    if (eventName === 'call.completed' || statusRaw === 'completed') {
       normalizedCallStatus = 'ANSWERED';
     } else if (statusRaw === 'busy') {
       normalizedCallStatus = 'BUSY';
@@ -152,35 +166,81 @@ async function processWebhookJob(jobData, jobId = null) {
       normalizedCallStatus = 'CANCELLED';
     }
 
+    const resolvedCallId = rawPayload.callId || callDetails.callId || callDetails.call_id || rawPayload.call_id || vMeta.app_call_id;
+    const resolvedAppCallId = vMeta.app_call_id || rawPayload.app_call_id || callDetails.app_call_id || resolvedCallId;
+
     let transcriptStr = null;
-    if (Array.isArray(vData.transcript)) {
-      transcriptStr = vData.transcript.map(t => `${t.role === 'agent' ? 'Priya' : (vData.name || 'Customer')}: ${t.content}`).join('\n');
-    } else if (typeof vData.transcript === 'string') {
-      transcriptStr = vData.transcript;
+    if (Array.isArray(callDetails.transcript)) {
+      transcriptStr = callDetails.transcript.map(t => `${t.role === 'agent' ? 'Priya' : (callDetails.customerName || callDetails.name || 'Customer')}: ${t.content}`).join('\n');
+    } else if (typeof callDetails.transcript === 'string') {
+      transcriptStr = callDetails.transcript;
+    }
+
+    let durationVal = callDetails.duration !== undefined ? Number(callDetails.duration) : (rawPayload.duration !== undefined ? Number(rawPayload.duration) : 0);
+
+    // If webhook reports failed or has zero duration/transcript, check authoritative status via GET /api/v1/calls/:callId
+    if (resolvedCallId && (normalizedCallStatus === 'FAILED' || durationVal === 0 || !transcriptStr)) {
+      try {
+        const vistaraService = require('../services/ai.service');
+        const authoritative = await vistaraService.getCall(resolvedCallId);
+        if (authoritative && authoritative.success) {
+          const authData = authoritative.data || authoritative;
+          const authEvent = String(authoritative.event || '').toLowerCase();
+          const authStatus = String(authData.status || '').toLowerCase();
+          console.log(`[Webhook Worker] Verified GET /api/v1/calls/${resolvedCallId} -> Event: ${authoritative.event}, Status: ${authData.status}, Duration: ${authData.duration}`);
+
+          if (authEvent === 'call.completed' || authStatus === 'completed') {
+            normalizedCallStatus = 'ANSWERED';
+            callDetails.status = 'completed';
+          }
+          if (authData.duration && Number(authData.duration) > 0) {
+            durationVal = Number(authData.duration);
+            callDetails.duration = durationVal;
+          }
+          if (authData.transcript) {
+            transcriptStr = Array.isArray(authData.transcript)
+              ? authData.transcript.map(t => `${t.role === 'agent' ? 'Priya' : (authData.customerName || authData.name || 'Customer')}: ${t.content}`).join('\n')
+              : authData.transcript;
+          }
+          if (authData.summary) {
+            callDetails.summary = authData.summary;
+          }
+          if (authData.answers && Object.keys(authData.answers).length > 0) {
+            callDetails.answers = authData.answers;
+          }
+          if (authData.recordingUrl || authData.recording_url) {
+            callDetails.recordingUrl = authData.recordingUrl || authData.recording_url;
+          }
+        }
+      } catch (authErr) {
+        console.warn(`[Webhook Worker] Authoritative call check for ${resolvedCallId} skipped:`, authErr.message);
+      }
     }
 
     data = {
       event_type: 'CC_VOICE_CALL_COMPLETE',
-      call_id: vData.callId || vData.call_id,
-      provider_call_id: vData.callId || vData.call_id,
+      call_id: resolvedAppCallId,
+      provider_call_id: resolvedCallId,
       call_status: normalizedCallStatus,
-      call_duration: vData.duration !== undefined ? vData.duration : 0,
-      recording_url: vData.recordingUrl || vData.recording_url || null,
-      voice_call_summary_default: vData.summary || null,
+      call_duration: durationVal,
+      recording_url: callDetails.recordingUrl || callDetails.recording_url || rawPayload.recordingUrl || null,
+      voice_call_summary_default: callDetails.summary || rawPayload.summary || null,
       transcript: transcriptStr,
-      customer_mobile: vData.phone || vMeta.customer_mobile || vMeta.mobile_number,
-      customer_name: vData.name || vMeta.customer_name,
+      customer_mobile: callDetails.phone || vMeta.customer_mobile || vMeta.mobile_number || rawPayload.phone,
+      customer_name: callDetails.customerName || callDetails.name || vMeta.customer_name || rawPayload.customerName,
       campaign_id: vMeta.campaign_id || null,
       contact_id: vMeta.contact_id || null,
       org_id: vMeta.org_id || null,
-      app_call_id: vMeta.app_call_id || null,
-      meaningful_conversation: vData.sentiment === 'positive' || (vData.answers && Object.keys(vData.answers).length > 0) || (Number(vData.duration) > 25),
-      answers: vData.answers || {},
-      sentiment: vData.sentiment || null,
-      ...(vData.answers || {})
+      app_call_id: resolvedAppCallId,
+      meaningful_conversation: callDetails.meaningfulConversation !== undefined 
+        ? Boolean(callDetails.meaningfulConversation)
+        : (callDetails.sentiment?.toLowerCase() === 'positive' || (callDetails.answers && Object.keys(callDetails.answers).length > 0) || durationVal > 25),
+      answers: callDetails.answers || {},
+      sentiment: callDetails.sentiment || null,
+      ...(callDetails.answers || {})
     };
 
-    console.log(`[Webhook Worker] Vistara AI Event: ${jobData?.event || 'N/A'} | Call ID: ${data.call_id} | Status: ${data.call_status}`);
+    console.log(`[Webhook Worker] Vistara AI Event: ${eventName || 'N/A'} | Call ID: ${data.call_id} | Status: ${data.call_status}`);
     console.log(`-------------------- MAPPED / NORMALIZED JSON --------------------`);
     try {
       console.log(JSON.stringify(data, null, 2));
@@ -188,9 +248,9 @@ async function processWebhookJob(jobData, jobId = null) {
       console.log(data);
     }
     console.log(`==========================================================================\n`);
-  } else if (jobData && typeof jobData === 'object' && jobData.data && (jobData.id || jobData.name)) {
-    data = jobData.data;
-    if (jobData.id) currentJobId = jobId || jobData.id;
+  } else if (rawPayload && typeof rawPayload === 'object' && rawPayload.data && (rawPayload.id || rawPayload.name)) {
+    data = rawPayload.data;
+    if (rawPayload.id) currentJobId = jobId || rawPayload.id;
     console.log(`[Webhook Worker] Generic Telephony Event | Call ID: ${data?.call_id || 'N/A'}`);
     console.log(`-------------------- MAPPED / NORMALIZED JSON --------------------`);
     try {
@@ -552,7 +612,8 @@ async function processWebhookJob(jobData, jobId = null) {
         where: {
           OR: [
             { provider_call_id: callId },
-            { call_id: callId }
+            { call_id: callId },
+            ...(data.app_call_id ? [{ call_id: data.app_call_id }, { provider_call_id: data.app_call_id }] : [])
           ]
         }
       });
@@ -583,7 +644,53 @@ async function processWebhookJob(jobData, jobId = null) {
       }
     }
 
-    if (existing) {
+    let isNewlyCreated = false;
+    if (!existing && callId) {
+      // Create new CallHistory record if none existed previously (e.g., test calls from Vistara AI console or direct API)
+      let defaultAgentId = data.workflow_id || data.agent_id || null;
+      if (!defaultAgentId) {
+        const anyAgent = await prisma.callAgent.findFirst({ where: { is_deleted: false } });
+        if (anyAgent) defaultAgentId = anyAgent.id;
+      }
+      let defaultOrgId = data.org_id || null;
+      if (!defaultOrgId && defaultAgentId) {
+        const ag = await prisma.callAgent.findUnique({ where: { id: defaultAgentId } });
+        if (ag) defaultOrgId = ag.org_id;
+      }
+      try {
+        existing = await prisma.callHistory.create({
+          data: {
+            org_id: defaultOrgId,
+            call_id: data.call_id || callId,
+            provider_call_id: callId,
+            campaign_id: resolvedCampaignId || null,
+            agent_id: defaultAgentId,
+            contact_number: data.customer_mobile || null,
+            contact_id: data.contact_id || null,
+            status: dbFields.status || CALL_STATUS.CONNECTED,
+            duration: dbFields.duration || 0,
+            start_date: dbFields.start_date || new Date(),
+            end_date: dbFields.end_date || new Date(),
+            voice_call_summary_default: dbFields.voice_call_summary_default,
+            transcript: dbFields.transcript,
+            recording_url: dbFields.recording_url,
+            meaningful_conversation: dbFields.meaningful_conversation,
+            conversation_tone: dbFields.conversation_tone,
+            call_end_reason: dbFields.call_end_reason,
+            extracted_entities: {
+              ...(dbFields.extracted_entities || {}),
+              is_direct_call: true
+            }
+          }
+        });
+        isNewlyCreated = true;
+        console.log(`[Webhook Worker] Created new CallHistory record ${existing.id} for external/direct call ${callId} with status ${dbFields.status || 'CONNECTED'}`);
+      } catch (insertErr) {
+        console.error(`[Webhook Worker] Failed creating CallHistory for ${callId}:`, insertErr.message);
+      }
+    }
+
+    if (existing && !isNewlyCreated) {
       console.log(`[Webhook Worker] Updating existing CallHistory record: ${existing.id} (Call ID: ${callId})`);
       const updateFields = {};
       for (const [key, value] of Object.entries(dbFields)) {
