@@ -632,7 +632,7 @@ export default function AgentFormPage() {
               {/* TAB 1: CORE & TELEPHONY */}
               {activeTab === 'settings' && (
                 <div className="row g-4">
-                  <div className="col-md-6">
+                  <div className="col-12">
                     <label className="form-label small text-dark" style={{ fontWeight: 700 }}>
                       Agent Display Name <span className="text-danger">*</span>
                     </label>
@@ -650,24 +650,6 @@ export default function AgentFormPage() {
                     </span>
                   </div>
 
-                  <div className="col-md-6">
-                    <label className="form-label small text-dark" style={{ fontWeight: 700 }}>
-                      Telephony Engine Provider
-                    </label>
-                    <div className="input-group">
-                      <span className="input-group-text bg-light border-end-0" style={{ borderRadius: '10px 0 0 10px' }}>
-                        <Bot size={18} className="text-primary" />
-                      </span>
-                      <input
-                        type="text"
-                        disabled
-                        className="form-control bg-light border-start-0"
-                        value="Vistara AI (Active Integration)"
-                        style={{ borderRadius: '0 10px 10px 0', fontSize: '0.9rem', fontWeight: 600, color: '#333' }}
-                      />
-                    </div>
-                  </div>
-
                   <div className="col-12">
                     <label className="form-label small text-dark" style={{ fontWeight: 700 }}>
                       Description & Business Objective
@@ -682,7 +664,7 @@ export default function AgentFormPage() {
                     />
                   </div>
 
-                  <div className="col-md-4">
+                  <div className="col-md-6">
                     <label className="form-label small text-dark d-flex align-items-center gap-1.5" style={{ fontWeight: 700 }}>
                       <Volume2 size={16} className="text-primary" />
                       Voice Model
@@ -699,7 +681,7 @@ export default function AgentFormPage() {
                     </select>
                   </div>
 
-                  <div className="col-md-4">
+                  <div className="col-md-6">
                     <label className="form-label small text-dark d-flex align-items-center gap-1.5" style={{ fontWeight: 700 }}>
                       <Globe size={16} className="text-primary" />
                       Primary Call Language
@@ -716,40 +698,7 @@ export default function AgentFormPage() {
                     </select>
                   </div>
 
-                  <div className="col-md-4">
-                    <label className="form-label small text-dark d-flex align-items-center gap-1.5" style={{ fontWeight: 700 }}>
-                      <Phone size={16} className="text-primary" />
-                      Calling Method
-                    </label>
-                    <select
-                      className="form-select"
-                      value={agentForm.calling_method || 'traditional'}
-                      onChange={(e) => setAgentForm({ ...agentForm, calling_method: e.target.value })}
-                      style={{ borderRadius: '10px', fontSize: '0.9rem', padding: '10px 14px' }}
-                    >
-                      <option value="traditional">Traditional (Outbound PSTN Telecom)</option>
-                    </select>
-                  </div>
-
-                  <div className="col-md-6">
-                    <label className="form-label small text-dark" style={{ fontWeight: 700 }}>
-                      Vistara AI Agent ID <span className="text-muted fw-normal">({isEditMode ? 'Permanent' : 'Optional'})</span>
-                    </label>
-                    <input
-                      type="text"
-                      className="form-control font-monospace"
-                      value={isEditMode ? id : (agentForm.id || '')}
-                      onChange={(e) => setAgentForm({ ...agentForm, id: e.target.value })}
-                      placeholder="e.g. 632bc491-d525-4f79-ba5b-e0d32dc653bb"
-                      disabled={isEditMode}
-                      style={{ borderRadius: '10px', fontSize: '0.85rem', padding: '10px 14px', backgroundColor: isEditMode ? '#f8f9fa' : '#fff' }}
-                    />
-                    <div className="text-muted small mt-1" style={{ fontSize: '0.74rem' }}>
-                      {isEditMode ? 'This is the primary ID synced with Vistara AI.' : 'Leave empty to auto-provision a new agent on Vistara AI, or paste an existing agent UUID to link.'}
-                    </div>
-                  </div>
-
-                  <div className="col-md-6 position-relative">
+                  <div className="col-12 position-relative">
                     <label className="form-label small text-dark" style={{ fontWeight: 700 }}>
                       Mapped Dealership Account User
                     </label>
@@ -833,33 +782,6 @@ export default function AgentFormPage() {
                         </div>
                       </>
                     )}
-                  </div>
-
-                  {/* Vistara AI Webhook URL Integration Info */}
-                  <div className="col-12 mt-1">
-                    <div className="p-3 rounded-3" style={{ background: '#f8fafc', border: '1px solid #e2e8f0' }}>
-                      <div className="d-flex justify-content-between align-items-center mb-1">
-                        <label className="form-label small text-dark mb-0 d-flex align-items-center gap-1.5" style={{ fontWeight: 700 }}>
-                          <CheckCircle2 size={16} className="text-success" />
-                          Vistara AI Webhook Endpoint (Call Results Callback)
-                        </label>
-                        <span className="badge bg-success-subtle text-success border border-success-subtle" style={{ fontSize: '0.72rem', fontWeight: 600 }}>
-                          Automatically Saved on Vistara AI
-                        </span>
-                      </div>
-                      <div className="input-group">
-                        <input
-                          type="text"
-                          className="form-control font-monospace"
-                          readOnly
-                          value={agentForm.webhook_url || 'https://alpflow.alpever.com/api/webhook/vistara?token=...'}
-                          style={{ borderRadius: '8px', fontSize: '0.82rem', padding: '8px 12px', backgroundColor: '#fff', color: '#334155' }}
-                        />
-                      </div>
-                      <div className="text-muted small mt-1" style={{ fontSize: '0.74rem' }}>
-                        Whenever this agent is created or saved, this webhook endpoint is automatically registered in Vistara AI to receive call status, recordings, sentiments, and extracted deliverables.
-                      </div>
-                    </div>
                   </div>
                 </div>
               )}
@@ -1264,7 +1186,7 @@ export default function AgentFormPage() {
               <div className="text-muted small" style={{ fontSize: '0.8rem' }}>
                 {(isEditMode || agentForm.id) ? (
                   <span>
-                    Vistara Agent ID: <code className="text-dark font-weight-bold">{isEditMode ? id : agentForm.id}</code>
+                    Agent ID: <code className="text-dark font-weight-bold">{isEditMode ? id : agentForm.id}</code>
                   </span>
                 ) : (
                   <span>New agent will be provisioned directly at Vistara AI</span>
