@@ -1921,6 +1921,17 @@ const exportWorkflowCampaignExcel = async (req, res) => {
         normalized === 'tenantid' ||
         normalized === 'userturns' ||
         normalized === 'customermobile' ||
+        normalized === 'contactid' ||
+        normalized === 'appcallid' ||
+        normalized === 'campaignid' ||
+        normalized === 'lastsyncedat' ||
+        normalized === 'lastsyncat' ||
+        normalized === 'orgid' ||
+        normalized === 'workflowid' ||
+        normalized === 'agentid' ||
+        normalized === 'userid' ||
+        normalized === 'providercallid' ||
+        normalized === 'isdirectcall' ||
         normalized === 'istestcall' ||
         normalized === 'duration' ||
         normalized === 'callstatus' ||

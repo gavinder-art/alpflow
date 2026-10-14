@@ -560,7 +560,11 @@ async function processWebhookJob(jobData, jobId = null) {
         'phone_number', 'started_at', 'ended_at', 'recording_url', 'transcript',
         'org_id', 'duration_seconds', 'duration', 'recording_file',
         'start_date_time', 'end_date_time', 'disconnected_by', 'call_end_reason',
-        'voice_call_summary_default', 'meaningful_conversation', 'conversation_tone'
+        'voice_call_summary_default', 'meaningful_conversation', 'conversation_tone',
+        'customer_name', 'customer_mobile', 'contact_id', 'app_call_id',
+        'campaign_id', 'campaignId', 'tenant_id', 'user_turns', 'last_synced_at',
+        'last_sync_at', 'userId', 'user_id', 'workflow_id', 'workflowId',
+        'agent_id', 'agentId', 'provider_call_id', 'is_test_call', 'is_direct_call'
       ];
 
       const extractedEntities = {};

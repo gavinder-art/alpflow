@@ -776,7 +776,17 @@ async function processCallResult(contactId, callHistory) {
       const existingContext = (contact.additional_context && typeof contact.additional_context === 'object')
         ? contact.additional_context
         : {};
-      const updatedContext = { ...existingContext, ...callHistory.extracted_entities };
+      
+      const rawEntities = { ...callHistory.extracted_entities };
+      const excludeKeys = [
+        'customer_name', 'customer_mobile', 'contact_id', 'app_call_id',
+        'campaign_id', 'tenant_id', 'user_turns', 'last_synced_at', 'last_sync_at',
+        'org_id', 'workflow_id', 'agent_id', 'userId', 'user_id', 'provider_call_id',
+        'is_test_call', 'is_direct_call'
+      ];
+      excludeKeys.forEach(k => delete rawEntities[k]);
+
+      const updatedContext = { ...existingContext, ...rawEntities };
 
       await prisma.contact.update({
         where: { id: contact.id },

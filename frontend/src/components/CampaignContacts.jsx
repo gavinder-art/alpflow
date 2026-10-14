@@ -438,16 +438,41 @@ function CampaignContacts({ campaignId, campaignName, campaignStatus, showUpload
       });
 
       const isExcludedExportEntity = (key) => {
-        if (!key) return false;
+        if (!key) return true;
         const normalized = String(key).toLowerCase().replace(/[^a-z0-9]/g, '');
-        return (
-          normalized === 'tenantid' ||
-          normalized === 'userturns' ||
-          normalized === 'customermobile'
-        );
+        const excludedKeys = [
+          'tenantid',
+          'userturns',
+          'customermobile',
+          'contactid',
+          'appcallid',
+          'campaignid',
+          'lastsyncedat',
+          'lastsyncat',
+          'customername',
+          'name',
+          'mobile',
+          'phone',
+          'orgid',
+          'workflowid',
+          'agentid',
+          'userid',
+          'providercallid',
+          'isdirectcall',
+          'istestcall'
+        ];
+        if (excludedKeys.includes(normalized)) return true;
+
+        // Also exclude dynamic entity key if it duplicates any imported contact parameter header
+        return activeParams.some(p => {
+          const pKeyNorm = String(p.key || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const pLabelNorm = String(p.label || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const pFieldNorm = String(p.db_field || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          return normalized === pKeyNorm || normalized === pLabelNorm || normalized === pFieldNorm;
+        });
       };
 
-      // Gather unique entity keys dynamically from histories (excluding Tenant Id, User Turns, Customer Mobile)
+      // Gather unique entity keys dynamically from histories (excluding system metadata and duplicate contact fields)
       const entityKeysSet = new Set();
       histories.forEach(h => {
         const ent = h.extracted_entities;
@@ -474,8 +499,8 @@ function CampaignContacts({ campaignId, campaignName, campaignStatus, showUpload
       const contactHeaders = activeParams.map(p => p.label);
       const outcomeHeaders = [
         'Date Imported', 'Call Status', 'Call Duration',
-        'Last Call Date', 'Call End Reason', 'Recording URL',
-        'Call Start Date', 'Call End Date', 'Conversation Tone', 'Meaningful Conversation', 'Conversation Summary',
+        'Last Call Date', 'Recording URL',
+        'Conversation Tone', 'Meaningful Conversation', 'Conversation Summary',
         ...entityKeys.map(k => formatHeaderLabel(k))
       ];
 
@@ -518,10 +543,7 @@ function CampaignContacts({ campaignId, campaignName, campaignStatus, showUpload
           `"${latestCall && latestCall.status ? latestCall.status.replace('_', ' ') : 'Not Called'}"`,
           `"${latestCall && latestCall.duration ? formatDuration(latestCall.duration) : '0s'}"`,
           `"${latestCall && latestCall.created_date ? new Date(latestCall.created_date).toLocaleString() : ''}"`,
-          `"${latestCall && latestCall.call_end_reason ? latestCall.call_end_reason : ''}"`,
           `"${latestCall && latestCall.recording_url ? latestCall.recording_url : ''}"`,
-          `"${latestCall && latestCall.start_date ? new Date(latestCall.start_date).toLocaleString() : ''}"`,
-          `"${latestCall && latestCall.end_date ? new Date(latestCall.end_date).toLocaleString() : ''}"`,
           `"${String(toneVal).replace(/"/g, '""')}"`,
           `"${meaningfulText}"`,
           `"${String(summaryVal).replace(/"/g, '""')}"`
