@@ -235,7 +235,7 @@ async function processCallTriggerJob(job) {
             include: { user: true }
           });
           if (stepAgent) {
-            finalApiKey = stepAgent.user?.proxy_api_key || stepAgent.api_key;
+            finalApiKey = stepAgent.user?.proxy_api_key;
           }
         }
         if (!finalApiKey || finalApiKey === 'YOUR_API_KEY') {
@@ -246,7 +246,7 @@ async function processCallTriggerJob(job) {
               user: true
             }
           }) : null;
-          finalApiKey = campaign?.agent?.user?.proxy_api_key || campaign?.user?.proxy_api_key || campaign?.agent?.api_key || finalApiKey;
+          finalApiKey = campaign?.agent?.user?.proxy_api_key || campaign?.user?.proxy_api_key || finalApiKey;
         }
       }
 
@@ -255,19 +255,14 @@ async function processCallTriggerJob(job) {
 
       let finalWorkflowId = workflowId || bodyPayload.workflow_id;
       if (!finalWorkflowId && campaign_agent_id) {
-        const stepAgent = await prisma.callAgent.findUnique({
-          where: { id: campaign_agent_id }
-        });
-        if (stepAgent) {
-          finalWorkflowId = stepAgent.proxy_workflow_id || stepAgent.workflow_id;
-        }
+        finalWorkflowId = campaign_agent_id;
       }
       if (!finalWorkflowId && campaign_id) {
         const dbCampaign = await prisma.campaign.findUnique({
           where: { id: campaign_id },
           include: { agent: true }
         });
-        finalWorkflowId = dbCampaign?.agent?.proxy_workflow_id || dbCampaign?.agent?.workflow_id;
+        finalWorkflowId = dbCampaign?.agent?.id;
       }
 
       if (finalWorkflowId) {

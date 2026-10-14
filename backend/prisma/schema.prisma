@@ -100,14 +100,9 @@ model CallAgent {
   org_id            String?
   description       String?
   agent_name        String
-  provider          String
-  workflow_id       String?
-  api_key           String?
-  proxy_workflow_id String?
   parameters         Json          @default("[]")
   goal_key           String?
   goal_value         String?
-  source             String?
   user_id            String?
   system_instruction String?
   first_message      String?

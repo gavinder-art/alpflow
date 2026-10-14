@@ -281,10 +281,7 @@ async function processWebhookJob(jobData, jobId = null) {
           org_id: data.org_id,
           is_deleted: false,
           agent: {
-            OR: [
-              { proxy_workflow_id: workflowIdInPayload },
-              { workflow_id: workflowIdInPayload }
-            ]
+            id: workflowIdInPayload
           }
         }
       });

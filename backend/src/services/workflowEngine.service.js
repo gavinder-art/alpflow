@@ -166,7 +166,7 @@ function buildWorkflowCallPayload(contact, agent, customPayload = {}) {
     }
   }
 
-  const workflowId = agent?.proxy_workflow_id || agent?.workflow_id || undefined;
+  const workflowId = agent?.id || undefined;
   const payload = {
     workflow_id: workflowId,
     ...customPayload
@@ -673,9 +673,8 @@ async function triggerWorkflowStepCall(contact, campaign, agentId, workflowState
       return;
     }
 
-    const apiKey = agent.user?.proxy_api_key || campaign.user?.proxy_api_key || agent.api_key || undefined;
-    const workflowId = agent.proxy_workflow_id || agent.workflow_id || undefined;
-    const source = agent.source || undefined;
+    const apiKey = agent.user?.proxy_api_key || campaign.user?.proxy_api_key || undefined;
+    const workflowId = agent.id || undefined;
     const callApi = process.env.AGENT_CALL_API_URL;
 
     const payload = buildWorkflowCallPayload(contact, agent, {
@@ -716,8 +715,7 @@ async function triggerWorkflowStepCall(contact, campaign, agentId, workflowState
       apiKey,
       callApi,
       payload,
-      workflowId,
-      source
+      workflowId
     }, { jobId });
 
     console.log(`[WorkflowEngine] Queued call for contact ${contact.id} using Agent ${agent.agent_name} (Step: ${workflowState?.current_step_id}, JobId: ${jobId})`);

@@ -1142,7 +1142,7 @@ const getCampaignAnalytics = async (req, res) => {
       agentStatsMap[campaign.agent.id] = {
         id: campaign.agent.id,
         name: campaign.agent.agent_name,
-        provider: campaign.agent.provider,
+        provider: 'Vistara AI',
         initiated: 0,
         connected: 0,
         failed: 0,
@@ -1159,7 +1159,7 @@ const getCampaignAnalytics = async (req, res) => {
         agentStatsMap[aId] = {
           id: aId,
           name: c.agent ? c.agent.agent_name : (aId === 'system' ? 'System / API' : 'Deleted Agent'),
-          provider: c.agent ? c.agent.provider : '',
+          provider: 'Vistara AI',
           initiated: 0,
           connected: 0,
           failed: 0,

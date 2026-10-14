@@ -196,7 +196,10 @@ const getAgentById = async (req, res) => {
       return Responder.notFound(res, 'Agent not found.');
     }
 
-    return Responder.success(res, agent);
+    return Responder.success(res, {
+      ...agent,
+      webhook_url: vistaraService.getWebhookUrl()
+    });
   } catch (error) {
     console.error('Error fetching call agent by ID:', error.message);
     return Responder.error(res, 'Failed to retrieve call agent.');
@@ -224,16 +227,12 @@ const testCall = async (req, res) => {
       return Responder.notFound(res, 'Agent not found.');
     }
 
-    const workflowId = agent.workflow_id || agent.proxy_workflow_id;
-    if (!workflowId) {
-      return Responder.badRequest(res, 'This agent does not have a configured provider workflow.');
-    }
-
+    const workflowId = agent.id;
     const customerName = String(customer_name || 'Test User').trim() || 'Test User';
     const { payload, formattedMobile } = buildTestCallPayload(agent, cleanMobile, customerName, workflowId, req.body);
     const callId = crypto.randomUUID();
     const orgId = agent.org_id || agent.user?.org_id || req.user.org_id || null;
-    const apiKey = agent.user?.proxy_api_key || agent.api_key || undefined;
+    const apiKey = agent.user?.proxy_api_key || undefined;
 
     // Test calls can be initiated at any time 24/7 (calling window limitation bypassed)
 
@@ -248,8 +247,7 @@ const testCall = async (req, res) => {
       apiKey,
       callApi: process.env.AGENT_CALL_API_URL,
       payload,
-      workflowId,
-      source: agent.source || 'vistara-ai'
+      workflowId
     });
 
     return Responder.success(res, { success: true, call_id: callId, status: 'accepted' }, 202);
@@ -263,15 +261,13 @@ const testCall = async (req, res) => {
 const createAgent = async (req, res) => {
   try {
     const {
+      id: customId,
+      agent_id,
       agent_name,
       description,
-      provider,
-      workflow_id,
-      api_key,
       parameters,
       goal_key,
       goal_value,
-      source,
       user_id,
       system_instruction,
       first_message,
@@ -340,11 +336,11 @@ const createAgent = async (req, res) => {
       }
     }
 
-    let targetWorkflowId = workflow_id ? workflow_id.trim() : null;
+    let targetAgentId = (customId || agent_id) ? (customId || agent_id).trim() : null;
 
     // Synchronize / Create at Vistara AI Voice Provider
     try {
-      if (!targetWorkflowId) {
+      if (!targetAgentId) {
         console.log(`[Agent Controller] Auto-provisioning new Voice Agent on Vistara AI for '${agent_name.trim()}'...`);
         const vistaraRes = await vistaraService.createAgent({
           name: agent_name.trim(),
@@ -354,13 +350,14 @@ const createAgent = async (req, res) => {
           voice: voice || 'meera',
           calling_method: calling_method || 'traditional',
           deliverables: parsedDeliverables || [],
-          status: 'active'
+          status: 'active',
+          webhook_url: vistaraService.getWebhookUrl()
         });
-        targetWorkflowId = vistaraRes.agent?.id || vistaraRes.id || vistaraRes.data?.id;
-        console.log(`[Agent Controller] Successfully created agent at Vistara AI provider! ID: ${targetWorkflowId}`);
+        targetAgentId = vistaraRes.agent?.id || vistaraRes.id || vistaraRes.data?.id;
+        console.log(`[Agent Controller] Successfully created agent at Vistara AI provider! ID: ${targetAgentId}`);
       } else {
-        console.log(`[Agent Controller] Syncing agent details with existing Vistara AI agent ${targetWorkflowId}...`);
-        await vistaraService.updateAgent(targetWorkflowId, {
+        console.log(`[Agent Controller] Syncing agent details with existing Vistara AI agent ${targetAgentId}...`);
+        await vistaraService.updateAgent(targetAgentId, {
           name: agent_name.trim(),
           ...(system_instruction ? { system_instruction } : {}),
           ...(first_message ? { first_message } : {}),
@@ -368,12 +365,13 @@ const createAgent = async (req, res) => {
           ...(language ? { language } : {}),
           ...(calling_method ? { calling_method } : {}),
           ...(parsedDeliverables ? { deliverables: parsedDeliverables } : {}),
-          status: 'active'
-        }).catch(err => console.warn(`[Agent Controller] Provider sync notice for ${targetWorkflowId}:`, err.message));
+          status: 'active',
+          webhook_url: vistaraService.getWebhookUrl()
+        }).catch(err => console.warn(`[Agent Controller] Provider sync notice for ${targetAgentId}:`, err.message));
       }
     } catch (providerError) {
       console.error(`[Agent Controller] Error communicating with Vistara AI provider:`, providerError.message);
-      if (!targetWorkflowId) {
+      if (!targetAgentId) {
         return Responder.badRequest(res, `Failed to create agent on voice provider: ${providerError.message}`);
       }
     }
@@ -384,13 +382,9 @@ const createAgent = async (req, res) => {
         const reactivated = await prisma.callAgent.update({
           where: { id: existing.id },
           data: {
-            provider: provider ? provider.trim() : 'Vistara AI',
-            workflow_id: targetWorkflowId,
-            api_key: api_key !== undefined ? (api_key ? api_key.trim() : null) : undefined,
             parameters: parsedParams !== undefined ? parsedParams : undefined,
             goal_key: goal_key !== undefined ? (goal_key ? goal_key.trim() : null) : undefined,
             goal_value: goal_value !== undefined ? (goal_value ? goal_value.trim() : null) : undefined,
-            source: source !== undefined ? (source ? source.trim() : 'vistara-ai') : undefined,
             user_id: user_id !== undefined ? (user_id ? user_id : null) : undefined,
             org_id: targetOrgId,
             system_instruction: system_instruction !== undefined ? system_instruction : existing.system_instruction,
@@ -409,16 +403,13 @@ const createAgent = async (req, res) => {
 
     const agent = await prisma.callAgent.create({
       data: {
+        id: targetAgentId,
         org_id: targetOrgId,
         agent_name: agent_name.trim(),
         description: description ? description.trim() : null,
-        provider: provider ? provider.trim() : 'Vistara AI',
-        workflow_id: targetWorkflowId,
-        api_key: api_key ? api_key.trim() : null,
         parameters: parsedParams !== undefined ? parsedParams : undefined,
         goal_key: goal_key ? goal_key.trim() : null,
         goal_value: goal_value ? goal_value.trim() : null,
-        source: source ? source.trim() : 'vistara-ai',
         user_id: user_id ? user_id : null,
         system_instruction: system_instruction || null,
         first_message: first_message || null,
@@ -443,13 +434,9 @@ const updateAgent = async (req, res) => {
     const {
       agent_name,
       description,
-      provider,
-      workflow_id,
-      api_key,
       parameters,
       goal_key,
       goal_value,
-      source,
       user_id,
       system_instruction,
       first_message,
@@ -539,13 +526,9 @@ const updateAgent = async (req, res) => {
     const updateData = {
       agent_name: agent_name.trim(),
       description: description !== undefined ? (description ? description.trim() : null) : undefined,
-      provider: provider ? provider.trim() : existing.provider,
-      workflow_id: workflow_id !== undefined ? (workflow_id ? workflow_id.trim() : null) : undefined,
-      api_key: api_key !== undefined ? (api_key ? api_key.trim() : null) : undefined,
       parameters: parsedParams !== undefined ? parsedParams : undefined,
       goal_key: goal_key !== undefined ? (goal_key ? goal_key.trim() : null) : undefined,
       goal_value: goal_value !== undefined ? (goal_value ? goal_value.trim() : null) : undefined,
-      source: source !== undefined ? (source ? source.trim() : 'vistara-ai') : undefined,
       user_id: user_id !== undefined ? (user_id ? user_id : null) : undefined,
       system_instruction: system_instruction !== undefined ? system_instruction : undefined,
       first_message: first_message !== undefined ? first_message : undefined,
@@ -572,32 +555,30 @@ const updateAgent = async (req, res) => {
     });
 
     // Bidirectional sync: update the agent on Vistara AI provider
-    const targetWorkflowId = updated.workflow_id || existing.workflow_id;
-    if (targetWorkflowId) {
-      try {
-        console.log(`[Agent Controller] Syncing update to Vistara AI provider for agent ${targetWorkflowId}...`);
-        const vistaraUpdateFields = {
-          name: updated.agent_name,
-          status: 'active'
-        };
-        if (updated.system_instruction !== null && updated.system_instruction !== undefined) {
-          vistaraUpdateFields.system_instruction = updated.system_instruction;
-        }
-        if (updated.first_message !== null && updated.first_message !== undefined) {
-          vistaraUpdateFields.first_message = updated.first_message;
-        }
-        if (updated.voice) vistaraUpdateFields.voice = updated.voice;
-        if (updated.language) vistaraUpdateFields.language = updated.language;
-        if (updated.calling_method) vistaraUpdateFields.calling_method = updated.calling_method;
-        if (updated.deliverables && Array.isArray(updated.deliverables)) {
-          vistaraUpdateFields.deliverables = updated.deliverables;
-        }
-
-        await vistaraService.updateAgent(targetWorkflowId, vistaraUpdateFields);
-        console.log(`[Agent Controller] Successfully synced update to Vistara AI agent ${targetWorkflowId}`);
-      } catch (vistaraErr) {
-        console.error(`[Agent Controller] Failed to update agent at Vistara AI provider:`, vistaraErr.message);
+    try {
+      console.log(`[Agent Controller] Syncing update to Vistara AI provider for agent ${id}...`);
+      const vistaraUpdateFields = {
+        name: updated.agent_name,
+        status: 'active',
+        webhook_url: vistaraService.getWebhookUrl()
+      };
+      if (updated.system_instruction !== null && updated.system_instruction !== undefined) {
+        vistaraUpdateFields.system_instruction = updated.system_instruction;
       }
+      if (updated.first_message !== null && updated.first_message !== undefined) {
+        vistaraUpdateFields.first_message = updated.first_message;
+      }
+      if (updated.voice) vistaraUpdateFields.voice = updated.voice;
+      if (updated.language) vistaraUpdateFields.language = updated.language;
+      if (updated.calling_method) vistaraUpdateFields.calling_method = updated.calling_method;
+      if (updated.deliverables && Array.isArray(updated.deliverables)) {
+        vistaraUpdateFields.deliverables = updated.deliverables;
+      }
+
+      await vistaraService.updateAgent(id, vistaraUpdateFields);
+      console.log(`[Agent Controller] Successfully synced update to Vistara AI agent ${id}`);
+    } catch (vistaraErr) {
+      console.error(`[Agent Controller] Failed to update agent at Vistara AI provider:`, vistaraErr.message);
     }
 
     return Responder.success(res, updated);
@@ -630,13 +611,11 @@ const deleteAgent = async (req, res) => {
     });
 
     // Pause agent on Vistara AI provider
-    if (existing.workflow_id) {
-      try {
-        await vistaraService.pauseAgent(existing.workflow_id);
-        console.log(`[Agent Controller] Successfully paused Vistara AI agent ${existing.workflow_id}`);
-      } catch (vistaraErr) {
-        console.error(`[Agent Controller] Failed to pause agent on Vistara AI provider:`, vistaraErr.message);
-      }
+    try {
+      await vistaraService.pauseAgent(id);
+      console.log(`[Agent Controller] Successfully paused Vistara AI agent ${id}`);
+    } catch (vistaraErr) {
+      console.error(`[Agent Controller] Failed to pause agent on Vistara AI provider:`, vistaraErr.message);
     }
 
     return Responder.success(res, { message: 'Call agent has been successfully soft-deleted and paused at provider.' });

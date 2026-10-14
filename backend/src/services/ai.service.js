@@ -134,6 +134,20 @@ async function pauseAgent(agentId) {
   return updateAgent(agentId, { status: 'paused' });
 }
 
+/**
+ * Get project webhook endpoint URL to register on Vistara AI agents
+ */
+function getWebhookUrl() {
+  if (process.env.VISTARA_WEBHOOK_URL) {
+    return process.env.VISTARA_WEBHOOK_URL;
+  }
+  const baseUrl = (process.env.APP_BASE_URL || 'https://alpflow.alpever.com').replace(/\/+$/, '');
+  const token = process.env.VISTARA_WEBHOOK_TOKEN;
+  return token 
+    ? `${baseUrl}/api/webhook/vistara?token=${token}`
+    : `${baseUrl}/api/webhook/vistara`;
+}
+
 module.exports = {
   startCall,
   getCall,
@@ -141,5 +155,6 @@ module.exports = {
   getAgent,
   createAgent,
   updateAgent,
-  pauseAgent
+  pauseAgent,
+  getWebhookUrl
 };

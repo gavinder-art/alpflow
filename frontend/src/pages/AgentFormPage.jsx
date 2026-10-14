@@ -73,10 +73,8 @@ export default function AgentFormPage() {
 
   // Form State
   const [agentForm, setAgentForm] = useState({
+    id: '',
     agent_name: '',
-    provider: 'Vistara AI',
-    workflow_id: '',
-    source: 'vistara-ai',
     description: '',
     parameters: DEFAULT_PARAMETERS.map(p => ({ ...p })),
     goal_key: '',
@@ -87,7 +85,8 @@ export default function AgentFormPage() {
     language: 'Hindi',
     voice: 'meera',
     calling_method: 'traditional',
-    deliverables: []
+    deliverables: [],
+    webhook_url: ''
   });
 
   // Test Call state
@@ -138,10 +137,8 @@ export default function AgentFormPage() {
           }
 
           setAgentForm({
+            id: agent.id || '',
             agent_name: agent.agent_name || '',
-            provider: agent.provider || 'Vistara AI',
-            workflow_id: agent.workflow_id || '',
-            source: agent.source || 'vistara-ai',
             description: agent.description || '',
             parameters: parsedParams,
             goal_key: agent.goal_key || '',
@@ -152,7 +149,8 @@ export default function AgentFormPage() {
             language: agent.language || 'Hindi',
             voice: agent.voice || 'meera',
             calling_method: agent.calling_method || 'traditional',
-            deliverables: Array.isArray(agent.deliverables) ? agent.deliverables : []
+            deliverables: Array.isArray(agent.deliverables) ? agent.deliverables : [],
+            webhook_url: agent.webhook_url || ''
           });
         } catch (err) {
           console.error('Failed to load agent:', err);
@@ -180,10 +178,8 @@ export default function AgentFormPage() {
       }
 
       setAgentForm({
+        id: '',
         agent_name: `${agent.agent_name} (Copy)`,
-        provider: agent.provider || 'Vistara AI',
-        workflow_id: '',
-        source: agent.source || 'vistara-ai',
         description: agent.description || '',
         parameters: parsedParams,
         goal_key: agent.goal_key || '',
@@ -435,7 +431,7 @@ export default function AgentFormPage() {
                 >
                   Vistara AI Provider
                 </span>
-                {agentForm.workflow_id && (
+                {(isEditMode || agentForm.id) && (
                   <span className="badge bg-success-subtle text-success border border-success-subtle" style={{ fontSize: '0.75rem', fontWeight: 600, borderRadius: '8px', padding: '6px 10px' }}>
                     Active Synced
                   </span>
@@ -646,18 +642,19 @@ export default function AgentFormPage() {
 
                   <div className="col-md-6">
                     <label className="form-label small text-dark" style={{ fontWeight: 700 }}>
-                      Provider Workflow / Agent ID <span className="text-muted fw-normal">(Optional)</span>
+                      Vistara AI Agent ID <span className="text-muted fw-normal">({isEditMode ? 'Permanent' : 'Optional'})</span>
                     </label>
                     <input
                       type="text"
                       className="form-control font-monospace"
-                      value={agentForm.workflow_id || ''}
-                      onChange={(e) => setAgentForm({ ...agentForm, workflow_id: e.target.value })}
+                      value={isEditMode ? id : (agentForm.id || '')}
+                      onChange={(e) => setAgentForm({ ...agentForm, id: e.target.value })}
                       placeholder="e.g. 632bc491-d525-4f79-ba5b-e0d32dc653bb"
-                      style={{ borderRadius: '10px', fontSize: '0.85rem', padding: '10px 14px' }}
+                      disabled={isEditMode}
+                      style={{ borderRadius: '10px', fontSize: '0.85rem', padding: '10px 14px', backgroundColor: isEditMode ? '#f8f9fa' : '#fff' }}
                     />
                     <div className="text-muted small mt-1" style={{ fontSize: '0.74rem' }}>
-                      Leave empty to auto-provision a new agent on Vistara AI, or paste an existing agent UUID to link.
+                      {isEditMode ? 'This is the primary ID synced with Vistara AI.' : 'Leave empty to auto-provision a new agent on Vistara AI, or paste an existing agent UUID to link.'}
                     </div>
                   </div>
 
@@ -745,6 +742,33 @@ export default function AgentFormPage() {
                         </div>
                       </>
                     )}
+                  </div>
+
+                  {/* Vistara AI Webhook URL Integration Info */}
+                  <div className="col-12 mt-1">
+                    <div className="p-3 rounded-3" style={{ background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                      <div className="d-flex justify-content-between align-items-center mb-1">
+                        <label className="form-label small text-dark mb-0 d-flex align-items-center gap-1.5" style={{ fontWeight: 700 }}>
+                          <CheckCircle2 size={16} className="text-success" />
+                          Vistara AI Webhook Endpoint (Call Results Callback)
+                        </label>
+                        <span className="badge bg-success-subtle text-success border border-success-subtle" style={{ fontSize: '0.72rem', fontWeight: 600 }}>
+                          Automatically Saved on Vistara AI
+                        </span>
+                      </div>
+                      <div className="input-group">
+                        <input
+                          type="text"
+                          className="form-control font-monospace"
+                          readOnly
+                          value={agentForm.webhook_url || 'https://alpflow.alpever.com/api/webhook/vistara?token=...'}
+                          style={{ borderRadius: '8px', fontSize: '0.82rem', padding: '8px 12px', backgroundColor: '#fff', color: '#334155' }}
+                        />
+                      </div>
+                      <div className="text-muted small mt-1" style={{ fontSize: '0.74rem' }}>
+                        Whenever this agent is created or saved, this webhook endpoint is automatically registered in Vistara AI to receive call status, recordings, sentiments, and extracted deliverables.
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}
@@ -1019,9 +1043,9 @@ export default function AgentFormPage() {
             {/* Bottom Bar inside Card */}
             <div className="card-footer bg-light px-4 py-3 d-flex justify-content-between align-items-center border-top">
               <div className="text-muted small" style={{ fontSize: '0.8rem' }}>
-                {agentForm.workflow_id ? (
+                {(isEditMode || agentForm.id) ? (
                   <span>
-                    Provider Agent ID: <code className="text-dark font-weight-bold">{agentForm.workflow_id}</code>
+                    Vistara Agent ID: <code className="text-dark font-weight-bold">{isEditMode ? id : agentForm.id}</code>
                   </span>
                 ) : (
                   <span>New agent will be provisioned directly at Vistara AI</span>

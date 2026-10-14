@@ -391,12 +391,11 @@ const initiateCallApi = async (req, res) => {
       });
     }
 
-    const payload = buildCallPayload(contact, campaign, campaign.agent.proxy_workflow_id || campaign.agent.workflow_id);
+    const payload = buildCallPayload(contact, campaign, campaign.agent.id);
 
     // Delegate call triggering to call-trigger SQS queue
-    const apiKey = campaign.agent.user?.proxy_api_key || campaign.user?.proxy_api_key || campaign.agent.api_key || undefined;
-    const workflowId = campaign.agent.proxy_workflow_id || campaign.agent.workflow_id || undefined;
-    const source = campaign.agent.source || undefined;
+    const apiKey = campaign.agent.user?.proxy_api_key || campaign.user?.proxy_api_key || undefined;
+    const workflowId = campaign.agent.id || undefined;
     const callApi = process.env.AGENT_CALL_API_URL;
 
     await callQueue.add('trigger-call', {
@@ -409,8 +408,7 @@ const initiateCallApi = async (req, res) => {
       apiKey,
       callApi,
       payload,
-      workflowId,
-      source
+      workflowId
     });
 
     return res.status(202).json({

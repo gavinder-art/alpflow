@@ -165,9 +165,8 @@ async function processContactUploadJob(job) {
         triggerCampaignStartedEmail(campaign_id).catch(err => console.error('[Contact Worker] Started Email Error:', err.message));
         triggerCampaignStartedWhatsApp(campaign_id).catch(err => console.error('[Contact Worker] Started WhatsApp Error:', err.message));
 
-        const apiKey = campaign?.agent?.user?.proxy_api_key || campaign?.user?.proxy_api_key || campaign?.agent?.api_key || undefined;
-        const workflowId = campaign?.agent?.proxy_workflow_id || campaign?.agent?.workflow_id || undefined;
-        const source = campaign?.agent?.source || undefined;
+        const apiKey = campaign?.agent?.user?.proxy_api_key || campaign?.user?.proxy_api_key || undefined;
+        const workflowId = campaign?.agent?.id || undefined;
         const callApi = process.env.AGENT_CALL_API_URL;
         const isWorkflowCampaign = campaign?.workflow_enabled && campaign?.workflow;
         const { initializeContactWorkflow, triggerWorkflowStepCall } = isWorkflowCampaign ? require('../services/workflowEngine.service') : {};
@@ -231,8 +230,7 @@ async function processContactUploadJob(job) {
               apiKey,
               callApi,
               payload,
-              workflowId,
-              source
+              workflowId
             }, { jobId: `camp_${campaign_id}_contact_${c.id}_init` });
           }
         }
@@ -326,9 +324,8 @@ async function processContactUploadJob(job) {
             workflow: true
           }
         });
-        const apiKey = campaign?.agent?.user?.proxy_api_key || campaign?.user?.proxy_api_key || campaign?.agent?.api_key || undefined;
-        const workflowId = campaign?.agent?.proxy_workflow_id || campaign?.agent?.workflow_id || undefined;
-        const source = campaign?.agent?.source || undefined;
+        const apiKey = campaign?.agent?.user?.proxy_api_key || campaign?.user?.proxy_api_key || undefined;
+        const workflowId = campaign?.agent?.id || undefined;
         const callApi = process.env.AGENT_CALL_API_URL;
 
         const isWorkflowCampaign = campaign?.workflow_enabled && campaign?.workflow;
@@ -436,8 +433,7 @@ async function processContactUploadJob(job) {
               apiKey,
               callApi,
               payload,
-              workflowId,
-              source
+              workflowId
             }, { jobId: `camp_${campaign_id}_contact_${c.id}_init` });
           }
         }
@@ -502,9 +498,8 @@ async function processContactUploadJob(job) {
           }
         });
 
-        const apiKey = campaign?.agent?.user?.proxy_api_key || campaign?.user?.proxy_api_key || campaign?.agent?.api_key || process.env.ALPEVER_API_KEY || 'YOUR_API_KEY';
-        const workflowId = campaign?.agent?.proxy_workflow_id || campaign?.agent?.workflow_id || undefined;
-        const source = campaign?.agent?.source || undefined;
+        const apiKey = campaign?.agent?.user?.proxy_api_key || campaign?.user?.proxy_api_key || process.env.ALPEVER_API_KEY || 'YOUR_API_KEY';
+        const workflowId = campaign?.agent?.id || undefined;
         const callApi = process.env.AGENT_CALL_API_URL;
 
         // Abort single contact call trigger if campaign is paused or stopped
@@ -587,8 +582,7 @@ async function processContactUploadJob(job) {
             apiKey,
             callApi,
             payload,
-            workflowId,
-            source
+            workflowId
           }, { jobId: `camp_${contact.campaign_id}_contact_${contact.id}_init` });
         }
       }

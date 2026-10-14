@@ -157,9 +157,8 @@ async function pollAndQueueRetries() {
 
         console.log(`[Retry Scheduler] Claimed contact ${contact.id} (${contact.number}). Re-queueing to SQS.`);
 
-        const apiKey = campaign?.agent?.user?.proxy_api_key || campaign?.user?.proxy_api_key || campaign?.agent?.api_key || undefined;
-        const workflowId = campaign?.agent?.proxy_workflow_id || campaign?.agent?.workflow_id || undefined;
-        const source = campaign?.agent?.source || undefined;
+        const apiKey = campaign?.agent?.user?.proxy_api_key || campaign?.user?.proxy_api_key || undefined;
+        const workflowId = campaign?.agent?.id || undefined;
         const callApi = process.env.AGENT_CALL_API_URL;
 
         const payload = buildCallPayload(contact, campaign, workflowId);
@@ -174,8 +173,7 @@ async function pollAndQueueRetries() {
           apiKey,
           callApi,
           payload,
-          workflowId,
-          source
+          workflowId
         }, { jobId: retryJobId });
 
         console.log(`[Retry Scheduler] Contact ${contact.id} successfully queued for retry (JobId: ${retryJobId}).`);
@@ -268,9 +266,8 @@ async function pollAndQueueRetries() {
 
         if (claimResult.count === 0) continue;
 
-        const apiKey = campaign?.agent?.user?.proxy_api_key || campaign?.user?.proxy_api_key || campaign?.agent?.api_key || undefined;
-        const workflowId = campaign?.agent?.proxy_workflow_id || campaign?.agent?.workflow_id || undefined;
-        const source = campaign?.agent?.source || undefined;
+        const apiKey = campaign?.agent?.user?.proxy_api_key || campaign?.user?.proxy_api_key || undefined;
+        const workflowId = campaign?.agent?.id || undefined;
         const callApi = process.env.AGENT_CALL_API_URL;
 
         const payload = buildCallPayload(contact, campaign, workflowId);
@@ -285,8 +282,7 @@ async function pollAndQueueRetries() {
           apiKey,
           callApi,
           payload,
-          workflowId,
-          source
+          workflowId
         }, { jobId: initialJobId });
       }
     }

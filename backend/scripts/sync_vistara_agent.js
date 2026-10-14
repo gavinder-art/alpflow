@@ -18,6 +18,16 @@ async function syncVistaraAgent() {
   const vAgent = agents[0];
   console.log(`Found Vistara Agent: "${vAgent.name}" (ID: ${vAgent.id})`);
 
+  const expectedWebhook = aiService.getWebhookUrl();
+  if (vAgent.webhook_url !== expectedWebhook) {
+    console.log(`Updating Vistara AI webhook_url to: ${expectedWebhook}`);
+    await aiService.updateAgent(vAgent.id, { webhook_url: expectedWebhook });
+    vAgent.webhook_url = expectedWebhook;
+    console.log('Successfully configured webhook_url on Vistara AI!');
+  } else {
+    console.log(`Vistara AI webhook_url is already synchronized: ${vAgent.webhook_url}`);
+  }
+
   // 2. Resolve Organization and User
   let org = await prisma.org.findFirst({
     where: { is_deleted: false }
@@ -66,9 +76,6 @@ async function syncVistaraAgent() {
       id: vAgent.id,
       agent_name: vAgent.name,
       description: 'Sakshi - Customer Retention Executive (Tata Motors Authorised Dealership - Lexus Motors)',
-      provider: 'Vistara AI',
-      workflow_id: vAgent.id,
-      source: 'vistara-ai',
       org_id: org ? org.id : null,
       user_id: user ? user.id : null,
       system_instruction: vAgent.system_instruction || null,
@@ -85,9 +92,6 @@ async function syncVistaraAgent() {
     update: {
       agent_name: vAgent.name,
       description: 'Sakshi - Customer Retention Executive (Tata Motors Authorised Dealership - Lexus Motors)',
-      provider: 'Vistara AI',
-      workflow_id: vAgent.id,
-      source: 'vistara-ai',
       org_id: org ? org.id : null,
       user_id: user ? user.id : null,
       system_instruction: vAgent.system_instruction || null,
@@ -107,7 +111,6 @@ async function syncVistaraAgent() {
   console.log({
     id: syncedAgent.id,
     agent_name: syncedAgent.agent_name,
-    workflow_id: syncedAgent.workflow_id,
     language: syncedAgent.language,
     voice: syncedAgent.voice,
     calling_method: syncedAgent.calling_method,
