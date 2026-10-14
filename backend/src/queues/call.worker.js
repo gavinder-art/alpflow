@@ -53,7 +53,7 @@ function getIntervalInSeconds(intervalObj) {
 
 
 async function processCallTriggerJob(job) {
-  const { contact_id, call_id: jobCallId, contact_number, campaign_id, is_test_call, org_id, campaign_agent_id, apiKey, callApi, payload, workflowId, source } = job.data;
+  const { contact_id, call_id: jobCallId, contact_number, campaign_id, is_test_call, org_id, user_id, user_email, campaign_agent_id, apiKey, callApi, payload, workflowId, source } = job.data;
   const isStandaloneTestCall = !campaign_id && !contact_id;
   const appCallId = jobCallId || contact_id || crypto.randomUUID();
 
@@ -290,7 +290,10 @@ async function processCallTriggerJob(job) {
           app_call_id: appCallId,
           campaign_id: campaign_id || null,
           contact_id: contact_id || null,
-          org_id: resolvedOrgId
+          org_id: resolvedOrgId,
+          user_id: user_id || null,
+          user_email: user_email || null,
+          is_test_call: is_test_call === true
         },
         test: is_test_call === true
       });
@@ -308,7 +311,11 @@ async function processCallTriggerJob(job) {
           agent_id: finalWorkflowId || campaign_agent_id,
           contact_number: resolvedContactNumber,
           contact_id: contact_id,
-          extracted_entities: is_test_call === true && isStandaloneTestCall ? { is_test_call: true } : undefined,
+          extracted_entities: is_test_call === true && isStandaloneTestCall ? {
+            is_test_call: true,
+            user_id: user_id || null,
+            user_email: user_email || null
+          } : undefined,
           status: 'INITIATED',
           duration: 0
         }

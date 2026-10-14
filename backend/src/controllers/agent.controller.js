@@ -277,6 +277,19 @@ const testCall = async (req, res) => {
       return Responder.notFound(res, 'Agent not found.');
     }
 
+    // Pre-flight wallet balance check for non-superadmin users
+    if (req.user.role !== 'SUPERADMIN' && req.user.org_id) {
+      const org = await prisma.org.findUnique({
+        where: { id: req.user.org_id }
+      });
+      if (org) {
+        const rate = org.ratePerMinute || 0;
+        if (org.walletBalance <= 0 || (rate > 0 && org.walletBalance < rate)) {
+          return Responder.badRequest(res, 'Insufficient wallet balance to place a test call. Please recharge your wallet.');
+        }
+      }
+    }
+
     const workflowId = agent.id;
     const customerName = String(customer_name || 'Test User').trim() || 'Test User';
     const { payload, formattedMobile } = buildTestCallPayload(agent, cleanMobile, customerName, workflowId, req.body);
@@ -293,6 +306,8 @@ const testCall = async (req, res) => {
       campaign_id: null,
       is_test_call: true,
       org_id: orgId,
+      user_id: req.user.id,
+      user_email: req.user.email,
       campaign_agent_id: agent.id,
       apiKey,
       callApi: process.env.AGENT_CALL_API_URL,

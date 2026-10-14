@@ -315,9 +315,10 @@ const getTransactionHistory = async (req, res) => {
         };
       }
 
+      const isTestCall = callHistory.extracted_entities?.is_test_call === true;
       const campaignInfo = campaignMap.get(callHistory.campaign_id) || null;
-      const campaignName = campaignInfo ? campaignInfo.name : null;
-      const dealerName = campaignInfo ? campaignInfo.dealerName : 'N/A';
+      const campaignName = campaignInfo ? campaignInfo.name : (isTestCall ? 'Test Call' : null);
+      const dealerName = campaignInfo ? campaignInfo.dealerName : (isTestCall ? `${userDisplayName} (Test Call)` : (userDisplayName || 'N/A'));
       const duration = callHistory.duration || 0;
       const chargedMinutes = Math.ceil(duration / 60);
 

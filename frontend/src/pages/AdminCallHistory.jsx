@@ -269,8 +269,9 @@ function AdminCallHistory() {
 
   // Map campaign_id to Campaign Name for UI Display
   const getCampaignName = (campaignId) => {
+    if (!campaignId) return 'Test Call';
     const camp = campaigns.find(c => c.id === campaignId);
-    return camp ? camp.name : 'test calling';
+    return camp ? camp.name : 'Test Call';
   };
 
   // Format Duration into clean MM:SS format
@@ -431,7 +432,7 @@ function AdminCallHistory() {
               <SearchableDropdown
                 value={selectedCampaign}
                 onChange={(val) => { setSelectedCampaign(val); setCurrentPage(1); }}
-                options={[{ id: 'All', name: 'All Campaigns' }, ...filteredCampaignsOptions]}
+                options={[{ id: 'All', name: 'All Campaigns' }, { id: 'test-calls', name: 'Test Calls' }, ...filteredCampaignsOptions]}
                 placeholder="Search campaigns..."
               />
             </div>
@@ -631,7 +632,15 @@ function AdminCallHistory() {
                       </span>
                     </td>
                     <td className="font-monospace text-secondary" style={{ fontSize: '0.8rem' }}>{call.contact_number}</td>
-                    <td className="small text-dark font-weight-medium">{getCampaignName(call.campaign_id)}</td>
+                    <td className="small text-dark font-weight-medium">
+                      {call.campaign_id ? (
+                        getCampaignName(call.campaign_id)
+                      ) : (
+                        <span className="badge" style={{ backgroundColor: 'rgba(255, 107, 0, 0.12)', color: '#ff6b00', fontSize: '0.75rem', fontWeight: 700, borderRadius: '6px', padding: '3px 8px' }}>
+                          Test Call
+                        </span>
+                      )}
+                    </td>
                     <td className="small text-secondary">{call.agent}</td>
                     <td className="small text-secondary font-monospace">{formatDuration(call.duration)}</td>
                     <td>

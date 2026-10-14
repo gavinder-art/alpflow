@@ -8,7 +8,7 @@ const { checkAndUpdateCampaignStatus } = require('../utils/campaignHelper');
 const { parseISTDate } = require('../utils/dateHelper');
 const { adjustToCallingWindow } = require('../utils/callingWindow');
 
-async function deductCallCredits(userId, durationInSeconds, callId) {
+async function deductCallCredits(userId, durationInSeconds, callId, options = {}) {
   if (!userId || durationInSeconds <= 0) return;
   try {
     await prisma.$transaction(async (tx) => {
@@ -74,6 +74,8 @@ async function deductCallCredits(userId, durationInSeconds, callId) {
         });
 
         // 5. Create WalletTransaction under Admin userId
+        const isTest = options.isTestCall === true;
+        const remarksPrefix = isTest ? 'Test Call' : 'Dealer';
         await tx.walletTransaction.create({
           data: {
             userId: walletOwner.id,
@@ -81,13 +83,13 @@ async function deductCallCredits(userId, durationInSeconds, callId) {
             type: 'DEDUCTION',
             walletAmountBefore: orgObj.walletBalance,
             walletAmountAfter: updatedOrg.walletBalance,
-            remarks: `Dealer: ${user.name || user.email}`,
+            remarks: `${remarksPrefix}: ${user.name || user.email}`,
             referenceId: callId,
             createdBy: 'SYSTEM'
           }
         });
 
-        console.log(`[Wallet] Successfully deducted ₹${deductionAmount.toFixed(4)} from ORG ${orgObj.name} wallet balance (Call ID: ${callId})`);
+        console.log(`[Wallet] Successfully deducted ₹${deductionAmount.toFixed(4)} from ORG ${orgObj.name} wallet balance (${remarksPrefix}, Call ID: ${callId})`);
       }
     });
   } catch (err) {
@@ -682,7 +684,12 @@ async function processWebhookJob(jobData, jobId = null) {
         }
       }
       if (existing.extracted_entities?.is_test_call === true && updateFields.extracted_entities) {
-        updateFields.extracted_entities = { ...updateFields.extracted_entities, is_test_call: true };
+        updateFields.extracted_entities = {
+          ...updateFields.extracted_entities,
+          is_test_call: true,
+          user_id: existing.extracted_entities?.user_id || data?.metadata?.user_id || data?.user_id || null,
+          user_email: existing.extracted_entities?.user_email || data?.metadata?.user_email || data?.user_email || null
+        };
       }
       await prisma.callHistory.update({
         where: { id: existing.id },
@@ -693,6 +700,33 @@ async function processWebhookJob(jobData, jobId = null) {
       const isCallConnected = (dbFields.status === CALL_STATUS.CONNECTED);
       const wasAlreadyConnected = (existing.status === CALL_STATUS.CONNECTED);
       const shouldSkipStats = wasAlreadyConnected || (isTerminalStatus(existing.status) && !isCallConnected);
+
+      // Standalone test call credit deduction
+      const isTestCall = existing.extracted_entities?.is_test_call === true || data?.metadata?.is_test_call === true || data?.is_test_call === true;
+      const effectiveDuration = Number(dbFields.duration !== undefined && dbFields.duration !== null ? dbFields.duration : (existing.duration || 0));
+
+      if (isTestCall && !existing.contact_id) {
+        let billingUserId = existing.extracted_entities?.user_id || data?.metadata?.user_id || data?.user_id || null;
+        if (!billingUserId && existing.agent_id) {
+          const ag = await prisma.callAgent.findUnique({
+            where: { id: existing.agent_id },
+            select: { user_id: true, org_id: true }
+          });
+          if (ag?.user_id) billingUserId = ag.user_id;
+        }
+        if (!billingUserId && existing.org_id) {
+          const orgAdm = await prisma.user.findFirst({
+            where: { org_id: existing.org_id, role: 'ADMIN', is_deleted: false },
+            select: { id: true }
+          });
+          if (orgAdm) billingUserId = orgAdm.id;
+        }
+
+        if (billingUserId && effectiveDuration > 0 && isCallConnected) {
+          console.log(`[Webhook Worker] Standalone test call ${existing.call_id || callId} completed. Deducting credits for user ${billingUserId} (duration: ${effectiveDuration}s)`);
+          await deductCallCredits(billingUserId, effectiveDuration, existing.call_id || callId, { isTestCall: true });
+        }
+      }
 
       if (data?.event_type === "CC_VOICE_CALL_COMPLETE" && existing.contact_id) {
         if (shouldSkipStats) {

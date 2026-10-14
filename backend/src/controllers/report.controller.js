@@ -28,7 +28,8 @@ const getUserCallScope = async (user) => {
   });
   const userCampaignIds = userCampaigns.map(c => c.id);
   const userOrConditions = [
-    { agent: { user_id: user.id } }
+    { agent: { user_id: user.id } },
+    { extracted_entities: { path: ['user_id'], equals: user.id } }
   ];
   if (userCampaignIds.length > 0) {
     userOrConditions.push({ campaign_id: { in: userCampaignIds } });
@@ -43,12 +44,6 @@ const buildCallLogsWhere = async (query, orgId, user) => {
   const where = {};
   if (user && user.role !== 'SUPERADMIN') {
     where.org_id = orgId;
-    where.NOT = {
-      AND: [
-        { campaign_id: null },
-        { extracted_entities: { path: ['is_test_call'], equals: true } }
-      ]
-    };
   }
 
   // 1. Role-Based Scope & User Filter
@@ -75,7 +70,12 @@ const buildCallLogsWhere = async (query, orgId, user) => {
 
   // 1.2 Campaign Filter
   if (campaign_id && campaign_id !== 'All') {
-    where.campaign_id = campaign_id;
+    if (campaign_id === 'test-calls' || campaign_id === 'test_calls' || campaign_id === 'TestCall') {
+      where.campaign_id = null;
+      where.extracted_entities = { path: ['is_test_call'], equals: true };
+    } else {
+      where.campaign_id = campaign_id;
+    }
   }
 
   // 2. Agent Filter
@@ -523,6 +523,8 @@ const getCallAnalytics = async (req, res) => {
         }
         if (where.NOT) {
           sqlConditions.push(Prisma.sql`NOT (ch.campaign_id IS NULL AND (ch.extracted_entities->>'is_test_call')::boolean = true)`);
+        } else if (where.extracted_entities?.path?.[0] === 'is_test_call') {
+          sqlConditions.push(Prisma.sql`ch.campaign_id IS NULL AND (ch.extracted_entities->>'is_test_call')::boolean = true`);
         }
         if (where.OR && Array.isArray(where.OR) && where.OR.length > 0) {
           const orParts = [];
@@ -721,12 +723,6 @@ const getDenialReasons = async (req, res) => {
     const where = {};
     if (req.user.role !== 'SUPERADMIN') {
       where.org_id = req.user.org_id;
-      where.NOT = {
-        AND: [
-          { campaign_id: null },
-          { extracted_entities: { path: ['is_test_call'], equals: true } }
-        ]
-      };
     }
 
     if (req.user.role !== 'ADMIN' && req.user.role !== 'SUPERADMIN') {
@@ -736,7 +732,12 @@ const getDenialReasons = async (req, res) => {
 
     // 1. Campaign Filter
     if (campaign_id && campaign_id !== 'All') {
-      where.campaign_id = campaign_id;
+      if (campaign_id === 'test-calls' || campaign_id === 'test_calls' || campaign_id === 'TestCall') {
+        where.campaign_id = null;
+        where.extracted_entities = { path: ['is_test_call'], equals: true };
+      } else {
+        where.campaign_id = campaign_id;
+      }
     }
 
     // 2. Agent Filter
@@ -863,12 +864,6 @@ const getCallEndReasons = async (req, res) => {
     const where = {};
     if (req.user.role !== 'SUPERADMIN') {
       where.org_id = req.user.org_id;
-      where.NOT = {
-        AND: [
-          { campaign_id: null },
-          { extracted_entities: { path: ['is_test_call'], equals: true } }
-        ]
-      };
     }
 
     if (req.user.role !== 'ADMIN' && req.user.role !== 'SUPERADMIN') {
@@ -878,7 +873,12 @@ const getCallEndReasons = async (req, res) => {
 
     // 1. Campaign Filter
     if (campaign_id && campaign_id !== 'All') {
-      where.campaign_id = campaign_id;
+      if (campaign_id === 'test-calls' || campaign_id === 'test_calls' || campaign_id === 'TestCall') {
+        where.campaign_id = null;
+        where.extracted_entities = { path: ['is_test_call'], equals: true };
+      } else {
+        where.campaign_id = campaign_id;
+      }
     }
 
     // 2. Agent Filter
@@ -969,12 +969,6 @@ const getCallById = async (req, res) => {
     };
     if (req.user.role !== 'SUPERADMIN') {
       where.org_id = req.user.org_id;
-      where.NOT = {
-        AND: [
-          { campaign_id: null },
-          { extracted_entities: { path: ['is_test_call'], equals: true } }
-        ]
-      };
     }
     if (req.user.role !== 'ADMIN' && req.user.role !== 'SUPERADMIN') {
       const userScope = await getUserCallScope(req.user);

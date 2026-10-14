@@ -257,8 +257,9 @@ function CallHistory() {
 
   // Map campaign_id to Campaign Name for UI Display
   const getCampaignName = (campaignId) => {
+    if (!campaignId) return 'Test Call';
     const camp = campaigns.find(c => c.id === campaignId);
-    return camp ? camp.name : 'test calling';
+    return camp ? camp.name : 'Test Call';
   };
 
   // Format Duration into clean MM:SS format
@@ -392,7 +393,7 @@ function CallHistory() {
               <SearchableDropdown
                 value={selectedCampaign}
                 onChange={(val) => { setSelectedCampaign(val); setCurrentPage(1); }}
-                options={[{ id: 'All', name: 'All Campaigns' }, ...campaigns]}
+                options={[{ id: 'All', name: 'All Campaigns' }, { id: 'test-calls', name: 'Test Calls' }, ...campaigns]}
                 placeholder="Search campaigns..."
               />
             </div>
@@ -611,7 +612,13 @@ function CallHistory() {
                       })}
                     </td>
                     <td style={{ fontWeight: 600, color: '#161616' }}>
-                      {getCampaignName(call.campaign_id)}
+                      {call.campaign_id ? (
+                        getCampaignName(call.campaign_id)
+                      ) : (
+                        <span className="badge" style={{ backgroundColor: 'rgba(255, 107, 0, 0.12)', color: '#ff6b00', fontSize: '0.75rem', fontWeight: 700, borderRadius: '6px', padding: '3px 8px' }}>
+                          Test Call
+                        </span>
+                      )}
                     </td>
                     <td className="font-weight-medium">
                       {call.agent}
