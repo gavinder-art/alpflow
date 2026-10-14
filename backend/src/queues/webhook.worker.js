@@ -264,7 +264,9 @@ async function processWebhookJob(jobData, jobId = null) {
     console.log(`==========================================================================\n`);
   }
 
-  const callId = data?.call_id || data?.provider_call_id;
+  const providerCallId = data?.provider_call_id;
+  const appCallId = data?.call_id || data?.app_call_id;
+  const callId = providerCallId || appCallId;
 
   // Robust orgId resolution if missing in payload
   let orgIdResolved = data?.org_id;
@@ -273,10 +275,11 @@ async function processWebhookJob(jobData, jobId = null) {
       const existingCall = await prisma.callHistory.findFirst({
         where: {
           OR: [
-            { provider_call_id: callId },
-            { call_id: callId }
+            ...(providerCallId ? [{ provider_call_id: providerCallId }] : []),
+            ...(appCallId ? [{ provider_call_id: appCallId }, { call_id: appCallId }] : [])
           ]
-        }
+        },
+        orderBy: { created_date: 'desc' }
       });
       if (existingCall) {
         orgIdResolved = existingCall.org_id;
@@ -311,18 +314,29 @@ async function processWebhookJob(jobData, jobId = null) {
     let resolvedCampaignId = data?.campaign_id || data?.campaignId || null;
 
     let existing = null;
-    if (callId) {
+    // 1. Try exact provider_call_id first (most specific, avoids matching previous attempts for same contact)
+    if (providerCallId) {
+      existing = await prisma.callHistory.findFirst({
+        where: { provider_call_id: providerCallId },
+        orderBy: { created_date: 'desc' }
+      });
+    }
+
+    // 2. Fallback to callId or app_call_id matching (ordered by latest created_date)
+    if (!existing && callId) {
       existing = await prisma.callHistory.findFirst({
         where: {
           OR: [
             { provider_call_id: callId },
-            { call_id: callId }
+            { call_id: callId },
+            ...(data?.app_call_id ? [{ call_id: data.app_call_id }, { provider_call_id: data.app_call_id }] : [])
           ]
-        }
+        },
+        orderBy: { created_date: 'desc' }
       });
-      if (existing && !resolvedCampaignId) {
-        resolvedCampaignId = existing.campaign_id;
-      }
+    }
+    if (existing && !resolvedCampaignId) {
+      resolvedCampaignId = existing.campaign_id;
     }
 
     const contactNumber = String(data?.customer_mobile || data?.phone_number || '').replace(/\D/g, '').slice(-10);
@@ -607,6 +621,13 @@ async function processWebhookJob(jobData, jobId = null) {
       return
     }
 
+    if (!existing && providerCallId) {
+      existing = await prisma.callHistory.findFirst({
+        where: { provider_call_id: providerCallId },
+        orderBy: { created_date: 'desc' }
+      });
+    }
+
     if (!existing && callId) {
       existing = await prisma.callHistory.findFirst({
         where: {
@@ -615,7 +636,8 @@ async function processWebhookJob(jobData, jobId = null) {
             { call_id: callId },
             ...(data.app_call_id ? [{ call_id: data.app_call_id }, { provider_call_id: data.app_call_id }] : [])
           ]
-        }
+        },
+        orderBy: { created_date: 'desc' }
       });
     }
 
@@ -707,11 +729,13 @@ async function processWebhookJob(jobData, jobId = null) {
       });
 
       const isTerminalStatus = (status) => ['CONNECTED', 'NO_ANSWER', 'BUSY', 'FAILED', 'CANCELLED'].includes(status);
-      const wasAlreadyTerminal = isTerminalStatus(existing.status);
+      const isCallConnected = (dbFields.status === CALL_STATUS.CONNECTED);
+      const wasAlreadyConnected = (existing.status === CALL_STATUS.CONNECTED);
+      const shouldSkipStats = wasAlreadyConnected || (isTerminalStatus(existing.status) && !isCallConnected);
 
       if (data?.event_type === "CC_VOICE_CALL_COMPLETE" && existing.contact_id) {
-        if (wasAlreadyTerminal) {
-          console.log(`[Webhook Worker] CallHistory record ${existing.id} already in terminal status (${existing.status}). Skipping duplicate call completion stats, billing, and workflow trigger.`);
+        if (shouldSkipStats) {
+          console.log(`[Webhook Worker] CallHistory record ${existing.id} already terminal or handled (${existing.status}). Skipping duplicate call completion stats, billing, and workflow trigger.`);
         } else {
           const contact = await prisma.contact.findUnique({
             where: { id: existing.contact_id },

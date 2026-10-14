@@ -1065,17 +1065,28 @@ const syncCallWithProvider = async (req, res) => {
     } else if (vStatus === 'cancelled' || vStatus === 'canceled') {
       targetStatus = 'CANCELLED';
     } else if (vStatus === 'failed' || vEvent === 'call.failed') {
-      targetStatus = 'FAILED';
+      // Safety safeguard: If this call was already recorded as CONNECTED or has transcript/audio,
+      // do not let a failed status from GET /api/v1/calls overwrite it to FAILED (0s)
+      if (call.status === 'CONNECTED' || (call.duration > 0 && call.recording_url)) {
+        console.warn(`[Call Sync] Provider returned failed for call ${call.id}, but local record already has connected status / recording. Retaining CONNECTED.`);
+        targetStatus = call.status;
+      } else {
+        targetStatus = 'FAILED';
+      }
     }
 
     let transcriptStr = call.transcript;
-    if (Array.isArray(vData.transcript)) {
+    if (Array.isArray(vData.transcript) && vData.transcript.length > 0) {
       transcriptStr = vData.transcript.map(t => `${t.role === 'agent' ? (call.agent?.agent_name || 'Agent') : (vData.customerName || 'Customer')}: ${t.content}`).join('\n');
     } else if (typeof vData.transcript === 'string' && vData.transcript.trim()) {
       transcriptStr = vData.transcript;
     }
 
-    const durationVal = vData.duration !== undefined ? Number(vData.duration) : call.duration;
+    const durationVal = (vData.duration !== undefined && Number(vData.duration) > 0)
+      ? Number(vData.duration)
+      : (call.duration || 0);
+
+    const recordingUrl = vData.recordingUrl || vData.recording_url || call.recording_url;
 
     const updated = await prisma.callHistory.update({
       where: { id: call.id },
