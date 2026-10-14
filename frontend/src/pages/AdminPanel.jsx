@@ -651,17 +651,26 @@ function AdminPanel({ tab }) {
     const key = (param.key || '').trim().toLowerCase();
     const label = (param.label || '').trim().toLowerCase();
 
-    if (key.includes('vehicle_number') || key.includes('car_number') || key.includes('reg') || label.includes('vehicle number')) {
+    if (key.includes('last_four') || key.includes('last_4') || key.includes('last4') || label.includes('last 4') || label.includes('last four')) {
+      return '7777';
+    }
+    if (key.includes('vehicle_number') || key.includes('car_number') || key.includes('reg') || label.includes('vehicle number') || label.includes('registration')) {
       return 'RJ14AB7777';
+    }
+    if (key.includes('validity') || key.includes('offer') || label.includes('validity') || label.includes('offer')) {
+      return 'Valid till end of this month';
+    }
+    if (key.includes('visit') || key.includes('service_date') || label.includes('visit') || label.includes('service date')) {
+      return '10-09-2026';
     }
     if (key.includes('date') || label.includes('date')) {
       return '08-08-2026';
     }
     if (key.includes('city') || label.includes('city')) {
-      return 'Jaipur';
+      return 'Kolkata';
     }
     if (key.includes('company') || key.includes('dealership') || label.includes('company') || label.includes('dealership')) {
-      return 'Test Motors';
+      return 'Lexus Motors';
     }
     if (key.includes('model') || label.includes('model')) {
       return 'Safari';
@@ -1714,7 +1723,7 @@ function AdminPanel({ tab }) {
                       <th>Mapped User</th>
                       {(currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN') && <th>Created At</th>}
                       {(currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN') && <th>Updated At</th>}
-                      {currentUser?.role === 'SUPERADMIN' && <th className="text-end">Actions</th>}
+                      {(currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN') && <th className="text-end">Actions</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -1733,34 +1742,44 @@ function AdminPanel({ tab }) {
                         {(currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN') && (
                           <td className="text-secondary" style={{ fontSize: '0.8rem' }}>{formatDateTime(a.updated_at)}</td>
                         )}
-                        {currentUser?.role === 'SUPERADMIN' && (
+                        {(currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN') && (
                           <td className="text-end">
                             <div className="d-flex justify-content-end gap-2">
-                              <button className="btn btn-sm btn-outline-success border-0 p-1.5" onClick={() => openTestCallModal(a)} style={{ borderRadius: '6px' }} title="Place live verification test call">
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                              <button
+                                className="btn btn-sm btn-outline-success d-inline-flex align-items-center gap-1.5 px-2.5 py-1"
+                                onClick={() => openTestCallModal(a)}
+                                style={{ borderRadius: '8px', fontSize: '0.78rem', fontWeight: 600 }}
+                                title="Place live verification test call"
+                              >
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                                   <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path>
                                 </svg>
+                                <span>Test Call</span>
                               </button>
-                              <button className="btn btn-sm btn-outline-secondary border-0 p-1.5" onClick={() => openAgentEdit(a)} style={{ borderRadius: '6px' }} title="Update agent configurations on dedicated page">
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                                  <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-                                  <path d="M18.5 2.5a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-                                </svg>
-                              </button>
-                              <button className="btn btn-sm btn-outline-primary border-0 p-1.5" onClick={() => openAgentDuplicate(a)} style={{ borderRadius: '6px' }} title="Duplicate this agent as a new agent">
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                                </svg>
-                              </button>
-                              <button className="btn btn-sm btn-outline-danger border-0 p-1.5" onClick={() => deleteAgent(a.id)} style={{ borderRadius: '6px' }} title="Deactivate/Delete agent">
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                                  <polyline points="3 6 5 6 21 6"></polyline>
-                                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                                  <line x1="10" y1="11" x2="10" y2="17"></line>
-                                  <line x1="14" y1="11" x2="14" y2="17"></line>
-                                </svg>
-                              </button>
+                              {currentUser?.role === 'SUPERADMIN' && (
+                                <>
+                                  <button className="btn btn-sm btn-outline-secondary border-0 p-1.5" onClick={() => openAgentEdit(a)} style={{ borderRadius: '6px' }} title="Update agent configurations on dedicated page">
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                                      <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+                                      <path d="M18.5 2.5a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+                                    </svg>
+                                  </button>
+                                  <button className="btn btn-sm btn-outline-primary border-0 p-1.5" onClick={() => openAgentDuplicate(a)} style={{ borderRadius: '6px' }} title="Duplicate this agent as a new agent">
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                                      <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                                    </svg>
+                                  </button>
+                                  <button className="btn btn-sm btn-outline-danger border-0 p-1.5" onClick={() => deleteAgent(a.id)} style={{ borderRadius: '6px' }} title="Deactivate/Delete agent">
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                                      <polyline points="3 6 5 6 21 6"></polyline>
+                                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                                      <line x1="10" y1="11" x2="10" y2="17"></line>
+                                      <line x1="14" y1="11" x2="14" y2="17"></line>
+                                    </svg>
+                                  </button>
+                                </>
+                              )}
                             </div>
                           </td>
                         )}
@@ -1923,7 +1942,7 @@ function AdminPanel({ tab }) {
       )}
 
 
-      {testCallModalOpen && editingAgent && currentUser?.role === 'SUPERADMIN' && (
+      {testCallModalOpen && editingAgent && (currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN') && (
         <div className="modal show d-block" tabIndex="-1" style={{ background: 'rgba(22, 22, 22, 0.45)', backdropFilter: 'blur(4px)', zIndex: 1060 }}>
           <div className="modal-dialog modal-dialog-centered" style={{ maxWidth: '420px' }}>
             <div className="modal-content border-0 p-3 shadow-lg" style={{ borderRadius: '18px' }}>

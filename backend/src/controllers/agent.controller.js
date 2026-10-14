@@ -12,16 +12,38 @@ function buildTestCallPayload(agent, mobileNumber, customerName, workflowId, bod
     ? cleaned
     : (cleaned.length === 10 ? `+91${cleaned}` : `+${cleaned}`);
   const payload = { workflow_id: workflowId };
-  const parameters = Array.isArray(agent.parameters) ? agent.parameters : [];
+
+  let parameters = [];
+  if (Array.isArray(agent?.parameters)) {
+    parameters = agent.parameters;
+  } else if (typeof agent?.parameters === 'string') {
+    try {
+      const parsed = JSON.parse(agent.parameters);
+      if (Array.isArray(parsed)) parameters = parsed;
+    } catch (_) {}
+  }
+
+  const getBodyValue = (key) => {
+    if (!body || typeof body !== 'object') return undefined;
+    if (body[key] !== undefined && body[key] !== null) return body[key];
+    const targetKey = String(key || '').trim().toLowerCase();
+    const matchedKey = Object.keys(body).find(k => k.trim().toLowerCase() === targetKey);
+    return matchedKey ? body[matchedKey] : undefined;
+  };
 
   if (parameters.length > 0) {
     parameters.forEach(parameter => {
-      if (parameter.db_field === 'name') {
-        payload[parameter.key] = customerName;
-      } else if (parameter.db_field === 'number') {
-        payload[parameter.key] = formattedMobile;
+      const paramKey = parameter.key || '';
+      const dbField = String(parameter.db_field || '').toLowerCase();
+      const val = getBodyValue(paramKey);
+      if (dbField === 'name') {
+        payload[paramKey] = customerName;
+      } else if (dbField === 'number') {
+        payload[paramKey] = formattedMobile;
+      } else if (val !== undefined && val !== null) {
+        payload[paramKey] = String(val);
       } else {
-        payload[parameter.key] = (body && body[parameter.key] !== undefined) ? String(body[parameter.key]) : '';
+        payload[paramKey] = '';
       }
     });
   } else {
@@ -33,6 +55,21 @@ function buildTestCallPayload(agent, mobileNumber, customerName, workflowId, bod
     payload.dealership_name = (body && body.dealership_name !== undefined) ? String(body.dealership_name) : '';
     payload.city = (body && body.city !== undefined) ? String(body.city) : '';
     payload.vehicle_model = (body && body.vehicle_model !== undefined) ? String(body.vehicle_model) : '';
+  }
+
+  // Ensure standard greeting and identity fields are always set for Vistara AI
+  payload.customer_name = customerName;
+  payload.name = customerName;
+  payload.mobile_number = formattedMobile;
+  payload.phone = formattedMobile;
+
+  // Include any extra submitted test values from body
+  if (body && typeof body === 'object') {
+    Object.keys(body).forEach(k => {
+      if (k !== 'mobile_number' && k !== 'customer_name' && payload[k] === undefined && body[k] !== undefined && body[k] !== null && body[k] !== '') {
+        payload[k] = String(body[k]);
+      }
+    });
   }
 
   return { payload, formattedMobile };
@@ -206,11 +243,11 @@ const getAgentById = async (req, res) => {
   }
 };
 
-// POST /api/agent/:agentId/test-call - Queue a standalone Super Admin agent verification call.
+// POST /api/agent/:agentId/test-call - Queue a standalone agent verification test call (Super Admin or Org Admin)
 const testCall = async (req, res) => {
   try {
-    if (req.user.role !== 'SUPERADMIN') {
-      return Responder.forbidden(res, 'Super Admin privileges are required.');
+    if (req.user.role !== 'SUPERADMIN' && req.user.role !== 'ADMIN') {
+      return Responder.forbidden(res, 'Admin privileges are required.');
     }
 
     const { mobile_number, customer_name } = req.body;
@@ -219,8 +256,21 @@ const testCall = async (req, res) => {
       return Responder.badRequest(res, 'Enter a valid mobile number.');
     }
 
+    const agentWhere = { id: req.params.agentId, is_deleted: false };
+    if (req.user.role !== 'SUPERADMIN') {
+      if (req.user.org_id) {
+        agentWhere.OR = [
+          { org_id: req.user.org_id },
+          { user_id: req.user.id },
+          { user: { org_id: req.user.org_id } }
+        ];
+      } else {
+        agentWhere.user_id = req.user.id;
+      }
+    }
+
     const agent = await prisma.callAgent.findFirst({
-      where: { id: req.params.agentId, is_deleted: false },
+      where: agentWhere,
       include: { user: true }
     });
     if (!agent) {

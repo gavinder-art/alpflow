@@ -210,7 +210,10 @@ export default function AgentFormPage() {
   const getInitialTestValue = (param) => {
     const key = (param.key || '').trim().toLowerCase();
     const label = (param.label || '').trim().toLowerCase();
-    if (key.includes('vehicle_number') || key.includes('car_number') || key.includes('reg') || label.includes('vehicle number')) return 'RJ14AB7777';
+    if (key.includes('last_four') || key.includes('last_4') || key.includes('last4') || label.includes('last 4') || label.includes('last four')) return '7777';
+    if (key.includes('vehicle_number') || key.includes('car_number') || key.includes('reg') || label.includes('vehicle number') || label.includes('registration')) return 'RJ14AB7777';
+    if (key.includes('validity') || key.includes('offer') || label.includes('validity') || label.includes('offer')) return 'Valid till end of this month';
+    if (key.includes('visit') || key.includes('service_date') || label.includes('visit') || label.includes('service date')) return '10-09-2026';
     if (key.includes('date') || label.includes('date')) return '2026-10-25';
     if (key.includes('city') || label.includes('city')) return 'Kolkata';
     if (key.includes('company') || key.includes('dealership') || label.includes('dealership')) return 'Lexus Motors';
@@ -524,7 +527,7 @@ export default function AgentFormPage() {
 
         {/* Action Header Buttons */}
         <div className="d-flex align-items-center gap-2">
-          {isEditMode && currentUser?.role === 'SUPERADMIN' && (
+          {isEditMode && (currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN') && (
             <button
               type="button"
               className="btn btn-outline-primary d-inline-flex align-items-center gap-2"
@@ -1257,7 +1260,7 @@ export default function AgentFormPage() {
                 </div>
               </div>
 
-              {isEditMode && currentUser?.role === 'SUPERADMIN' && (
+              {isEditMode && (currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN') && (
                 <div className="border-top pt-3 mt-3">
                   <button
                     type="button"
