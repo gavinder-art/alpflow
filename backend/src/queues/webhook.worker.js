@@ -772,7 +772,7 @@ async function processWebhookJob(jobData, jobId = null) {
 
               // Call Credit Deduction
               if (campaign.user_id && existing?.extracted_entities?.is_test_call !== true) {
-                await deductCallCredits(campaign.user_id, dbFields.duration || 0, existing?.call_id || callId);
+                await deductCallCredits(campaign.user_id, dbFields.duration || 0, existing?.call_id || callId || existing?.id || contact.id);
               }
 
               await checkAndUpdateCampaignStatus(campaign.id);
