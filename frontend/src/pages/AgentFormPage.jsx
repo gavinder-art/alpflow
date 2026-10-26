@@ -589,6 +589,12 @@ export default function AgentFormPage() {
       return;
     }
 
+    if (agentForm.system_instruction && agentForm.system_instruction.length > 45000) {
+      showToast('System instruction cannot exceed 45,000 characters.', 'danger');
+      setActiveTab('prompt');
+      return;
+    }
+
     // Validate parameter labels and auto-derive keys
     if (Array.isArray(agentForm.parameters)) {
       const sanitizedParams = agentForm.parameters.map((p, idx) => {
@@ -1157,15 +1163,31 @@ export default function AgentFormPage() {
                           Complete 10-section conversational instructions, language mirroring, rules, and objections handling.
                         </span>
                       </div>
-                      <span className="badge bg-light text-secondary border" style={{ fontSize: '0.75rem' }}>
-                        {(agentForm.system_instruction || '').length} characters
-                      </span>
+                      {(() => {
+                        const charCount = (agentForm.system_instruction || '').length;
+                        const isLimitReached = charCount >= 45000;
+                        const isWarning = charCount >= 40000;
+                        const badgeStyle = isLimitReached
+                          ? 'badge bg-danger-subtle text-danger border border-danger-subtle'
+                          : isWarning
+                            ? 'badge bg-warning-subtle text-warning-emphasis border border-warning-subtle'
+                            : 'badge bg-light text-secondary border';
+                        return (
+                          <span className={badgeStyle} style={{ fontSize: '0.75rem', fontWeight: 600 }}>
+                            {charCount.toLocaleString()} / 45,000 characters
+                          </span>
+                        );
+                      })()}
                     </div>
                     <textarea
                       className="form-control font-monospace"
                       rows="20"
+                      maxLength={45000}
                       value={agentForm.system_instruction || ''}
-                      onChange={(e) => setAgentForm({ ...agentForm, system_instruction: e.target.value })}
+                      onChange={(e) => {
+                        const truncated = e.target.value.slice(0, 45000);
+                        setAgentForm({ ...agentForm, system_instruction: truncated });
+                      }}
                       placeholder="# Sakshi — Customer Retention Voice Agent..."
                       style={{ 
                         borderRadius: '12px', 
@@ -1175,12 +1197,12 @@ export default function AgentFormPage() {
                         padding: '16px' 
                       }}
                     />
-                    <div className="d-flex justify-content-between align-items-center mt-2">
+                    <div className="d-flex justify-content-between align-items-center mt-2 flex-wrap gap-2">
                       <div className="text-secondary small" style={{ fontSize: '0.75rem' }}>
                         Dynamic tokens like <code className="text-dark">{'{{customer_name}}'}</code>, <code className="text-dark">{'{{vehicle_model_1}}'}</code>, <code className="text-dark">{'{{visit_date}}'}</code> are populated per call.
                       </div>
                       <div className="text-muted small" style={{ fontSize: '0.75rem' }}>
-                        Supports Markdown structure & native Indian scripts
+                        Max limit: 45,000 characters
                       </div>
                     </div>
                   </div>

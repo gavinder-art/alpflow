@@ -347,6 +347,10 @@ const createAgent = async (req, res) => {
       return Responder.badRequest(res, validationError);
     }
 
+    if (system_instruction && typeof system_instruction === 'string' && system_instruction.length > 45000) {
+      return Responder.badRequest(res, 'System instruction cannot exceed 45,000 characters.');
+    }
+
     let parsedParams = undefined;
     if (parameters !== undefined) {
       if (Array.isArray(parameters)) {
@@ -514,6 +518,10 @@ const updateAgent = async (req, res) => {
     const validationError = validateCallAgentInput(agent_name);
     if (validationError) {
       return Responder.badRequest(res, validationError);
+    }
+
+    if (system_instruction && typeof system_instruction === 'string' && system_instruction.length > 45000) {
+      return Responder.badRequest(res, 'System instruction cannot exceed 45,000 characters.');
     }
 
     let parsedParams = undefined;
