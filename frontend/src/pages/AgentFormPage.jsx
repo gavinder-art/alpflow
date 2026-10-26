@@ -18,7 +18,8 @@ import {
   Volume2, 
   Globe, 
   Layers,
-  Target 
+  Target,
+  ArrowRight
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -355,7 +356,11 @@ export default function AgentFormPage() {
       ...prev,
       parameters: prev.parameters.map((p, idx) => {
         if (idx === index) {
-          return { ...p, [field]: value };
+          const updated = { ...p, [field]: value };
+          if (field === 'label' && idx > 1) {
+            updated.key = value.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/_+/g, '_');
+          }
+          return updated;
         }
         return p;
       })
@@ -513,24 +518,27 @@ export default function AgentFormPage() {
       return;
     }
 
-    // Validate parameter keys
+    // Validate parameter labels and auto-derive keys
     if (Array.isArray(agentForm.parameters)) {
-      const keys = agentForm.parameters.map(p => (p.key || '').trim().toLowerCase());
-      const hasEmptyKey = agentForm.parameters.some(p => !(p.key || '').trim());
-      if (hasEmptyKey) {
-        showToast('All parameter keys must be filled out.', 'danger');
-        setActiveTab('parameters');
-        return;
-      }
-      const uniqueKeys = new Set(keys);
-      if (uniqueKeys.size !== keys.length) {
-        showToast('Parameter keys must be unique. Duplicate keys are not allowed.', 'danger');
-        setActiveTab('parameters');
-        return;
-      }
-      const hasEmptyLabel = agentForm.parameters.some(p => !(p.label || '').trim());
+      const sanitizedParams = agentForm.parameters.map((p, idx) => {
+        let k = (p.key || '').trim();
+        if (!k && p.label) {
+          k = p.label.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/_+/g, '_');
+        }
+        return { ...p, key: k };
+      });
+      agentForm.parameters = sanitizedParams;
+
+      const hasEmptyLabel = sanitizedParams.some(p => !(p.label || '').trim());
       if (hasEmptyLabel) {
         showToast('All parameter labels must be filled out.', 'danger');
+        setActiveTab('parameters');
+        return;
+      }
+      const labels = sanitizedParams.map(p => (p.label || '').trim().toLowerCase());
+      const uniqueLabels = new Set(labels);
+      if (uniqueLabels.size !== labels.length) {
+        showToast('Parameter labels must be unique. Duplicate labels are not allowed.', 'danger');
         setActiveTab('parameters');
         return;
       }
@@ -669,8 +677,8 @@ export default function AgentFormPage() {
         </div>
 
         {/* Action Header Buttons */}
-        <div className="d-flex align-items-center gap-2">
-          {isEditMode && (currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN') && (
+        {isEditMode && (currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN') && (
+          <div className="d-flex align-items-center gap-2">
             <button
               type="button"
               className="btn btn-outline-primary d-inline-flex align-items-center gap-2"
@@ -680,37 +688,8 @@ export default function AgentFormPage() {
               <PhoneCall size={16} />
               Test Call
             </button>
-          )}
-
-          <button
-            type="button"
-            className="btn btn-outline-secondary"
-            onClick={() => navigate('/admin/agents')}
-            style={{ borderRadius: '10px', fontWeight: 600, fontSize: '0.85rem', padding: '9px 18px' }}
-          >
-            Cancel
-          </button>
-
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={saving}
-            className="glass-btn-primary d-inline-flex align-items-center gap-2"
-            style={{ borderRadius: '10px', fontWeight: 700, fontSize: '0.85rem', padding: '9px 24px' }}
-          >
-            {saving ? (
-              <>
-                <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
-                Saving...
-              </>
-            ) : (
-              <>
-                <Save size={16} />
-                Save
-              </>
-            )}
-          </button>
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Main Workspace Layout */}
@@ -736,7 +715,7 @@ export default function AgentFormPage() {
                 style={{ borderRadius: '8px', fontWeight: 700, fontSize: '0.85rem', padding: '8px 16px' }}
               >
                 <FileText size={15} />
-                2. Voice & Instructions
+                2. Instructions
               </button>
               <button
                 type="button"
@@ -1143,82 +1122,6 @@ export default function AgentFormPage() {
               {/* TAB 3: GOALS & CALL PARAMETERS */}
               {activeTab === 'parameters' && (
                 <div className="d-flex flex-column gap-4">
-                  {/* Goal Definition Card */}
-                  <div className="p-3 rounded-3" style={{ background: '#f8fafc', border: '1px solid #e2e8f0' }}>
-                    <div className="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
-                      <h6 style={{ fontWeight: 800, fontSize: '0.9rem', margin: 0 }} className="text-dark d-flex align-items-center gap-1.5">
-                        <CheckCircle2 size={16} className="text-success" />
-                        Primary Campaign Conversion Goal
-                      </h6>
-                      {agentForm.goal_key && (
-                        <span className="badge bg-success-subtle text-success border border-success-subtle d-inline-flex align-items-center gap-1" style={{ fontSize: '0.72rem', fontWeight: 600 }}>
-                          <CheckCircle2 size={12} /> Active Goal: "{agentForm.goal_key}" = "{agentForm.goal_value || 'Yes'}"
-                        </span>
-                      )}
-                    </div>
-                    <div className="row g-3">
-                      <div className="col-md-6">
-                        <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>Goal Deliverable / Parameter Key</label>
-                        <input
-                          type="text"
-                          list="deliverableGoalKeySuggestions"
-                          className="form-control"
-                          value={agentForm.goal_key || ''}
-                          onChange={(e) => handleUpdateGoalKey(e.target.value)}
-                          placeholder="e.g. Interest"
-                          style={{ borderRadius: '10px', fontSize: '0.88rem' }}
-                        />
-                        <datalist id="deliverableGoalKeySuggestions">
-                          {(agentForm.deliverables || []).map((d, i) => d.question && (
-                            <option key={d.id || i} value={d.question}>{d.question} (Extraction Deliverable)</option>
-                          ))}
-                        </datalist>
-                        <span className="text-muted small mt-1 d-block" style={{ fontSize: '0.72rem' }}>
-                          Matches the question key from deliverables or dynamic metadata.
-                        </span>
-                      </div>
-                      <div className="col-md-6">
-                        <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>Goal Success Target Value</label>
-                        <input
-                          type="text"
-                          className="form-control"
-                          value={agentForm.goal_value || ''}
-                          onChange={(e) => handleUpdateGoalValue(e.target.value)}
-                          placeholder="e.g. Yes"
-                          style={{ borderRadius: '10px', fontSize: '0.88rem' }}
-                        />
-                        <span className="text-muted small mt-1 d-block" style={{ fontSize: '0.72rem' }}>
-                          When this value is extracted in call results, the call is marked as a positive conversion.
-                        </span>
-                      </div>
-
-                      {Array.isArray(agentForm.deliverables) && agentForm.deliverables.some(d => (d.question || '').trim()) && (
-                        <div className="col-12 mt-1">
-                          <div className="d-flex align-items-center gap-1.5 flex-wrap">
-                            <span className="text-secondary small" style={{ fontSize: '0.72rem', fontWeight: 600 }}>
-                              Quick link from extraction deliverable:
-                            </span>
-                            {agentForm.deliverables.filter(d => (d.question || '').trim()).map((d, dIdx) => {
-                              const isCurrentGoal = (d.question || '').trim().toLowerCase() === (agentForm.goal_key || '').trim().toLowerCase();
-                              return (
-                                <button
-                                  key={d.id || dIdx}
-                                  type="button"
-                                  className={`btn btn-xs py-0.5 px-2 border ${isCurrentGoal ? 'btn-success text-white' : 'btn-light text-dark'}`}
-                                  style={{ borderRadius: '6px', fontSize: '0.72rem', fontWeight: 600 }}
-                                  onClick={() => handleSelectGoalFromDeliverable(d.question, d.goalValue || d.options?.split(',')[0]?.trim() || 'Yes')}
-                                >
-                                  {isCurrentGoal && <CheckCircle2 size={11} className="me-1 inline" />}
-                                  {d.question}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
                   {/* Dynamic Parameters Table */}
                   <div className="border rounded-3 p-3 bg-white">
                     <div className="d-flex justify-content-between align-items-center mb-3">
@@ -1241,15 +1144,14 @@ export default function AgentFormPage() {
                       </button>
                     </div>
 
-                    <div className="table-responsive border rounded-2" style={{ maxHeight: '350px', overflowY: 'auto' }}>
-                      <table className="table table-sm align-middle mb-0" style={{ fontSize: '0.82rem' }}>
+                    <div className="table-responsive border rounded-2 w-100" style={{ maxHeight: '350px', overflowY: 'auto' }}>
+                      <table className="table table-sm align-middle mb-0 w-100" style={{ fontSize: '0.82rem' }}>
                         <thead className="bg-light sticky-top">
                           <tr>
-                            <th style={{ width: '28%', fontWeight: 700, padding: '8px' }} className="text-secondary small">Display Label</th>
-                            <th style={{ width: '28%', fontWeight: 700, padding: '8px' }} className="text-secondary small">Variable Key (Token)</th>
-                            <th style={{ width: '14%', fontWeight: 700, padding: '8px' }} className="text-center text-secondary small">Required</th>
-                            <th style={{ width: '20%', fontWeight: 700, padding: '8px' }} className="text-secondary small">CRM Field</th>
-                            <th style={{ width: '10%', fontWeight: 700, padding: '8px' }} className="text-center text-secondary small">Action</th>
+                            <th style={{ width: '48%', fontWeight: 700, padding: '8px 12px' }} className="text-secondary small">Display Label</th>
+                            <th style={{ width: '36%', fontWeight: 700, padding: '8px 12px' }} className="text-secondary small">CRM Field</th>
+                            <th style={{ width: '10%', fontWeight: 700, padding: '8px 12px' }} className="text-center text-secondary small">Required</th>
+                            <th style={{ width: '6%', fontWeight: 700, padding: '8px 12px' }} className="text-center text-secondary small">Action</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1257,7 +1159,7 @@ export default function AgentFormPage() {
                             const isSystem = index === 0 || index === 1;
                             return (
                               <tr key={param.key || `param-${index}`}>
-                                <td style={{ padding: '6px' }}>
+                                <td style={{ padding: '6px 10px', width: '48%' }}>
                                   <input
                                     type="text"
                                     required
@@ -1265,22 +1167,23 @@ export default function AgentFormPage() {
                                     value={param.label}
                                     onChange={(e) => handleUpdateParameter(index, 'label', e.target.value)}
                                     placeholder="e.g. Vehicle Model"
-                                    style={{ borderRadius: '6px', fontSize: '0.8rem' }}
+                                    style={{ borderRadius: '6px', fontSize: '0.82rem' }}
                                   />
                                 </td>
-                                <td style={{ padding: '6px' }}>
-                                  <input
-                                    type="text"
-                                    required
+                                <td style={{ padding: '6px 10px', width: '36%' }}>
+                                  <select
                                     disabled={isSystem}
-                                    className="form-control form-control-sm font-monospace"
-                                    value={param.key}
-                                    onChange={(e) => handleUpdateParameter(index, 'key', e.target.value.replace(/[^a-zA-Z0-9_]/g, ''))}
-                                    placeholder="e.g. vehicle_model_1"
-                                    style={{ borderRadius: '6px', fontSize: '0.78rem' }}
-                                  />
+                                    className="form-select form-select-sm"
+                                    value={param.db_field || ''}
+                                    onChange={(e) => handleUpdateParameter(index, 'db_field', e.target.value || undefined)}
+                                    style={{ borderRadius: '6px', fontSize: '0.82rem' }}
+                                  >
+                                    <option value="">None (Custom Input)</option>
+                                    <option value="name">Contact Name</option>
+                                    <option value="number">Phone Number</option>
+                                  </select>
                                 </td>
-                                <td style={{ padding: '6px' }} className="text-center">
+                                <td style={{ padding: '6px 10px', width: '10%' }} className="text-center">
                                   <input
                                     type="checkbox"
                                     disabled={isSystem}
@@ -1290,20 +1193,7 @@ export default function AgentFormPage() {
                                     style={{ cursor: isSystem ? 'not-allowed' : 'pointer' }}
                                   />
                                 </td>
-                                <td style={{ padding: '6px' }}>
-                                  <select
-                                    disabled={isSystem}
-                                    className="form-select form-select-sm"
-                                    value={param.db_field || ''}
-                                    onChange={(e) => handleUpdateParameter(index, 'db_field', e.target.value || undefined)}
-                                    style={{ borderRadius: '6px', fontSize: '0.78rem' }}
-                                  >
-                                    <option value="">None (Custom Input)</option>
-                                    <option value="name">Contact Name</option>
-                                    <option value="number">Phone Number</option>
-                                  </select>
-                                </td>
-                                <td style={{ padding: '6px' }} className="text-center">
+                                <td style={{ padding: '6px 10px', width: '6%' }} className="text-center">
                                   <button
                                     type="button"
                                     disabled={isSystem}
@@ -1501,6 +1391,82 @@ export default function AgentFormPage() {
                       </div>
                     )}
                   </div>
+
+                  {/* Goal Definition Card */}
+                  <div className="p-3 rounded-3" style={{ background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                    <div className="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                      <h6 style={{ fontWeight: 800, fontSize: '0.9rem', margin: 0 }} className="text-dark d-flex align-items-center gap-1.5">
+                        <CheckCircle2 size={16} className="text-success" />
+                        Primary Campaign Conversion Goal
+                      </h6>
+                      {agentForm.goal_key && (
+                        <span className="badge bg-success-subtle text-success border border-success-subtle d-inline-flex align-items-center gap-1" style={{ fontSize: '0.72rem', fontWeight: 600 }}>
+                          <CheckCircle2 size={12} /> Active Goal: "{agentForm.goal_key}" = "{agentForm.goal_value || 'Yes'}"
+                        </span>
+                      )}
+                    </div>
+                    <div className="row g-3">
+                      <div className="col-md-6">
+                        <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>Goal Deliverable / Parameter Key</label>
+                        <input
+                          type="text"
+                          list="deliverableGoalKeySuggestions"
+                          className="form-control"
+                          value={agentForm.goal_key || ''}
+                          onChange={(e) => handleUpdateGoalKey(e.target.value)}
+                          placeholder="e.g. Interest"
+                          style={{ borderRadius: '10px', fontSize: '0.88rem' }}
+                        />
+                        <datalist id="deliverableGoalKeySuggestions">
+                          {(agentForm.deliverables || []).map((d, i) => d.question && (
+                            <option key={d.id || i} value={d.question}>{d.question} (Extraction Deliverable)</option>
+                          ))}
+                        </datalist>
+                        <span className="text-muted small mt-1 d-block" style={{ fontSize: '0.72rem' }}>
+                          Matches the question key from deliverables or dynamic metadata.
+                        </span>
+                      </div>
+                      <div className="col-md-6">
+                        <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>Goal Success Target Value</label>
+                        <input
+                          type="text"
+                          className="form-control"
+                          value={agentForm.goal_value || ''}
+                          onChange={(e) => handleUpdateGoalValue(e.target.value)}
+                          placeholder="e.g. Yes"
+                          style={{ borderRadius: '10px', fontSize: '0.88rem' }}
+                        />
+                        <span className="text-muted small mt-1 d-block" style={{ fontSize: '0.72rem' }}>
+                          When this value is extracted in call results, the call is marked as a positive conversion.
+                        </span>
+                      </div>
+
+                      {Array.isArray(agentForm.deliverables) && agentForm.deliverables.some(d => (d.question || '').trim()) && (
+                        <div className="col-12 mt-1">
+                          <div className="d-flex align-items-center gap-1.5 flex-wrap">
+                            <span className="text-secondary small" style={{ fontSize: '0.72rem', fontWeight: 600 }}>
+                              Quick link from extraction deliverable:
+                            </span>
+                            {agentForm.deliverables.filter(d => (d.question || '').trim()).map((d, dIdx) => {
+                              const isCurrentGoal = (d.question || '').trim().toLowerCase() === (agentForm.goal_key || '').trim().toLowerCase();
+                              return (
+                                <button
+                                  key={d.id || dIdx}
+                                  type="button"
+                                  className={`btn btn-xs py-0.5 px-2 border ${isCurrentGoal ? 'btn-success text-white' : 'btn-light text-dark'}`}
+                                  style={{ borderRadius: '6px', fontSize: '0.72rem', fontWeight: 600 }}
+                                  onClick={() => handleSelectGoalFromDeliverable(d.question, d.goalValue || d.options?.split(',')[0]?.trim() || 'Yes')}
+                                >
+                                  {isCurrentGoal && <CheckCircle2 size={11} className="me-1 inline" />}
+                                  {d.question}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -1517,23 +1483,53 @@ export default function AgentFormPage() {
                 )}
               </div>
               <div className="d-flex gap-2">
-                <button
-                  type="button"
-                  className="btn btn-light"
-                  onClick={() => navigate('/admin/agents')}
-                  style={{ borderRadius: '10px', fontSize: '0.85rem', fontWeight: 600, padding: '8px 16px' }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSubmit}
-                  disabled={saving}
-                  className="glass-btn-primary"
-                  style={{ borderRadius: '10px', fontSize: '0.85rem', fontWeight: 700, padding: '8px 20px' }}
-                >
-                  {saving ? 'Saving...' : 'Save'}
-                </button>
+                {activeTab === 'settings' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!agentForm.agent_name.trim()) {
+                        showToast('Agent display name is required.', 'danger');
+                        return;
+                      }
+                      setActiveTab('prompt');
+                    }}
+                    className="glass-btn-primary d-inline-flex align-items-center gap-1.5"
+                    style={{ borderRadius: '10px', fontSize: '0.85rem', fontWeight: 700, padding: '8px 22px' }}
+                  >
+                    Next
+                    <ArrowRight size={16} />
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-light"
+                      onClick={() => navigate('/admin/agents')}
+                      style={{ borderRadius: '10px', fontSize: '0.85rem', fontWeight: 600, padding: '8px 16px' }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSubmit}
+                      disabled={saving}
+                      className="glass-btn-primary d-inline-flex align-items-center gap-1.5"
+                      style={{ borderRadius: '10px', fontSize: '0.85rem', fontWeight: 700, padding: '8px 20px' }}
+                    >
+                      {saving ? (
+                        <>
+                          <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                          Saving...
+                        </>
+                      ) : (
+                        <>
+                          <Save size={15} />
+                          Save
+                        </>
+                      )}
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </div>
