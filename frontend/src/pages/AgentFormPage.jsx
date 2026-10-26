@@ -338,19 +338,54 @@ export default function AgentFormPage() {
       : (currentUser?.email ? `alpflow_test_phone_${currentUser.email}` : 'alpflow_test_phone');
   };
 
+  const getTestCallParamsStorageKey = () => {
+    return currentUser?.id 
+      ? `alpflow_test_params_${currentUser.id}` 
+      : (currentUser?.email ? `alpflow_test_params_${currentUser.email}` : 'alpflow_test_params');
+  };
+
+  const updateTestCallFormField = (key, value) => {
+    setTestCallForm(prev => {
+      const next = { ...prev, [key]: value };
+      try {
+        if (key === 'mobile_number') {
+          if (value.trim()) {
+            localStorage.setItem(getTestCallStorageKey(), value.trim());
+          }
+        } else {
+          let savedParams = {};
+          try {
+            const raw = localStorage.getItem(getTestCallParamsStorageKey());
+            if (raw) savedParams = JSON.parse(raw);
+          } catch (e) {}
+          savedParams[key] = value;
+          localStorage.setItem(getTestCallParamsStorageKey(), JSON.stringify(savedParams));
+        }
+      } catch (err) {}
+      return next;
+    });
+  };
+
   const openTestCallModal = () => {
     let savedMobile = '';
+    let savedParams = {};
     try {
       savedMobile = localStorage.getItem(getTestCallStorageKey()) || '';
+      const raw = localStorage.getItem(getTestCallParamsStorageKey());
+      if (raw) savedParams = JSON.parse(raw);
     } catch (e) {}
 
     const initialForm = {
       mobile_number: savedMobile,
-      customer_name: 'Test Customer'
+      customer_name: savedParams.customer_name !== undefined ? savedParams.customer_name : 'Test Customer'
     };
     agentTestParameters.forEach(param => {
       if (param.key) {
-        initialForm[param.key] = getInitialTestValue(param);
+        if (savedParams[param.key] !== undefined && savedParams[param.key] !== null) {
+          initialForm[param.key] = savedParams[param.key];
+        } else {
+          initialForm[param.key] = getInitialTestValue(param);
+        }
       }
     });
     setTestCallForm(initialForm);
@@ -369,6 +404,9 @@ export default function AgentFormPage() {
 
     try {
       localStorage.setItem(getTestCallStorageKey(), testCallForm.mobile_number.trim());
+      const paramsToSave = { ...testCallForm };
+      delete paramsToSave.mobile_number;
+      localStorage.setItem(getTestCallParamsStorageKey(), JSON.stringify(paramsToSave));
     } catch (e) {}
 
     testCallInFlight.current = true;
@@ -1758,28 +1796,20 @@ export default function AgentFormPage() {
                       type="text"
                       required
                       className="form-control"
-                      value={testCallForm.mobile_number}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setTestCallForm(prev => ({ ...prev, mobile_number: val }));
-                        try {
-                          if (val.trim()) {
-                            localStorage.setItem(getTestCallStorageKey(), val.trim());
-                          }
-                        } catch (err) {}
-                      }}
+                      value={testCallForm.mobile_number || ''}
+                      onChange={(e) => updateTestCallFormField('mobile_number', e.target.value)}
                       placeholder="+919876543210"
                       style={{ borderRadius: '10px', fontSize: '0.85rem' }}
                     />
                   </div>
 
                   <div>
-                    <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>Customer Name</label>
+                    <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>Customer Name (Optional)</label>
                     <input
                       type="text"
                       className="form-control"
-                      value={testCallForm.customer_name}
-                      onChange={(e) => setTestCallForm({ ...testCallForm, customer_name: e.target.value })}
+                      value={testCallForm.customer_name || ''}
+                      onChange={(e) => updateTestCallFormField('customer_name', e.target.value)}
                       placeholder="e.g. Ramesh Kumar"
                       style={{ borderRadius: '10px', fontSize: '0.85rem' }}
                     />
@@ -1787,12 +1817,15 @@ export default function AgentFormPage() {
 
                   {agentTestParameters.map(param => (
                     <div key={param.key}>
-                      <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>{param.label}</label>
+                      <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>
+                        {param.label} <span className="text-muted">(Optional)</span>
+                      </label>
                       <input
                         type="text"
                         className="form-control"
                         value={testCallForm[param.key] || ''}
-                        onChange={(e) => setTestCallForm({ ...testCallForm, [param.key]: e.target.value })}
+                        onChange={(e) => updateTestCallFormField(param.key, e.target.value)}
+                        placeholder={`Enter ${param.label}`}
                         style={{ borderRadius: '10px', fontSize: '0.85rem' }}
                       />
                     </div>

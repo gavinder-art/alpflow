@@ -697,25 +697,60 @@ function AdminPanel({ tab }) {
       : (currentUser?.email ? `alpflow_test_phone_${currentUser.email}` : 'alpflow_test_phone');
   };
 
+  const getTestCallParamsStorageKey = () => {
+    return currentUser?.id 
+      ? `alpflow_test_params_${currentUser.id}` 
+      : (currentUser?.email ? `alpflow_test_params_${currentUser.email}` : 'alpflow_test_params');
+  };
+
+  const updateTestCallFormField = (key, value) => {
+    setTestCallForm(prev => {
+      const next = { ...prev, [key]: value };
+      try {
+        if (key === 'mobile_number') {
+          if (value.trim()) {
+            localStorage.setItem(getTestCallStorageKey(), value.trim());
+          }
+        } else {
+          let savedParams = {};
+          try {
+            const raw = localStorage.getItem(getTestCallParamsStorageKey());
+            if (raw) savedParams = JSON.parse(raw);
+          } catch (e) {}
+          savedParams[key] = value;
+          localStorage.setItem(getTestCallParamsStorageKey(), JSON.stringify(savedParams));
+        }
+      } catch (err) {}
+      return next;
+    });
+  };
+
   const openTestCallModal = (agent) => {
     const targetAgent = agent || editingAgent;
     if (!targetAgent) return;
     setEditingAgent(targetAgent);
     let savedMobile = '';
+    let savedParams = {};
     try {
       savedMobile = localStorage.getItem(getTestCallStorageKey()) || '';
+      const raw = localStorage.getItem(getTestCallParamsStorageKey());
+      if (raw) savedParams = JSON.parse(raw);
     } catch (e) {}
 
     const initialForm = {
       mobile_number: savedMobile,
-      customer_name: 'Test Customer'
+      customer_name: savedParams.customer_name !== undefined ? savedParams.customer_name : 'Test Customer'
     };
     const parsed = parseAgentParameters(targetAgent.parameters);
     parsed.forEach(param => {
       const key = (param.key || '').trim().toLowerCase();
       const dbField = (param.db_field || '').trim().toLowerCase();
       if (dbField !== 'name' && dbField !== 'number' && key !== 'customer_name' && key !== 'mobile_number') {
-        initialForm[param.key] = getInitialTestValue(param);
+        if (savedParams[param.key] !== undefined && savedParams[param.key] !== null) {
+          initialForm[param.key] = savedParams[param.key];
+        } else {
+          initialForm[param.key] = getInitialTestValue(param);
+        }
       }
     });
     setTestCallForm(initialForm);
@@ -739,6 +774,9 @@ function AdminPanel({ tab }) {
 
     try {
       localStorage.setItem(getTestCallStorageKey(), testCallForm.mobile_number.trim());
+      const paramsToSave = { ...testCallForm };
+      delete paramsToSave.mobile_number;
+      localStorage.setItem(getTestCallParamsStorageKey(), JSON.stringify(paramsToSave));
     } catch (e) {}
 
     testCallInFlight.current = true;
@@ -1975,16 +2013,8 @@ function AdminPanel({ tab }) {
                       required
                       autoFocus
                       className="form-control"
-                      value={testCallForm.mobile_number}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setTestCallForm(prev => ({ ...prev, mobile_number: val }));
-                        try {
-                          if (val.trim()) {
-                            localStorage.setItem(getTestCallStorageKey(), val.trim());
-                          }
-                        } catch (err) {}
-                      }}
+                      value={testCallForm.mobile_number || ''}
+                      onChange={(e) => updateTestCallFormField('mobile_number', e.target.value)}
                       placeholder="e.g. +919876543210"
                       disabled={testCalling}
                       style={{ borderRadius: '10px', fontSize: '0.85rem' }}
@@ -1995,8 +2025,8 @@ function AdminPanel({ tab }) {
                     <input
                       type="text"
                       className="form-control"
-                      value={testCallForm.customer_name}
-                      onChange={(e) => setTestCallForm({ ...testCallForm, customer_name: e.target.value })}
+                      value={testCallForm.customer_name || ''}
+                      onChange={(e) => updateTestCallFormField('customer_name', e.target.value)}
                       disabled={testCalling}
                       style={{ borderRadius: '10px', fontSize: '0.85rem' }}
                     />
@@ -2011,7 +2041,7 @@ function AdminPanel({ tab }) {
                           type="text"
                           className="form-control"
                           value={testCallForm[param.key] || ''}
-                          onChange={(e) => setTestCallForm({ ...testCallForm, [param.key]: e.target.value })}
+                          onChange={(e) => updateTestCallFormField(param.key, e.target.value)}
                           placeholder={`Enter ${param.label || param.key}`}
                           disabled={testCalling}
                           style={{ borderRadius: '10px', fontSize: '0.85rem' }}
