@@ -573,9 +573,8 @@ export default function AgentFormPage() {
         setActiveTab('parameters');
         return;
       }
-      const goalItem = agentForm.deliverables.find(d => d.isGoal);
-      if (goalItem && !(goalItem.goalValue || '').trim()) {
-        showToast('Please specify a Target Goal Success Value for the primary goal.', 'danger');
+      if (agentForm.goal_key && !(agentForm.goal_value || '').trim()) {
+        showToast('Please specify a Goal Success Target Value for the primary goal.', 'danger');
         setActiveTab('parameters');
         return;
       }
@@ -1336,33 +1335,6 @@ export default function AgentFormPage() {
                                       />
                                       <div className="text-muted small mt-1" style={{ fontSize: '0.72rem' }}>
                                         Strictly classifies the answer into one of these exact tokens.
-                                      </div>
-                                    </div>
-                                  )}
-
-                                  {item.isGoal && (
-                                    <div className="col-12 mt-2">
-                                      <div className="p-2.5 rounded-2" style={{ background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.25)' }}>
-                                        <div className="d-flex justify-content-between align-items-center mb-1">
-                                          <label className="form-label small text-success-emphasis mb-0" style={{ fontWeight: 700 }}>
-                                            Target Goal Success Value (Counts as Call Converted)
-                                          </label>
-                                          <span className="badge bg-success text-white" style={{ fontSize: '0.68rem' }}>
-                                            Campaign Conversion Metric
-                                          </span>
-                                        </div>
-                                        <input
-                                          type="text"
-                                          required
-                                          className="form-control form-control-sm border-success"
-                                          value={item.goalValue || ''}
-                                          onChange={(e) => handleUpdateDeliverable(idx, 'goalValue', e.target.value)}
-                                          placeholder="e.g. Yes"
-                                          style={{ borderRadius: '6px', fontSize: '0.82rem' }}
-                                        />
-                                        <div className="text-muted small mt-1" style={{ fontSize: '0.72rem' }}>
-                                          When the customer answer matches this exact value, the call is recorded as a successful conversion in analytics.
-                                        </div>
                                       </div>
                                     </div>
                                   )}

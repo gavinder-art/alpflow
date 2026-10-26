@@ -462,7 +462,7 @@ function AdminPanel({ tab }) {
     if (activeTab === 'analytics') {
       fetchAnalytics();
       fetchUsers(); // to count users
-      fetchAgents(); // to count agents
+      fetchAgents(1, agentLimit, { agentName: '', mappedUser: '', dateField: 'created', dateFrom: '', dateTo: '' }); // to count agents
     } else if (activeTab === 'users') {
       fetchUsers();
     } else if (activeTab === 'agents') {
@@ -1023,7 +1023,7 @@ function AdminPanel({ tab }) {
                   </svg>
                 </div>
                 <div>
-                  <h3 className="mb-0 text-dark" style={{ fontWeight: 800, fontSize: '1.2rem', lineHeight: 1.2 }}>{agents.length}</h3>
+                  <h3 className="mb-0 text-dark" style={{ fontWeight: 800, fontSize: '1.2rem', lineHeight: 1.2 }}>{totalAgentsCount}</h3>
                   <span className="text-secondary small" style={{ fontSize: '0.7rem', fontWeight: 600 }}>Active Agents</span>
                 </div>
               </div>

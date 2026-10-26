@@ -191,7 +191,7 @@ function CampaignAnalytics({ campaignId, campaignName, onGoalClick }) {
       labels: finalMapping.map(m => m.label),
       datasets: [
         {
-          label: 'Calls',
+          label: 'Contacts',
           data: finalMapping.map(m => dist[m.key] || 0),
           backgroundColor: finalMapping.map(m => m.color),
           hoverBackgroundColor: finalMapping.map(m => m.hoverColor),

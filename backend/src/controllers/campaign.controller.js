@@ -1305,7 +1305,7 @@ const getCampaignAnalytics = async (req, res) => {
       }
     });
 
-    // 4.5 Compute Outcome Status Distribution
+    // 4.5 Compute Outcome Status Distribution (Based on Total Contacts)
     const statusDistribution = {
       CONNECTED: 0,
       BUSY: 0,
@@ -1315,18 +1315,98 @@ const getCampaignAnalytics = async (req, res) => {
       FAILED_DND: 0,
       INITIATED: 0
     };
-    filteredCallHistories.forEach(c => {
-      const status = c.status ? c.status.toUpperCase() : 'UNKNOWN';
-      if (status === 'COMPLETED') {
-        statusDistribution.CONNECTED++;
-      } else if (status === 'CANCELLED') {
-        statusDistribution.CANCELED++;
-      } else if (statusDistribution[status] !== undefined) {
-        statusDistribution[status]++;
-      } else {
-        statusDistribution[status] = 1;
+
+    const campaignContacts = await prisma.contact.findMany({
+      where: {
+        campaign_id: id,
+        is_deleted: false
+      },
+      select: {
+        id: true,
+        number: true,
+        status: true
       }
     });
+
+    const callsByContactId = new Map();
+    const callsByNumber = new Map();
+    filteredCallHistories.forEach(c => {
+      if (c.contact_id) {
+        if (!callsByContactId.has(c.contact_id)) callsByContactId.set(c.contact_id, []);
+        callsByContactId.get(c.contact_id).push(c);
+      }
+      if (c.contact_number) {
+        const digits = String(c.contact_number).replace(/\D/g, '').slice(-10);
+        if (digits) {
+          if (!callsByNumber.has(digits)) callsByNumber.set(digits, []);
+          callsByNumber.get(digits).push(c);
+        }
+      }
+    });
+
+    if (campaignContacts.length > 0) {
+      campaignContacts.forEach(contact => {
+        const digits = String(contact.number || '').replace(/\D/g, '').slice(-10);
+        const relatedCalls = callsByContactId.get(contact.id) || (digits ? callsByNumber.get(digits) : null) || [];
+
+        if (relatedCalls.length > 0) {
+          const hasConnected = relatedCalls.some(c => {
+            const s = (c.status || '').toUpperCase();
+            return s === 'CONNECTED' || s === 'COMPLETED';
+          });
+
+          if (hasConnected) {
+            statusDistribution.CONNECTED++;
+          } else {
+            const lastCall = relatedCalls[relatedCalls.length - 1];
+            let status = (lastCall.status || 'FAILED').toUpperCase();
+            if (status === 'COMPLETED') status = 'CONNECTED';
+            if (status === 'CANCELLED') status = 'CANCELED';
+            if (statusDistribution[status] !== undefined) {
+              statusDistribution[status]++;
+            } else {
+              statusDistribution[status] = (statusDistribution[status] || 0) + 1;
+            }
+          }
+        } else {
+          const rawStatus = (contact.status || 'INITIATED').toUpperCase();
+          let status = 'INITIATED';
+          if (rawStatus === 'CONNECTED' || rawStatus === 'COMPLETED') {
+            status = 'CONNECTED';
+          } else if (rawStatus === 'BUSY' || rawStatus === 'NO_ANSWER' || rawStatus === 'FAILED' || rawStatus === 'FAILED_DND' || rawStatus === 'CANCELED') {
+            status = rawStatus;
+          }
+          statusDistribution[status]++;
+        }
+      });
+    } else {
+      // Fallback: Group calls by unique contact if campaignContacts list is empty
+      const contactGroupMap = new Map();
+      filteredCallHistories.forEach(c => {
+        const key = c.contact_id || (c.contact_number ? String(c.contact_number).replace(/\D/g, '').slice(-10) : c.id);
+        if (!contactGroupMap.has(key)) contactGroupMap.set(key, []);
+        contactGroupMap.get(key).push(c);
+      });
+      for (const callList of contactGroupMap.values()) {
+        const hasConnected = callList.some(c => {
+          const s = (c.status || '').toUpperCase();
+          return s === 'CONNECTED' || s === 'COMPLETED';
+        });
+        if (hasConnected) {
+          statusDistribution.CONNECTED++;
+        } else {
+          const lastCall = callList[callList.length - 1];
+          let status = (lastCall.status || 'FAILED').toUpperCase();
+          if (status === 'COMPLETED') status = 'CONNECTED';
+          if (status === 'CANCELLED') status = 'CANCELED';
+          if (statusDistribution[status] !== undefined) {
+            statusDistribution[status]++;
+          } else {
+            statusDistribution[status] = (statusDistribution[status] || 0) + 1;
+          }
+        }
+      }
+    }
 
     // 4.6 Compute Call Duration Distribution
     const durationDistribution = {
