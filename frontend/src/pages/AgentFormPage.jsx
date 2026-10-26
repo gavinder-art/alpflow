@@ -558,12 +558,12 @@ export default function AgentFormPage() {
             {saving ? (
               <>
                 <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
-                Syncing with Provider...
+                Saving...
               </>
             ) : (
               <>
                 <Save size={16} />
-                {isEditMode ? 'Save & Sync with Provider' : 'Create & Provision Agent'}
+                Save
               </>
             )}
           </button>
@@ -604,17 +604,15 @@ export default function AgentFormPage() {
                 <Layers size={15} />
                 3. Goals & Call Parameters
               </button>
-              {Array.isArray(agentForm.deliverables) && agentForm.deliverables.length > 0 && (
-                <button
-                  type="button"
-                  className={`btn btn-sm d-flex align-items-center gap-2 ${activeTab === 'deliverables' ? 'btn-primary' : 'btn-light'}`}
-                  onClick={() => setActiveTab('deliverables')}
-                  style={{ borderRadius: '8px', fontWeight: 700, fontSize: '0.85rem', padding: '8px 16px' }}
-                >
-                  <Sparkles size={15} />
-                  4. Extraction Deliverables ({agentForm.deliverables.length})
-                </button>
-              )}
+              <button
+                type="button"
+                className={`btn btn-sm d-flex align-items-center gap-2 ${activeTab === 'deliverables' ? 'btn-primary' : 'btn-light'}`}
+                onClick={() => setActiveTab('deliverables')}
+                style={{ borderRadius: '8px', fontWeight: 700, fontSize: '0.85rem', padding: '8px 16px' }}
+              >
+                <Sparkles size={15} />
+                4. Extraction Deliverables ({(agentForm.deliverables || []).length})
+              </button>
             </div>
 
             {/* Tab Contents */}
@@ -1198,7 +1196,7 @@ export default function AgentFormPage() {
                   className="glass-btn-primary"
                   style={{ borderRadius: '10px', fontSize: '0.85rem', fontWeight: 700, padding: '8px 20px' }}
                 >
-                  {saving ? 'Syncing...' : (isEditMode ? 'Save & Sync with Provider' : 'Create & Provision Agent')}
+                  {saving ? 'Saving...' : 'Save'}
                 </button>
               </div>
             </div>
