@@ -467,7 +467,7 @@ export default function AgentFormPage() {
   }
 
   return (
-    <div className="container-fluid py-4 px-xl-5" style={{ minHeight: '100vh', background: '#F9FAFB' }}>
+    <div className="container-fluid pt-2 pb-4 px-xl-5" style={{ minHeight: '100vh', background: '#F9FAFB' }}>
       {/* Toast Notification */}
       {toast.message && (
         <div 
@@ -512,11 +512,6 @@ export default function AgentFormPage() {
                 <h3 className="mb-0 text-dark" style={{ fontWeight: 800, fontSize: '1.45rem' }}>
                   {isEditMode ? agentForm.agent_name || 'Configure Voice Agent' : 'Create New Voice Agent'}
                 </h3>
-                {(isEditMode || agentForm.id) && (
-                  <span className="badge bg-success-subtle text-success border border-success-subtle" style={{ fontSize: '0.75rem', fontWeight: 600, borderRadius: '8px', padding: '6px 10px' }}>
-                    Active Synced
-                  </span>
-                )}
               </div>
               <p className="text-secondary small mb-0 mt-1" style={{ fontSize: '0.8rem' }}>
                 Automated 2-way sync: modifications in this builder immediately sync with the voice telephony provider.
@@ -576,7 +571,7 @@ export default function AgentFormPage() {
         <div className="col-12">
           <div className="card border-0 shadow-sm" style={{ borderRadius: '16px', overflow: 'hidden' }}>
             {/* Tab Navigation */}
-            <div className="px-4 pt-3 border-bottom bg-white d-flex gap-2 flex-wrap" style={{ borderTopLeftRadius: '16px', borderTopRightRadius: '16px' }}>
+            <div className="px-4 py-3 border-bottom bg-white d-flex gap-2 flex-wrap" style={{ borderTopLeftRadius: '16px', borderTopRightRadius: '16px' }}>
               <button
                 type="button"
                 className={`btn btn-sm d-flex align-items-center gap-2 ${activeTab === 'settings' ? 'btn-primary' : 'btn-light'}`}
@@ -584,7 +579,7 @@ export default function AgentFormPage() {
                 style={{ borderRadius: '8px', fontWeight: 700, fontSize: '0.85rem', padding: '8px 16px' }}
               >
                 <Sliders size={15} />
-                1. Core & Telephony
+                1. Call Setup
               </button>
               <button
                 type="button"
@@ -593,7 +588,7 @@ export default function AgentFormPage() {
                 style={{ borderRadius: '8px', fontWeight: 700, fontSize: '0.85rem', padding: '8px 16px' }}
               >
                 <FileText size={15} />
-                2. Voice Persona & Instructions
+                2. Voice & Instructions
               </button>
               <button
                 type="button"
@@ -602,7 +597,7 @@ export default function AgentFormPage() {
                 style={{ borderRadius: '8px', fontWeight: 700, fontSize: '0.85rem', padding: '8px 16px' }}
               >
                 <Layers size={15} />
-                3. Goals & Call Parameters
+                3. Goals & Settings
               </button>
               <button
                 type="button"
@@ -611,7 +606,7 @@ export default function AgentFormPage() {
                 style={{ borderRadius: '8px', fontWeight: 700, fontSize: '0.85rem', padding: '8px 16px' }}
               >
                 <Sparkles size={15} />
-                4. Extraction Deliverables ({(agentForm.deliverables || []).length})
+                4. Data Extraction ({(agentForm.deliverables || []).length})
               </button>
             </div>
 
