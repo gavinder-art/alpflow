@@ -727,7 +727,7 @@ export default function AgentFormPage() {
                 style={{ borderRadius: '8px', fontWeight: 700, fontSize: '0.85rem', padding: '8px 16px' }}
               >
                 <Sliders size={15} />
-                1. Call Setup
+                1. Setup
               </button>
               <button
                 type="button"
@@ -745,7 +745,7 @@ export default function AgentFormPage() {
                 style={{ borderRadius: '8px', fontWeight: 700, fontSize: '0.85rem', padding: '8px 16px' }}
               >
                 <Layers size={15} />
-                3. Goals & Settings
+                3. Settings
               </button>
             </div>
 
