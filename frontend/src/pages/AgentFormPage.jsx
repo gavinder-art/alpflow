@@ -572,8 +572,8 @@ export default function AgentFormPage() {
 
       {/* Main Workspace Layout */}
       <div className="row g-4">
-        {/* Left Column: Form & Tabs (8 cols) */}
-        <div className="col-lg-8 col-xl-9">
+        {/* Main Form & Tabs */}
+        <div className="col-12">
           <div className="card border-0 shadow-sm" style={{ borderRadius: '16px', overflow: 'hidden' }}>
             {/* Tab Navigation */}
             <div className="px-4 pt-3 border-bottom bg-white d-flex gap-2 flex-wrap" style={{ borderTopLeftRadius: '16px', borderTopRightRadius: '16px' }}>
@@ -1200,79 +1200,6 @@ export default function AgentFormPage() {
                 </button>
               </div>
             </div>
-          </div>
-        </div>
-
-        {/* Right Column: Agent Overview & Status (4 cols) */}
-        <div className="col-lg-4 col-xl-3">
-          <div className="d-flex flex-column gap-3 sticky-top" style={{ top: '85px' }}>
-            {/* Summary Card */}
-            <div className="card border-0 shadow-sm p-4 bg-white" style={{ borderRadius: '16px' }}>
-              <div className="d-flex align-items-center gap-3 mb-3">
-                <div 
-                  style={{ 
-                    width: '42px', 
-                    height: '42px', 
-                    borderRadius: '10px', 
-                    background: '#fff3ea', 
-                    display: 'flex', 
-                    alignItems: 'center', 
-                    justifyContent: 'center', 
-                    color: '#FF6B00' 
-                  }}
-                >
-                  <Volume2 size={20} />
-                </div>
-                <div>
-                  <h6 className="mb-0 text-dark" style={{ fontWeight: 800, fontSize: '0.95rem' }}>
-                    {VOICE_OPTIONS.find(v => v.id === agentForm.voice)?.name || 'Meera'}
-                  </h6>
-                  <span className="text-secondary small" style={{ fontSize: '0.75rem' }}>
-                    {LANGUAGE_OPTIONS.find(l => l.id === agentForm.language)?.label || 'Hindi'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="border-top pt-3 d-flex flex-column gap-2" style={{ fontSize: '0.82rem' }}>
-                <div className="d-flex justify-content-between">
-                  <span className="text-secondary">Provider:</span>
-                  <span className="text-dark font-weight-bold">Voice Engine</span>
-                </div>
-                <div className="d-flex justify-content-between">
-                  <span className="text-secondary">Calling Protocol:</span>
-                  <span className="text-dark font-weight-bold">Outbound PSTN</span>
-                </div>
-                <div className="d-flex justify-content-between">
-                  <span className="text-secondary">Parameters:</span>
-                  <span className="badge bg-light text-dark border">{agentForm.parameters?.length || 0} fields</span>
-                </div>
-                <div className="d-flex justify-content-between">
-                  <span className="text-secondary">Deliverables:</span>
-                  <span className="badge bg-light text-dark border">{agentForm.deliverables?.length || 0} questions</span>
-                </div>
-                <div className="d-flex justify-content-between">
-                  <span className="text-secondary">Assigned User:</span>
-                  <span className="text-dark font-weight-bold text-truncate" style={{ maxWidth: '140px' }}>
-                    {users.find(u => u.id === agentForm.user_id)?.email || 'Unassigned'}
-                  </span>
-                </div>
-              </div>
-
-              {isEditMode && (currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN') && (
-                <div className="border-top pt-3 mt-3">
-                  <button
-                    type="button"
-                    className="btn btn-outline-primary w-100 d-flex align-items-center justify-content-center gap-2"
-                    onClick={openTestCallModal}
-                    style={{ borderRadius: '10px', fontSize: '0.85rem', fontWeight: 700, padding: '9px' }}
-                  >
-                    <PhoneCall size={16} />
-                    Place Live Test Call
-                  </button>
-                </div>
-              )}
-            </div>
-
           </div>
         </div>
       </div>
