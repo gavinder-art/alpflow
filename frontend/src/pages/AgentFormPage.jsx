@@ -296,7 +296,7 @@ export default function AgentFormPage() {
   // Deliverables Handlers
   const handleAddDeliverable = () => {
     if (Array.isArray(agentForm.deliverables) && agentForm.deliverables.length >= 20) {
-      showToast('Maximum 20 deliverables allowed per agent by Vistara AI.', 'danger');
+      showToast('Maximum 20 deliverables allowed per agent.', 'danger');
       return;
     }
     const currentList = Array.isArray(agentForm.deliverables) ? agentForm.deliverables : [];
@@ -798,7 +798,7 @@ export default function AgentFormPage() {
                       style={{ borderRadius: '10px', fontSize: '0.92rem', padding: '10px 14px' }}
                     />
                     <div className="text-secondary small mt-2" style={{ fontSize: '0.76rem' }}>
-                      💡 <strong>Vistara Rule:</strong> Use <code className="text-dark">{'{{customer_name}}'}</code> for greeting personalization. Keep it under 2 sentences to allow the contact to respond immediately.
+                      💡 <strong>Rule:</strong> Use <code className="text-dark">{'{{customer_name}}'}</code> for greeting personalization. Keep it under 2 sentences to allow the contact to respond immediately.
                     </div>
                   </div>
 
@@ -864,7 +864,7 @@ export default function AgentFormPage() {
                           style={{ borderRadius: '10px', fontSize: '0.88rem' }}
                         />
                         <span className="text-muted small mt-1 d-block" style={{ fontSize: '0.72rem' }}>
-                          Matches the question key from Vistara AI deliverables or dynamic metadata.
+                          Matches the question key from deliverables or dynamic metadata.
                         </span>
                       </div>
                       <div className="col-md-6">
@@ -999,7 +999,7 @@ export default function AgentFormPage() {
                         Post-Call Extraction Deliverables
                       </h6>
                       <span className="text-secondary" style={{ fontSize: '0.75rem' }}>
-                        Questions evaluated by Vistara AI upon call completion and returned in call results. Up to 20 deliverables supported.
+                        Questions evaluated upon call completion and returned in call results. Up to 20 deliverables supported.
                       </span>
                     </div>
                     <div className="d-flex align-items-center gap-2">
@@ -1022,7 +1022,7 @@ export default function AgentFormPage() {
                     <div className="text-center py-5 border rounded-3 bg-light">
                       <Target size={36} className="text-muted mb-2 opacity-50" />
                       <h6 className="text-dark fw-bold mb-1">No Deliverables Configured</h6>
-                      <p className="text-secondary small mb-3">Add extraction questions that Vistara AI evaluates after each call to capture leads, appointments, or reasons.</p>
+                      <p className="text-secondary small mb-3">Add extraction questions evaluated after each call to capture leads, appointments, or reasons.</p>
                       <button type="button" className="btn btn-primary btn-sm" onClick={handleAddDeliverable} style={{ borderRadius: '8px' }}>
                         <Plus size={14} className="me-1" /> Add First Deliverable
                       </button>
@@ -1115,7 +1115,7 @@ export default function AgentFormPage() {
                                       style={{ borderRadius: '8px', fontSize: '0.82rem' }}
                                     />
                                     <div className="text-muted small mt-1" style={{ fontSize: '0.72rem' }}>
-                                      Vistara AI strictly classifies the answer into one of these exact tokens.
+                                      Strictly classifies the answer into one of these exact tokens.
                                     </div>
                                   </div>
                                 )}
@@ -1179,7 +1179,7 @@ export default function AgentFormPage() {
                     Agent ID: <code className="text-dark font-weight-bold">{isEditMode ? id : agentForm.id}</code>
                   </span>
                 ) : (
-                  <span>New agent will be provisioned directly at Vistara AI</span>
+                  <span>New agent will be provisioned directly</span>
                 )}
               </div>
               <div className="d-flex gap-2">
@@ -1238,7 +1238,7 @@ export default function AgentFormPage() {
               <div className="border-top pt-3 d-flex flex-column gap-2" style={{ fontSize: '0.82rem' }}>
                 <div className="d-flex justify-content-between">
                   <span className="text-secondary">Provider:</span>
-                  <span className="text-dark font-weight-bold">Vistara AI</span>
+                  <span className="text-dark font-weight-bold">Voice Engine</span>
                 </div>
                 <div className="d-flex justify-content-between">
                   <span className="text-secondary">Calling Protocol:</span>
@@ -1275,16 +1275,6 @@ export default function AgentFormPage() {
               )}
             </div>
 
-            {/* Vistara AI Guide / Integration Note Card */}
-            <div className="card border-0 shadow-sm p-3 bg-white" style={{ borderRadius: '14px', borderLeft: '4px solid #FF6B00' }}>
-              <div className="d-flex align-items-center gap-2 mb-2">
-                <Sparkles size={16} className="text-primary" />
-                <span style={{ fontWeight: 800, fontSize: '0.82rem' }} className="text-dark">Telephony Engine Note</span>
-              </div>
-              <p className="text-secondary small mb-0" style={{ fontSize: '0.76rem', lineHeight: '1.45' }}>
-                Agents created or modified here are synchronized with Vistara AI. Inbound call outcomes and recordings flow through the webhook endpoint automatically.
-              </p>
-            </div>
           </div>
         </div>
       </div>

@@ -283,7 +283,7 @@ function AdminCallHistory() {
     return `${mins}m ${secs}s`;
   };
 
-  // Sync / Verify Call with Vistara AI Provider
+  // Sync / Verify Call with Provider
   const handleSyncCall = async (callId) => {
     setSyncingCallId(callId);
     try {
@@ -293,7 +293,7 @@ function AdminCallHistory() {
         setCalls(prev => prev.map(c => c.id === callId ? { ...c, ...updated } : c));
       }
     } catch (err) {
-      console.error('Failed to sync call with Vistara AI:', err);
+      console.error('Failed to sync call with provider:', err);
     } finally {
       setSyncingCallId(null);
     }
@@ -690,7 +690,7 @@ function AdminCallHistory() {
                           onClick={() => handleSyncCall(call.id)}
                           disabled={syncingCallId === call.id}
                           style={{ borderRadius: '6px' }}
-                          title="Sync / Refresh latest status from Vistara AI"
+                          title="Sync / Refresh latest status"
                         >
                           <svg 
                             width="14" 
