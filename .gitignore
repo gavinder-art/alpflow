@@ -1,5 +1,6 @@
 */node_modules
 frontend/dist
+backend/public/
 .env
 webhook-log.jsonl
 .agents/
