@@ -64,6 +64,13 @@ export default function AgentFormPage() {
   const [users, setUsers] = useState([]);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const [userSearchQuery, setUserSearchQuery] = useState('');
+  const userDropdownRef = useRef(null);
+
+  const [langDropdownOpen, setLangDropdownOpen] = useState(false);
+  const langDropdownRef = useRef(null);
+
+  const [voiceDropdownOpen, setVoiceDropdownOpen] = useState(false);
+  const voiceDropdownRef = useRef(null);
 
   // Toast feedback
   const [toast, setToast] = useState({ message: '', type: '' });
@@ -109,6 +116,23 @@ export default function AgentFormPage() {
     fetchUsers();
   }, []);
 
+  // Click outside to close custom dropdowns
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (userDropdownRef.current && !userDropdownRef.current.contains(e.target)) {
+        setUserDropdownOpen(false);
+      }
+      if (langDropdownRef.current && !langDropdownRef.current.contains(e.target)) {
+        setLangDropdownOpen(false);
+      }
+      if (voiceDropdownRef.current && !voiceDropdownRef.current.contains(e.target)) {
+        setVoiceDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
   // Fetch Agent data if editing or duplicating
   useEffect(() => {
     if (isEditMode) {
@@ -137,6 +161,36 @@ export default function AgentFormPage() {
             }
           }
 
+          let parsedDeliverables = [];
+          if (agent.deliverables) {
+            if (Array.isArray(agent.deliverables)) {
+              parsedDeliverables = agent.deliverables.map(d => ({ ...d }));
+            } else if (typeof agent.deliverables === 'string') {
+              try {
+                const parsed = JSON.parse(agent.deliverables);
+                if (Array.isArray(parsed)) {
+                  parsedDeliverables = parsed.map(d => ({ ...d }));
+                }
+              } catch (e) {}
+            }
+          }
+
+          // If agent has goal_key, ensure the corresponding deliverable has isGoal active
+          if (agent.goal_key && parsedDeliverables.length > 0) {
+            const trimmedGoalKey = agent.goal_key.trim().toLowerCase();
+            const hasActiveGoal = parsedDeliverables.some(d => d.isGoal);
+            if (!hasActiveGoal) {
+              parsedDeliverables = parsedDeliverables.map(d => {
+                const isMatch = (d.question || '').trim().toLowerCase() === trimmedGoalKey;
+                return {
+                  ...d,
+                  isGoal: isMatch,
+                  goalValue: isMatch ? (d.goalValue || agent.goal_value || 'Yes') : d.goalValue
+                };
+              });
+            }
+          }
+
           setAgentForm({
             id: agent.id || '',
             agent_name: agent.agent_name || '',
@@ -150,7 +204,7 @@ export default function AgentFormPage() {
             language: agent.language || 'Hindi',
             voice: agent.voice || 'meera',
             calling_method: agent.calling_method || 'traditional',
-            deliverables: Array.isArray(agent.deliverables) ? agent.deliverables : [],
+            deliverables: parsedDeliverables,
             webhook_url: agent.webhook_url || ''
           });
         } catch (err) {
@@ -178,6 +232,20 @@ export default function AgentFormPage() {
         }
       }
 
+      let parsedDeliverables = [];
+      if (agent.deliverables) {
+        if (Array.isArray(agent.deliverables)) {
+          parsedDeliverables = agent.deliverables.map(d => ({ ...d }));
+        } else if (typeof agent.deliverables === 'string') {
+          try {
+            const parsed = JSON.parse(agent.deliverables);
+            if (Array.isArray(parsed)) {
+              parsedDeliverables = parsed.map(d => ({ ...d }));
+            }
+          } catch (e) {}
+        }
+      }
+
       setAgentForm({
         id: '',
         agent_name: `${agent.agent_name} (Copy)`,
@@ -191,7 +259,7 @@ export default function AgentFormPage() {
         language: agent.language || 'Hindi',
         voice: agent.voice || 'meera',
         calling_method: agent.calling_method || 'traditional',
-        deliverables: Array.isArray(agent.deliverables) ? agent.deliverables : []
+        deliverables: parsedDeliverables
       });
     }
   }, [id, isEditMode, location.state, navigate]);
@@ -346,7 +414,7 @@ export default function AgentFormPage() {
           if (field === 'isGoal' && value === false) {
             newItem.goalValue = '';
           } else if (field === 'isGoal' && value === true && !newItem.goalValue) {
-            newItem.goalValue = newItem.options ? newItem.options.split(',')[0].trim() : 'Yes';
+            newItem.goalValue = newItem.options ? newItem.options.split(',')[0].trim() : (prev.goal_value || 'Yes');
           }
           return newItem;
         }
@@ -360,8 +428,76 @@ export default function AgentFormPage() {
       return {
         ...prev,
         deliverables: updated,
-        goal_key: goalItem ? goalItem.question : prev.goal_key,
-        goal_value: goalItem ? goalItem.goalValue : prev.goal_value
+        goal_key: goalItem ? goalItem.question : (field === 'isGoal' && value === false ? '' : prev.goal_key),
+        goal_value: goalItem ? goalItem.goalValue : (field === 'isGoal' && value === false ? '' : prev.goal_value)
+      };
+    });
+  };
+
+  // Synchronized Goal Handlers (from Goal Definition Card)
+  const handleUpdateGoalKey = (newKey) => {
+    setAgentForm(prev => {
+      const currentDeliverables = Array.isArray(prev.deliverables) ? prev.deliverables : [];
+      const trimmed = (newKey || '').trim().toLowerCase();
+      let updatedDeliverables = currentDeliverables;
+
+      if (currentDeliverables.length > 0) {
+        const matchIdx = currentDeliverables.findIndex(d => (d.question || '').trim().toLowerCase() === trimmed);
+        if (matchIdx !== -1) {
+          updatedDeliverables = currentDeliverables.map((d, i) => ({
+            ...d,
+            isGoal: i === matchIdx,
+            goalValue: i === matchIdx ? (d.goalValue || prev.goal_value || 'Yes') : (d.isGoal ? '' : d.goalValue)
+          }));
+        } else {
+          updatedDeliverables = currentDeliverables.map(d => (d.isGoal ? { ...d, isGoal: false } : d));
+        }
+      }
+
+      return {
+        ...prev,
+        goal_key: newKey,
+        deliverables: updatedDeliverables
+      };
+    });
+  };
+
+  const handleUpdateGoalValue = (newValue) => {
+    setAgentForm(prev => {
+      const currentDeliverables = Array.isArray(prev.deliverables) ? prev.deliverables : [];
+      const updatedDeliverables = currentDeliverables.map(d => {
+        if (d.isGoal) {
+          return { ...d, goalValue: newValue };
+        }
+        return d;
+      });
+      return {
+        ...prev,
+        goal_value: newValue,
+        deliverables: updatedDeliverables
+      };
+    });
+  };
+
+  const handleSelectGoalFromDeliverable = (question, defaultGoalValue) => {
+    setAgentForm(prev => {
+      const currentDeliverables = Array.isArray(prev.deliverables) ? prev.deliverables : [];
+      const trimmed = (question || '').trim().toLowerCase();
+      const updatedDeliverables = currentDeliverables.map(d => {
+        const isMatch = (d.question || '').trim().toLowerCase() === trimmed;
+        return {
+          ...d,
+          isGoal: isMatch,
+          goalValue: isMatch ? (defaultGoalValue || d.goalValue || prev.goal_value || 'Yes') : (d.isGoal ? '' : d.goalValue)
+        };
+      });
+
+      const matched = updatedDeliverables.find(d => d.isGoal);
+      return {
+        ...prev,
+        goal_key: question,
+        goal_value: matched ? matched.goalValue : (prev.goal_value || 'Yes'),
+        deliverables: updatedDeliverables
       };
     });
   };
@@ -399,9 +535,8 @@ export default function AgentFormPage() {
       }
       if (agentForm.goal_key) {
         const goalKeyTrimmed = agentForm.goal_key.trim();
-        const goalKeyRegex = /^[a-zA-Z0-9_\s-]+$/;
-        if (!goalKeyRegex.test(goalKeyTrimmed)) {
-          showToast('Goal Parameter Key contains invalid special characters.', 'danger');
+        if (goalKeyTrimmed.length > 100) {
+          showToast('Goal Parameter Key must not exceed 100 characters.', 'danger');
           setActiveTab('parameters');
           return;
         }
@@ -413,14 +548,26 @@ export default function AgentFormPage() {
       const hasEmptyQuestion = agentForm.deliverables.some(d => !(d.question || '').trim());
       if (hasEmptyQuestion) {
         showToast('All deliverable questions must have a valid question title.', 'danger');
-        setActiveTab('deliverables');
+        setActiveTab('parameters');
         return;
       }
       const questions = agentForm.deliverables.map(d => (d.question || '').trim().toLowerCase());
       const uniqueQuestions = new Set(questions);
       if (uniqueQuestions.size !== questions.length) {
         showToast('Deliverable questions must be unique. Duplicate questions are not allowed.', 'danger');
-        setActiveTab('deliverables');
+        setActiveTab('parameters');
+        return;
+      }
+      const hasEmptyOptions = agentForm.deliverables.some(d => d.type === 'fixed' && !(d.options || '').trim());
+      if (hasEmptyOptions) {
+        showToast('Fixed-type deliverables must have at least one allowed option (e.g. Yes, No).', 'danger');
+        setActiveTab('parameters');
+        return;
+      }
+      const goalItem = agentForm.deliverables.find(d => d.isGoal);
+      if (goalItem && !(goalItem.goalValue || '').trim()) {
+        showToast('Please specify a Target Goal Success Value for the primary goal.', 'danger');
+        setActiveTab('parameters');
         return;
       }
     }
@@ -569,7 +716,7 @@ export default function AgentFormPage() {
       <div className="row g-4">
         {/* Main Form & Tabs */}
         <div className="col-12">
-          <div className="card border-0 shadow-sm" style={{ borderRadius: '16px', overflow: 'hidden' }}>
+          <div className="card border-0 shadow-sm" style={{ borderRadius: '16px', overflow: 'visible' }}>
             {/* Tab Navigation */}
             <div className="px-4 py-3 border-bottom bg-white d-flex gap-2 flex-wrap" style={{ borderTopLeftRadius: '16px', borderTopRightRadius: '16px' }}>
               <button
@@ -598,15 +745,6 @@ export default function AgentFormPage() {
               >
                 <Layers size={15} />
                 3. Goals & Settings
-              </button>
-              <button
-                type="button"
-                className={`btn btn-sm d-flex align-items-center gap-2 ${activeTab === 'deliverables' ? 'btn-primary' : 'btn-light'}`}
-                onClick={() => setActiveTab('deliverables')}
-                style={{ borderRadius: '8px', fontWeight: 700, fontSize: '0.85rem', padding: '8px 16px' }}
-              >
-                <Sparkles size={15} />
-                4. Data Extraction ({(agentForm.deliverables || []).length})
               </button>
             </div>
 
@@ -647,41 +785,179 @@ export default function AgentFormPage() {
                     />
                   </div>
 
-                  <div className="col-md-6">
+                  <div className="col-md-6 position-relative" ref={voiceDropdownRef}>
                     <label className="form-label small text-dark d-flex align-items-center gap-1.5" style={{ fontWeight: 700 }}>
                       <Volume2 size={16} className="text-primary" />
                       Voice Model
                     </label>
-                    <select
-                      className="form-select"
-                      value={agentForm.voice || 'meera'}
-                      onChange={(e) => setAgentForm({ ...agentForm, voice: e.target.value })}
-                      style={{ borderRadius: '10px', fontSize: '0.9rem', padding: '10px 14px' }}
-                    >
-                      {VOICE_OPTIONS.map(v => (
-                        <option key={v.id} value={v.id}>{v.name} ({v.description})</option>
-                      ))}
-                    </select>
+                    {(() => {
+                      const curVoice = VOICE_OPTIONS.find(v => v.id.toLowerCase() === (agentForm.voice || 'meera').toLowerCase()) || VOICE_OPTIONS[0];
+                      return (
+                        <>
+                          <div
+                            className="form-select text-start d-flex justify-content-between align-items-center"
+                            onClick={() => {
+                              setVoiceDropdownOpen(!voiceDropdownOpen);
+                              setLangDropdownOpen(false);
+                              setUserDropdownOpen(false);
+                            }}
+                            style={{
+                              borderRadius: '10px',
+                              fontSize: '0.9rem',
+                              cursor: 'pointer',
+                              backgroundColor: '#fff',
+                              minHeight: '44px',
+                              padding: '9px 14px'
+                            }}
+                          >
+                            <span className="text-dark">
+                              {curVoice.name} ({curVoice.description})
+                            </span>
+                            <span
+                              className="dropdown-caret"
+                              style={{
+                                borderTop: '5px solid #6c757d',
+                                borderRight: '4px solid transparent',
+                                borderLeft: '4px solid transparent',
+                                display: 'inline-block',
+                                width: 0,
+                                height: 0,
+                                transform: voiceDropdownOpen ? 'rotate(180deg)' : 'none',
+                                transition: 'transform 0.15s ease'
+                              }}
+                            />
+                          </div>
+
+                          {voiceDropdownOpen && (
+                            <div
+                              className="card border shadow-sm mt-1 p-1 position-absolute w-100"
+                              style={{
+                                zIndex: 1045,
+                                borderRadius: '10px',
+                                maxHeight: '220px',
+                                overflowY: 'auto',
+                                top: '100%',
+                                left: 0,
+                                boxShadow: '0 8px 24px rgba(0,0,0,0.1)',
+                                backgroundColor: '#fff'
+                              }}
+                            >
+                              {VOICE_OPTIONS.map(v => {
+                                const isSelected = (agentForm.voice || 'meera').toLowerCase() === v.id.toLowerCase();
+                                return (
+                                  <div
+                                    key={v.id}
+                                    className="dropdown-item py-2 px-3 rounded-1 d-flex justify-content-between align-items-center text-dark"
+                                    onClick={() => {
+                                      setAgentForm({ ...agentForm, voice: v.id });
+                                      setVoiceDropdownOpen(false);
+                                    }}
+                                    style={{
+                                      cursor: 'pointer',
+                                      fontSize: '0.86rem',
+                                      background: isSelected ? '#f1f5f9' : 'transparent',
+                                      fontWeight: isSelected ? 600 : 400
+                                    }}
+                                  >
+                                    <span>{v.name} ({v.description})</span>
+                                    {isSelected && <CheckCircle2 size={15} className="text-dark opacity-75 ms-2 flex-shrink-0" />}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
 
-                  <div className="col-md-6">
+                  <div className="col-md-6 position-relative" ref={langDropdownRef}>
                     <label className="form-label small text-dark d-flex align-items-center gap-1.5" style={{ fontWeight: 700 }}>
                       <Globe size={16} className="text-primary" />
                       Primary Call Language
                     </label>
-                    <select
-                      className="form-select"
-                      value={agentForm.language || 'Hindi'}
-                      onChange={(e) => setAgentForm({ ...agentForm, language: e.target.value })}
-                      style={{ borderRadius: '10px', fontSize: '0.9rem', padding: '10px 14px' }}
-                    >
-                      {LANGUAGE_OPTIONS.map(lang => (
-                        <option key={lang.id} value={lang.id}>{lang.flag} {lang.label}</option>
-                      ))}
-                    </select>
+                    {(() => {
+                      const curLang = LANGUAGE_OPTIONS.find(l => l.id.toLowerCase() === (agentForm.language || 'Hindi').toLowerCase()) || LANGUAGE_OPTIONS[0];
+                      return (
+                        <>
+                          <div
+                            className="form-select text-start d-flex justify-content-between align-items-center"
+                            onClick={() => {
+                              setLangDropdownOpen(!langDropdownOpen);
+                              setVoiceDropdownOpen(false);
+                              setUserDropdownOpen(false);
+                            }}
+                            style={{
+                              borderRadius: '10px',
+                              fontSize: '0.9rem',
+                              cursor: 'pointer',
+                              backgroundColor: '#fff',
+                              minHeight: '44px',
+                              padding: '9px 14px'
+                            }}
+                          >
+                            <span className="text-dark">
+                              {curLang.label}
+                            </span>
+                            <span
+                              className="dropdown-caret"
+                              style={{
+                                borderTop: '5px solid #6c757d',
+                                borderRight: '4px solid transparent',
+                                borderLeft: '4px solid transparent',
+                                display: 'inline-block',
+                                width: 0,
+                                height: 0,
+                                transform: langDropdownOpen ? 'rotate(180deg)' : 'none',
+                                transition: 'transform 0.15s ease'
+                              }}
+                            />
+                          </div>
+
+                          {langDropdownOpen && (
+                            <div
+                              className="card border shadow-sm mt-1 p-1 position-absolute w-100"
+                              style={{
+                                zIndex: 1045,
+                                borderRadius: '10px',
+                                maxHeight: '200px',
+                                overflowY: 'auto',
+                                top: '100%',
+                                left: 0,
+                                boxShadow: '0 8px 24px rgba(0,0,0,0.1)',
+                                backgroundColor: '#fff'
+                              }}
+                            >
+                              {LANGUAGE_OPTIONS.map(lang => {
+                                const isSelected = (agentForm.language || 'Hindi').toLowerCase() === lang.id.toLowerCase();
+                                return (
+                                  <div
+                                    key={lang.id}
+                                    className="dropdown-item py-2 px-3 rounded-1 d-flex justify-content-between align-items-center text-dark"
+                                    onClick={() => {
+                                      setAgentForm({ ...agentForm, language: lang.id });
+                                      setLangDropdownOpen(false);
+                                    }}
+                                    style={{
+                                      cursor: 'pointer',
+                                      fontSize: '0.86rem',
+                                      background: isSelected ? '#f1f5f9' : 'transparent',
+                                      fontWeight: isSelected ? 600 : 400
+                                    }}
+                                  >
+                                    <span>{lang.label}</span>
+                                    {isSelected && <CheckCircle2 size={15} className="text-dark opacity-75 ms-2 flex-shrink-0" />}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
 
-                  <div className="col-12 position-relative">
+                  <div className="col-12 position-relative" ref={userDropdownRef}>
                     <label className="form-label small text-dark" style={{ fontWeight: 700 }}>
                       Mapped Dealership Account User
                     </label>
@@ -699,71 +975,95 @@ export default function AgentFormPage() {
                         minHeight: '44px'
                       }}
                     >
-                      <span className={agentForm.user_id ? 'text-dark font-weight-bold' : 'text-muted'}>
+                      <span className="text-dark">
                         {users.find(u => u.id === agentForm.user_id)?.email || 'Select User (Unassigned / General)'}
                       </span>
                       <span className="dropdown-caret" style={{ borderTop: '5px solid #6c757d', borderRight: '4px solid transparent', borderLeft: '4px solid transparent', display: 'inline-block', width: 0, height: 0 }}></span>
                     </div>
 
                     {userDropdownOpen && (
-                      <>
-                        <div
-                          style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 999 }}
-                          onClick={() => setUserDropdownOpen(false)}
-                        />
-                        <div
-                          className="card border shadow-lg mt-1 p-2 position-absolute w-100"
-                          style={{
-                            zIndex: 1000,
-                            borderRadius: '12px',
-                            maxHeight: '260px',
-                            overflow: 'hidden',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            backgroundColor: '#fff'
-                          }}
-                        >
-                          <div className="mb-2">
-                            <input
-                              type="text"
-                              className="form-control form-control-sm"
-                              placeholder="Search user email..."
-                              value={userSearchQuery}
-                              onChange={(e) => setUserSearchQuery(e.target.value)}
-                              autoFocus
-                              style={{ borderRadius: '8px', fontSize: '0.85rem' }}
-                              onClick={(e) => e.stopPropagation()}
-                            />
+                      <div
+                        className="card border shadow-sm mt-1 p-2 position-absolute w-100"
+                        style={{
+                          zIndex: 1050,
+                          borderRadius: '10px',
+                          maxHeight: '260px',
+                          top: '100%',
+                          left: 0,
+                          boxShadow: '0 8px 24px rgba(0,0,0,0.1)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          backgroundColor: '#fff'
+                        }}
+                      >
+                        <div className="mb-2">
+                          <input
+                            type="text"
+                            className="form-control form-control-sm"
+                            placeholder="Search user email or role..."
+                            value={userSearchQuery}
+                            onChange={(e) => setUserSearchQuery(e.target.value)}
+                            autoFocus
+                            style={{ borderRadius: '8px', fontSize: '0.85rem' }}
+                            onClick={(e) => e.stopPropagation()}
+                          />
+                        </div>
+                        <div style={{ overflowY: 'auto', flex: 1, maxHeight: '190px' }}>
+                          <div
+                            className="dropdown-item py-2 px-3 rounded-1 text-dark"
+                            onClick={() => {
+                              setAgentForm({ ...agentForm, user_id: '' });
+                              setUserDropdownOpen(false);
+                            }}
+                            style={{
+                              cursor: 'pointer',
+                              fontSize: '0.86rem',
+                              background: !agentForm.user_id ? '#f1f5f9' : 'transparent',
+                              fontWeight: !agentForm.user_id ? 600 : 400
+                            }}
+                          >
+                            Select User (Unassigned / General)
                           </div>
-                          <div style={{ overflowY: 'auto', flex: 1, maxHeight: '190px' }}>
-                            <div
-                              className="dropdown-item py-2 px-3 text-muted"
-                              onClick={() => {
-                                setAgentForm({ ...agentForm, user_id: '' });
-                                setUserDropdownOpen(false);
-                              }}
-                              style={{ cursor: 'pointer', fontSize: '0.85rem', borderBottom: '1px solid rgba(0, 0, 0, 0.05)' }}
-                            >
-                              Select User (Unassigned / General)
-                            </div>
-                            {users
-                              .filter(u => (u.email || '').toLowerCase().includes(userSearchQuery.toLowerCase()))
-                              .map(u => (
+                          {users
+                            .filter(u => {
+                              const q = userSearchQuery.toLowerCase();
+                              return (u.email || '').toLowerCase().includes(q) || (u.role || '').toLowerCase().includes(q);
+                            })
+                            .map(u => {
+                              const isSelected = u.id === agentForm.user_id;
+                              const roleLabel = u.role === 'SUPERADMIN' ? 'Super Admin' : (u.role === 'ADMIN' ? 'Admin' : 'User');
+                              return (
                                 <div
                                   key={u.id}
-                                  className={`dropdown-item py-2 px-3 ${u.id === agentForm.user_id ? 'bg-primary text-white' : 'text-dark'}`}
+                                  className="dropdown-item py-2 px-3 rounded-1 d-flex justify-content-between align-items-center text-dark"
                                   onClick={() => {
                                     setAgentForm({ ...agentForm, user_id: u.id });
                                     setUserDropdownOpen(false);
                                   }}
-                                  style={{ cursor: 'pointer', fontSize: '0.85rem', borderBottom: '1px solid rgba(0, 0, 0, 0.05)' }}
+                                  style={{
+                                    cursor: 'pointer',
+                                    fontSize: '0.86rem',
+                                    background: isSelected ? '#f1f5f9' : 'transparent',
+                                    fontWeight: isSelected ? 600 : 400
+                                  }}
                                 >
-                                  {u.email} <span className="opacity-75 small">({u.role || 'USER'})</span>
+                                  <span>
+                                    {u.email} <span className="text-muted small">({roleLabel}{u.org?.name ? ` · ${u.org.name}` : ''})</span>
+                                  </span>
+                                  {isSelected && <CheckCircle2 size={15} className="text-dark opacity-75 ms-2 flex-shrink-0" />}
                                 </div>
-                              ))}
-                          </div>
+                              );
+                            })}
+                          {users.filter(u => {
+                            const q = userSearchQuery.toLowerCase();
+                            return (u.email || '').toLowerCase().includes(q) || (u.role || '').toLowerCase().includes(q);
+                          }).length === 0 && (
+                            <div className="text-muted text-center py-2 small">
+                              No users found matching "{userSearchQuery}"
+                            </div>
+                          )}
                         </div>
-                      </>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -841,21 +1141,34 @@ export default function AgentFormPage() {
                 <div className="d-flex flex-column gap-4">
                   {/* Goal Definition Card */}
                   <div className="p-3 rounded-3" style={{ background: '#f8fafc', border: '1px solid #e2e8f0' }}>
-                    <h6 style={{ fontWeight: 800, fontSize: '0.9rem', marginBottom: '10px' }} className="text-dark d-flex align-items-center gap-1.5">
-                      <CheckCircle2 size={16} className="text-success" />
-                      Primary Campaign Conversion Goal
-                    </h6>
+                    <div className="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                      <h6 style={{ fontWeight: 800, fontSize: '0.9rem', margin: 0 }} className="text-dark d-flex align-items-center gap-1.5">
+                        <CheckCircle2 size={16} className="text-success" />
+                        Primary Campaign Conversion Goal
+                      </h6>
+                      {agentForm.goal_key && (
+                        <span className="badge bg-success-subtle text-success border border-success-subtle d-inline-flex align-items-center gap-1" style={{ fontSize: '0.72rem', fontWeight: 600 }}>
+                          <CheckCircle2 size={12} /> Active Goal: "{agentForm.goal_key}" = "{agentForm.goal_value || 'Yes'}"
+                        </span>
+                      )}
+                    </div>
                     <div className="row g-3">
                       <div className="col-md-6">
                         <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>Goal Deliverable / Parameter Key</label>
                         <input
                           type="text"
+                          list="deliverableGoalKeySuggestions"
                           className="form-control"
                           value={agentForm.goal_key || ''}
-                          onChange={(e) => setAgentForm({ ...agentForm, goal_key: e.target.value })}
+                          onChange={(e) => handleUpdateGoalKey(e.target.value)}
                           placeholder="e.g. Interest"
                           style={{ borderRadius: '10px', fontSize: '0.88rem' }}
                         />
+                        <datalist id="deliverableGoalKeySuggestions">
+                          {(agentForm.deliverables || []).map((d, i) => d.question && (
+                            <option key={d.id || i} value={d.question}>{d.question} (Extraction Deliverable)</option>
+                          ))}
+                        </datalist>
                         <span className="text-muted small mt-1 d-block" style={{ fontSize: '0.72rem' }}>
                           Matches the question key from deliverables or dynamic metadata.
                         </span>
@@ -866,7 +1179,7 @@ export default function AgentFormPage() {
                           type="text"
                           className="form-control"
                           value={agentForm.goal_value || ''}
-                          onChange={(e) => setAgentForm({ ...agentForm, goal_value: e.target.value })}
+                          onChange={(e) => handleUpdateGoalValue(e.target.value)}
                           placeholder="e.g. Yes"
                           style={{ borderRadius: '10px', fontSize: '0.88rem' }}
                         />
@@ -874,6 +1187,31 @@ export default function AgentFormPage() {
                           When this value is extracted in call results, the call is marked as a positive conversion.
                         </span>
                       </div>
+
+                      {Array.isArray(agentForm.deliverables) && agentForm.deliverables.some(d => (d.question || '').trim()) && (
+                        <div className="col-12 mt-1">
+                          <div className="d-flex align-items-center gap-1.5 flex-wrap">
+                            <span className="text-secondary small" style={{ fontSize: '0.72rem', fontWeight: 600 }}>
+                              Quick link from extraction deliverable:
+                            </span>
+                            {agentForm.deliverables.filter(d => (d.question || '').trim()).map((d, dIdx) => {
+                              const isCurrentGoal = (d.question || '').trim().toLowerCase() === (agentForm.goal_key || '').trim().toLowerCase();
+                              return (
+                                <button
+                                  key={d.id || dIdx}
+                                  type="button"
+                                  className={`btn btn-xs py-0.5 px-2 border ${isCurrentGoal ? 'btn-success text-white' : 'btn-light text-dark'}`}
+                                  style={{ borderRadius: '6px', fontSize: '0.72rem', fontWeight: 600 }}
+                                  onClick={() => handleSelectGoalFromDeliverable(d.question, d.goalValue || d.options?.split(',')[0]?.trim() || 'Yes')}
+                                >
+                                  {isCurrentGoal && <CheckCircle2 size={11} className="me-1 inline" />}
+                                  {d.question}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -980,186 +1318,185 @@ export default function AgentFormPage() {
                       </table>
                     </div>
                   </div>
-                </div>
-              )}
 
-              {/* TAB 4: DELIVERABLES */}
-              {activeTab === 'deliverables' && (
-                <div className="d-flex flex-column gap-3">
-                  <div className="d-flex justify-content-between align-items-center mb-1">
-                    <div>
-                      <h6 style={{ fontWeight: 800, fontSize: '0.95rem', margin: 0 }} className="text-dark">
-                        Post-Call Extraction Deliverables
-                      </h6>
-                      <span className="text-secondary" style={{ fontSize: '0.75rem' }}>
-                        Questions evaluated upon call completion and returned in call results. Up to 20 deliverables supported.
-                      </span>
+                  {/* Post-Call Data Extraction Deliverables */}
+                  <div className="border rounded-3 p-3 bg-white">
+                    <div className="d-flex justify-content-between align-items-center mb-3">
+                      <div>
+                        <h6 style={{ fontWeight: 800, fontSize: '0.95rem', margin: 0 }} className="text-dark d-flex align-items-center gap-1.5">
+                          <Sparkles size={16} className="text-primary" />
+                          Post-Call Data Extraction Deliverables
+                        </h6>
+                        <span className="text-secondary" style={{ fontSize: '0.75rem' }}>
+                          Questions evaluated upon call completion and returned in call results. Up to 20 deliverables supported.
+                        </span>
+                      </div>
+                      <div className="d-flex align-items-center gap-2">
+                        <span className="badge bg-light text-secondary border font-monospace" style={{ fontSize: '0.75rem', fontWeight: 600 }}>
+                          {(agentForm.deliverables || []).length} / 20 Deliverables
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary d-flex align-items-center gap-1.5 shadow-sm"
+                          onClick={handleAddDeliverable}
+                          style={{ borderRadius: '8px', fontSize: '0.82rem', fontWeight: 600, padding: '7px 14px' }}
+                        >
+                          <Plus size={15} />
+                          Add Deliverable
+                        </button>
+                      </div>
                     </div>
-                    <div className="d-flex align-items-center gap-2">
-                      <span className="badge bg-light text-secondary border font-monospace" style={{ fontSize: '0.75rem', fontWeight: 600 }}>
-                        {(agentForm.deliverables || []).length} / 20 Deliverables
-                      </span>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary d-flex align-items-center gap-1.5 shadow-sm"
-                        onClick={handleAddDeliverable}
-                        style={{ borderRadius: '8px', fontSize: '0.82rem', fontWeight: 600, padding: '7px 14px' }}
-                      >
-                        <Plus size={15} />
-                        Add Deliverable
-                      </button>
-                    </div>
-                  </div>
 
-                  {(!agentForm.deliverables || agentForm.deliverables.length === 0) ? (
-                    <div className="text-center py-5 border rounded-3 bg-light">
-                      <Target size={36} className="text-muted mb-2 opacity-50" />
-                      <h6 className="text-dark fw-bold mb-1">No Deliverables Configured</h6>
-                      <p className="text-secondary small mb-3">Add extraction questions evaluated after each call to capture leads, appointments, or reasons.</p>
-                      <button type="button" className="btn btn-primary btn-sm" onClick={handleAddDeliverable} style={{ borderRadius: '8px' }}>
-                        <Plus size={14} className="me-1" /> Add First Deliverable
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="row g-3">
-                      {agentForm.deliverables.map((item, idx) => (
-                        <div className="col-12" key={item.id || idx}>
-                          <div 
-                            className="card border shadow-sm" 
-                            style={{ 
-                              borderRadius: '12px', 
-                              borderColor: item.isGoal ? '#10b981' : '#e2e8f0',
-                              background: item.isGoal ? 'rgba(16, 185, 129, 0.02)' : '#fff'
-                            }}
-                          >
-                            {/* Card Header */}
-                            <div className="card-header bg-transparent px-3 py-2 border-bottom d-flex justify-content-between align-items-center">
-                              <div className="d-flex align-items-center gap-2">
-                                <span className="badge bg-dark-subtle text-dark border font-monospace" style={{ fontSize: '0.72rem', fontWeight: 700 }}>
-                                  #{idx + 1}
-                                </span>
-                                <select
-                                  className="form-select form-select-sm"
-                                  value={item.type || 'fixed'}
-                                  onChange={(e) => handleUpdateDeliverable(idx, 'type', e.target.value)}
-                                  style={{ width: 'auto', fontSize: '0.78rem', borderRadius: '6px', fontWeight: 600, padding: '4px 28px 4px 10px' }}
-                                >
-                                  <option value="fixed">Fixed Options (Multiple Choice)</option>
-                                  <option value="short">Short Text (Free-Form / Date / Reason)</option>
-                                </select>
-                              </div>
-
-                              <div className="d-flex align-items-center gap-2">
-                                <button
-                                  type="button"
-                                  className={`btn btn-sm d-flex align-items-center gap-1 ${item.isGoal ? 'btn-success text-white' : 'btn-outline-secondary'}`}
-                                  onClick={() => handleUpdateDeliverable(idx, 'isGoal', !item.isGoal)}
-                                  style={{ borderRadius: '6px', fontSize: '0.74rem', fontWeight: 600, padding: '4px 10px' }}
-                                  title={item.isGoal ? 'Primary conversion goal (active)' : 'Set as primary conversion goal for campaign stats'}
-                                >
-                                  <Target size={13} />
-                                  {item.isGoal ? `Primary Goal (${item.goalValue || 'Success'})` : 'Set as Goal'}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-sm btn-outline-danger border-0 p-1"
-                                  onClick={() => handleRemoveDeliverable(idx)}
-                                  style={{ borderRadius: '6px' }}
-                                  title="Delete deliverable"
-                                >
-                                  <Trash2 size={15} />
-                                </button>
-                              </div>
-                            </div>
-
-                            {/* Card Body */}
-                            <div className="card-body p-3">
-                              <div className="row g-2">
-                                <div className={item.type === 'fixed' ? 'col-md-6' : 'col-12'}>
-                                  <label className="form-label small text-dark mb-1" style={{ fontWeight: 700 }}>
-                                    Question / Output Key <span className="text-danger">*</span>
-                                  </label>
-                                  <input
-                                    type="text"
-                                    required
-                                    className="form-control form-control-sm font-weight-bold"
-                                    value={item.question || ''}
-                                    onChange={(e) => handleUpdateDeliverable(idx, 'question', e.target.value)}
-                                    placeholder="e.g. Interest, Appointment Booked, Reason for refusal"
-                                    style={{ borderRadius: '8px', fontSize: '0.85rem' }}
-                                  />
-                                  <div className="text-muted small mt-1" style={{ fontSize: '0.72rem' }}>
-                                    Key returned in <code>data.answers</code> after call completion.
-                                  </div>
+                    {(!agentForm.deliverables || agentForm.deliverables.length === 0) ? (
+                      <div className="text-center py-4 border rounded-3 bg-light">
+                        <Target size={32} className="text-muted mb-2 opacity-50" />
+                        <h6 className="text-dark fw-bold mb-1" style={{ fontSize: '0.9rem' }}>No Deliverables Configured</h6>
+                        <p className="text-secondary small mb-3">Add extraction questions evaluated after each call to capture leads, appointments, or reasons.</p>
+                        <button type="button" className="btn btn-primary btn-sm" onClick={handleAddDeliverable} style={{ borderRadius: '8px' }}>
+                          <Plus size={14} className="me-1" /> Add First Deliverable
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="row g-3">
+                        {agentForm.deliverables.map((item, idx) => (
+                          <div className="col-12" key={item.id || idx}>
+                            <div 
+                              className="card border shadow-sm" 
+                              style={{ 
+                                borderRadius: '12px', 
+                                borderColor: item.isGoal ? '#10b981' : '#e2e8f0',
+                                background: item.isGoal ? 'rgba(16, 185, 129, 0.02)' : '#fff'
+                              }}
+                            >
+                              {/* Card Header */}
+                              <div className="card-header bg-transparent px-3 py-2 border-bottom d-flex justify-content-between align-items-center">
+                                <div className="d-flex align-items-center gap-2">
+                                  <span className="badge bg-dark-subtle text-dark border font-monospace" style={{ fontSize: '0.72rem', fontWeight: 700 }}>
+                                    #{idx + 1}
+                                  </span>
+                                  <select
+                                    className="form-select form-select-sm"
+                                    value={item.type || 'fixed'}
+                                    onChange={(e) => handleUpdateDeliverable(idx, 'type', e.target.value)}
+                                    style={{ width: 'auto', fontSize: '0.78rem', borderRadius: '6px', fontWeight: 600, padding: '4px 28px 4px 10px' }}
+                                  >
+                                    <option value="fixed">Fixed Options (Multiple Choice)</option>
+                                    <option value="short">Short Text (Free-Form / Date / Reason)</option>
+                                  </select>
                                 </div>
 
-                                {item.type === 'fixed' && (
-                                  <div className="col-md-6">
+                                <div className="d-flex align-items-center gap-2">
+                                  <button
+                                    type="button"
+                                    className={`btn btn-sm d-flex align-items-center gap-1 ${item.isGoal ? 'btn-success text-white' : 'btn-outline-secondary'}`}
+                                    onClick={() => handleUpdateDeliverable(idx, 'isGoal', !item.isGoal)}
+                                    style={{ borderRadius: '6px', fontSize: '0.74rem', fontWeight: 600, padding: '4px 10px' }}
+                                    title={item.isGoal ? 'Primary conversion goal (active)' : 'Set as primary conversion goal for campaign stats'}
+                                  >
+                                    <Target size={13} />
+                                    {item.isGoal ? `Primary Goal (${item.goalValue || 'Success'})` : 'Set as Goal'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-outline-danger border-0 p-1"
+                                    onClick={() => handleRemoveDeliverable(idx)}
+                                    style={{ borderRadius: '6px' }}
+                                    title="Delete deliverable"
+                                  >
+                                    <Trash2 size={15} />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Card Body */}
+                              <div className="card-body p-3">
+                                <div className="row g-2">
+                                  <div className={item.type === 'fixed' ? 'col-md-6' : 'col-12'}>
                                     <label className="form-label small text-dark mb-1" style={{ fontWeight: 700 }}>
-                                      Allowed Options <span className="text-muted fw-normal">(Comma separated)</span> <span className="text-danger">*</span>
+                                      Question / Output Key <span className="text-danger">*</span>
                                     </label>
                                     <input
                                       type="text"
                                       required
-                                      className="form-control form-control-sm font-monospace"
-                                      value={item.options || ''}
-                                      onChange={(e) => handleUpdateDeliverable(idx, 'options', e.target.value)}
-                                      placeholder="e.g. Yes, No, Not Sure"
-                                      style={{ borderRadius: '8px', fontSize: '0.82rem' }}
+                                      className="form-control form-control-sm font-weight-bold"
+                                      value={item.question || ''}
+                                      onChange={(e) => handleUpdateDeliverable(idx, 'question', e.target.value)}
+                                      placeholder="e.g. Interest, Appointment Booked, Reason for refusal"
+                                      style={{ borderRadius: '8px', fontSize: '0.85rem' }}
                                     />
                                     <div className="text-muted small mt-1" style={{ fontSize: '0.72rem' }}>
-                                      Strictly classifies the answer into one of these exact tokens.
+                                      Key returned in <code>data.answers</code> after call completion.
                                     </div>
                                   </div>
-                                )}
 
-                                {item.isGoal && (
-                                  <div className="col-12 mt-2">
-                                    <div className="p-2.5 rounded-2" style={{ background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.25)' }}>
-                                      <div className="d-flex justify-content-between align-items-center mb-1">
-                                        <label className="form-label small text-success-emphasis mb-0" style={{ fontWeight: 700 }}>
-                                          Target Goal Success Value (Counts as Call Converted)
-                                        </label>
-                                        <span className="badge bg-success text-white" style={{ fontSize: '0.68rem' }}>
-                                          Campaign Conversion Metric
-                                        </span>
-                                      </div>
+                                  {item.type === 'fixed' && (
+                                    <div className="col-md-6">
+                                      <label className="form-label small text-dark mb-1" style={{ fontWeight: 700 }}>
+                                        Allowed Options <span className="text-muted fw-normal">(Comma separated)</span> <span className="text-danger">*</span>
+                                      </label>
                                       <input
                                         type="text"
                                         required
-                                        className="form-control form-control-sm border-success"
-                                        value={item.goalValue || ''}
-                                        onChange={(e) => handleUpdateDeliverable(idx, 'goalValue', e.target.value)}
-                                        placeholder="e.g. Yes"
-                                        style={{ borderRadius: '6px', fontSize: '0.82rem' }}
+                                        className="form-control form-control-sm font-monospace"
+                                        value={item.options || ''}
+                                        onChange={(e) => handleUpdateDeliverable(idx, 'options', e.target.value)}
+                                        placeholder="e.g. Yes, No, Not Sure"
+                                        style={{ borderRadius: '8px', fontSize: '0.82rem' }}
                                       />
                                       <div className="text-muted small mt-1" style={{ fontSize: '0.72rem' }}>
-                                        When the customer answer matches this exact value, the call is recorded as a successful conversion in analytics.
+                                        Strictly classifies the answer into one of these exact tokens.
                                       </div>
                                     </div>
-                                  </div>
-                                )}
+                                  )}
 
-                                <div className="col-12 mt-2">
-                                  <label className="form-label small text-dark mb-1" style={{ fontWeight: 700 }}>
-                                    Extraction Instruction / Description <span className="text-muted fw-normal">(Optional prompt guideline for evaluator)</span>
-                                  </label>
-                                  <input
-                                    type="text"
-                                    className="form-control form-control-sm"
-                                    value={item.description || ''}
-                                    onChange={(e) => handleUpdateDeliverable(idx, 'description', e.target.value)}
-                                    placeholder="e.g. Yes only if customer agreed to a visit date. Use customer's own words."
-                                    style={{ borderRadius: '8px', fontSize: '0.82rem' }}
-                                  />
+                                  {item.isGoal && (
+                                    <div className="col-12 mt-2">
+                                      <div className="p-2.5 rounded-2" style={{ background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.25)' }}>
+                                        <div className="d-flex justify-content-between align-items-center mb-1">
+                                          <label className="form-label small text-success-emphasis mb-0" style={{ fontWeight: 700 }}>
+                                            Target Goal Success Value (Counts as Call Converted)
+                                          </label>
+                                          <span className="badge bg-success text-white" style={{ fontSize: '0.68rem' }}>
+                                            Campaign Conversion Metric
+                                          </span>
+                                        </div>
+                                        <input
+                                          type="text"
+                                          required
+                                          className="form-control form-control-sm border-success"
+                                          value={item.goalValue || ''}
+                                          onChange={(e) => handleUpdateDeliverable(idx, 'goalValue', e.target.value)}
+                                          placeholder="e.g. Yes"
+                                          style={{ borderRadius: '6px', fontSize: '0.82rem' }}
+                                        />
+                                        <div className="text-muted small mt-1" style={{ fontSize: '0.72rem' }}>
+                                          When the customer answer matches this exact value, the call is recorded as a successful conversion in analytics.
+                                        </div>
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  <div className="col-12 mt-2">
+                                    <label className="form-label small text-dark mb-1" style={{ fontWeight: 700 }}>
+                                      Extraction Instruction / Description <span className="text-muted fw-normal">(Optional prompt guideline for evaluator)</span>
+                                    </label>
+                                    <input
+                                      type="text"
+                                      className="form-control form-control-sm"
+                                      value={item.description || ''}
+                                      onChange={(e) => handleUpdateDeliverable(idx, 'description', e.target.value)}
+                                      placeholder="e.g. Yes only if customer agreed to a visit date. Use customer's own words."
+                                      style={{ borderRadius: '8px', fontSize: '0.82rem' }}
+                                    />
+                                  </div>
                                 </div>
                               </div>
                             </div>
                           </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
