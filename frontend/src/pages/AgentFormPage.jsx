@@ -103,12 +103,13 @@ export default function AgentFormPage() {
   const [testCalling, setTestCalling] = useState(false);
   const testCallInFlight = useRef(false);
 
-  // Fetch Users for Mapped Dealership User
+  // Fetch Users for Mapped Dealership User (exclude SUPERADMIN since Super Admins have global access)
   useEffect(() => {
     const fetchUsers = async () => {
       try {
         const res = await axios.get('/api/users');
-        setUsers(Array.isArray(res.data) ? res.data : (res.data?.data || []));
+        const rawUsers = Array.isArray(res.data) ? res.data : (res.data?.data || []);
+        setUsers(rawUsers.filter(u => (u.role || '').toUpperCase() !== 'SUPERADMIN'));
       } catch (err) {
         console.error('Failed to load users:', err);
       }
@@ -1025,13 +1026,14 @@ export default function AgentFormPage() {
                             Select User (Unassigned / General)
                           </div>
                           {users
+                            .filter(u => (u.role || '').toUpperCase() !== 'SUPERADMIN')
                             .filter(u => {
                               const q = userSearchQuery.toLowerCase();
                               return (u.email || '').toLowerCase().includes(q) || (u.role || '').toLowerCase().includes(q);
                             })
                             .map(u => {
                               const isSelected = u.id === agentForm.user_id;
-                              const roleLabel = u.role === 'SUPERADMIN' ? 'Super Admin' : (u.role === 'ADMIN' ? 'Admin' : 'User');
+                              const roleLabel = u.role === 'ADMIN' ? 'Admin' : 'User';
                               return (
                                 <div
                                   key={u.id}
@@ -1054,12 +1056,14 @@ export default function AgentFormPage() {
                                 </div>
                               );
                             })}
-                          {users.filter(u => {
-                            const q = userSearchQuery.toLowerCase();
-                            return (u.email || '').toLowerCase().includes(q) || (u.role || '').toLowerCase().includes(q);
-                          }).length === 0 && (
+                          {users
+                            .filter(u => (u.role || '').toUpperCase() !== 'SUPERADMIN')
+                            .filter(u => {
+                              const q = userSearchQuery.toLowerCase();
+                              return (u.email || '').toLowerCase().includes(q) || (u.role || '').toLowerCase().includes(q);
+                            }).length === 0 && (
                             <div className="text-muted text-center py-2 small">
-                              No users found matching "{userSearchQuery}"
+                              No dealership users found matching "{userSearchQuery}"
                             </div>
                           )}
                         </div>

@@ -165,7 +165,7 @@ function Workflows() {
     try {
       const res = await axios.get('/api/users', { withCredentials: true });
       const usersData = Array.isArray(res.data) ? res.data : (res.data?.data || []);
-      setAdminUsers(usersData);
+      setAdminUsers(usersData.filter(u => (u.role || '').toUpperCase() !== 'SUPERADMIN'));
     } catch (err) {
       console.error('Error fetching users for assignment:', err);
     }
