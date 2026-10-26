@@ -963,14 +963,11 @@ export default function AgentFormPage() {
 
                     {userDropdownOpen && (
                       <div
-                        className="card border shadow-sm mt-1 p-2 position-absolute w-100"
+                        className="card border shadow-sm mt-2 p-2 w-100"
                         style={{
-                          zIndex: 1050,
                           borderRadius: '10px',
                           maxHeight: '260px',
-                          top: '100%',
-                          left: 0,
-                          boxShadow: '0 8px 24px rgba(0,0,0,0.1)',
+                          boxShadow: '0 4px 14px rgba(0,0,0,0.06)',
                           display: 'flex',
                           flexDirection: 'column',
                           backgroundColor: '#fff'
