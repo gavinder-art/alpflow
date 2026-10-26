@@ -691,12 +691,23 @@ function AdminPanel({ tab }) {
     return `Test ${param.label || param.key}`;
   };
 
+  const getTestCallStorageKey = () => {
+    return currentUser?.id 
+      ? `alpflow_test_phone_${currentUser.id}` 
+      : (currentUser?.email ? `alpflow_test_phone_${currentUser.email}` : 'alpflow_test_phone');
+  };
+
   const openTestCallModal = (agent) => {
     const targetAgent = agent || editingAgent;
     if (!targetAgent) return;
     setEditingAgent(targetAgent);
+    let savedMobile = '';
+    try {
+      savedMobile = localStorage.getItem(getTestCallStorageKey()) || '';
+    } catch (e) {}
+
     const initialForm = {
-      mobile_number: '',
+      mobile_number: savedMobile,
       customer_name: 'Test Customer'
     };
     const parsed = parseAgentParameters(targetAgent.parameters);
@@ -714,7 +725,6 @@ function AdminPanel({ tab }) {
   const closeTestCallModal = () => {
     if (testCalling) return;
     setTestCallModalOpen(false);
-    setTestCallForm({ mobile_number: '', customer_name: 'Test User' });
   };
 
   const submitTestCall = async (e) => {
@@ -727,6 +737,10 @@ function AdminPanel({ tab }) {
       return;
     }
 
+    try {
+      localStorage.setItem(getTestCallStorageKey(), testCallForm.mobile_number.trim());
+    } catch (e) {}
+
     testCallInFlight.current = true;
     setTestCalling(true);
     try {
@@ -735,7 +749,6 @@ function AdminPanel({ tab }) {
       });
       showToast('Test call queued successfully.');
       setTestCallModalOpen(false);
-      setTestCallForm({ mobile_number: '', customer_name: 'Test User' });
     } catch (err) {
       showToast(err.response?.data?.message || 'Failed to queue test call.', 'danger');
     } finally {
@@ -1963,7 +1976,15 @@ function AdminPanel({ tab }) {
                       autoFocus
                       className="form-control"
                       value={testCallForm.mobile_number}
-                      onChange={(e) => setTestCallForm({ ...testCallForm, mobile_number: e.target.value })}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setTestCallForm(prev => ({ ...prev, mobile_number: val }));
+                        try {
+                          if (val.trim()) {
+                            localStorage.setItem(getTestCallStorageKey(), val.trim());
+                          }
+                        } catch (err) {}
+                      }}
                       placeholder="e.g. +919876543210"
                       disabled={testCalling}
                       style={{ borderRadius: '10px', fontSize: '0.85rem' }}
