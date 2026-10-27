@@ -45,8 +45,8 @@ const LANGUAGE_OPTIONS = [
 ];
 
 const DEFAULT_PARAMETERS = [
-  { label: 'Customer Name', key: 'customer_name', required: true, db_field: 'name' },
-  { label: 'Mobile Number', key: 'mobile_number', required: true, db_field: 'number' }
+  { id: 'param_customer_name', label: 'Customer Name', key: 'customer_name', required: true, db_field: 'name' },
+  { id: 'param_mobile_number', label: 'Mobile Number', key: 'mobile_number', required: true, db_field: 'number' }
 ];
 
 export default function AgentFormPage() {
@@ -164,12 +164,18 @@ export default function AgentFormPage() {
           let parsedParams = DEFAULT_PARAMETERS.map(p => ({ ...p }));
           if (agent.parameters) {
             if (Array.isArray(agent.parameters) && agent.parameters.length > 0) {
-              parsedParams = agent.parameters.map(p => ({ ...p }));
+              parsedParams = agent.parameters.map((p, idx) => ({
+                ...p,
+                id: p.id || `param_${idx}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
+              }));
             } else if (typeof agent.parameters === 'string') {
               try {
                 const parsed = JSON.parse(agent.parameters);
                 if (Array.isArray(parsed) && parsed.length > 0) {
-                  parsedParams = parsed.map(p => ({ ...p }));
+                  parsedParams = parsed.map((p, idx) => ({
+                    ...p,
+                    id: p.id || `param_${idx}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
+                  }));
                 }
               } catch (e) {}
             }
@@ -241,12 +247,18 @@ export default function AgentFormPage() {
       let parsedParams = DEFAULT_PARAMETERS.map(p => ({ ...p }));
       if (agent.parameters) {
         if (Array.isArray(agent.parameters) && agent.parameters.length > 0) {
-          parsedParams = agent.parameters.map(p => ({ ...p }));
+          parsedParams = agent.parameters.map((p, idx) => ({
+            ...p,
+            id: p.id || `param_${idx}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
+          }));
         } else if (typeof agent.parameters === 'string') {
           try {
             const parsed = JSON.parse(agent.parameters);
             if (Array.isArray(parsed) && parsed.length > 0) {
-              parsedParams = parsed.map(p => ({ ...p }));
+              parsedParams = parsed.map((p, idx) => ({
+                ...p,
+                id: p.id || `param_${idx}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
+              }));
             }
           } catch (e) {}
         }
@@ -444,7 +456,7 @@ export default function AgentFormPage() {
       ...prev,
       parameters: [
         ...prev.parameters,
-        { label: '', key: '', required: false, db_field: '' }
+        { id: `param_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`, label: '', key: '', required: false, db_field: '' }
       ]
     }));
   };
@@ -1297,13 +1309,13 @@ export default function AgentFormPage() {
                           {Array.isArray(agentForm.parameters) && agentForm.parameters.map((param, index) => {
                             const isSystem = index === 0 || index === 1;
                             return (
-                              <tr key={param.key || `param-${index}`}>
+                              <tr key={param.id || `param-field-${index}`}>
                                 <td style={{ padding: '6px 10px', width: '48%' }}>
                                   <input
                                     type="text"
                                     required
                                     className="form-control form-control-sm"
-                                    value={param.label}
+                                    value={param.label || ''}
                                     onChange={(e) => handleUpdateParameter(index, 'label', e.target.value)}
                                     placeholder="e.g. Vehicle Model"
                                     style={{ borderRadius: '6px', fontSize: '0.82rem' }}
