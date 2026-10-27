@@ -88,6 +88,8 @@ const buildCallLogsWhere = async (query, orgId, user) => {
     const s = String(status).trim().toUpperCase().replace(/[\s_-]+/g, '');
     if (s === 'CONNECTED' || s === 'COMPLETED') {
       where.status = { in: [CALL_STATUS.CONNECTED, 'COMPLETED'] };
+    } else if (s === 'CALLBACKSCHEDULED') {
+      where.status = CALL_STATUS.CALLBACK_SCHEDULED;
     } else if (s === 'INITIATED') {
       where.status = CALL_STATUS.INITIATED;
     } else if (s === 'BUSY') {
@@ -397,7 +399,7 @@ const getCallAnalytics = async (req, res) => {
       prisma.callHistory.aggregate({
         where: {
           ...where,
-          status: { in: [CALL_STATUS.CONNECTED, 'COMPLETED'] },
+          status: { in: [CALL_STATUS.CONNECTED, 'COMPLETED', CALL_STATUS.CALLBACK_SCHEDULED] },
           duration: { not: null }
         },
         _avg: { duration: true },
@@ -420,9 +422,11 @@ const getCallAnalytics = async (req, res) => {
     let noAnswerCalls = 0;
     let failedDndCalls = 0;
     let canceledCalls = 0;
+    let callbackScheduledCalls = 0;
 
     const statusDistribution = {
       CONNECTED: 0,
+      CALLBACK_SCHEDULED: 0,
       BUSY: 0,
       NO_ANSWER: 0,
       FAILED: 0,
@@ -434,9 +438,14 @@ const getCallAnalytics = async (req, res) => {
     for (const s of statusCounts) {
       const st = s.status || 'INITIATED';
       const count = s._count._all || 0;
-      if (st === 'CONNECTED' || st === 'COMPLETED') {
+      if (st === 'CONNECTED' || st === 'COMPLETED' || st === 'CALLBACK_SCHEDULED') {
         connectedCalls += count;
-        statusDistribution.CONNECTED += count;
+        if (st === 'CALLBACK_SCHEDULED') {
+          callbackScheduledCalls += count;
+          statusDistribution.CALLBACK_SCHEDULED += count;
+        } else {
+          statusDistribution.CONNECTED += count;
+        }
       } else if (st === 'INITIATED') {
         initiatedCalls += count;
         statusDistribution.INITIATED += count;

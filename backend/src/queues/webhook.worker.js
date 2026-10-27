@@ -543,6 +543,27 @@ async function processWebhookJob(jobData, jobId = null) {
         parsedCallback = rawCallback;
       }
 
+      const MAX_CALLBACK_HOURS = 48;
+      let isScheduledCallback = false;
+      let nextCallbackAttempt = null;
+
+      if (targetStatus === CALL_STATUS.CONNECTED && parsedCallback && parsedCallback instanceof Date && !isNaN(parsedCallback.getTime())) {
+        const now = new Date();
+        const diffMs = parsedCallback.getTime() - now.getTime();
+        const diffHours = diffMs / (1000 * 60 * 60);
+
+        if (diffMs > 60 * 1000 && diffHours <= MAX_CALLBACK_HOURS) {
+          isScheduledCallback = true;
+          nextCallbackAttempt = adjustToCallingWindow(parsedCallback);
+          targetStatus = CALL_STATUS.CALLBACK_SCHEDULED;
+          console.log(`[Webhook Worker] Call ${callId} requested callback at ${parsedCallback.toISOString()} (within ${MAX_CALLBACK_HOURS}h). Adjusted calling time: ${nextCallbackAttempt.toISOString()}. Marking status as CALLBACK_SCHEDULED.`);
+        } else if (diffHours > MAX_CALLBACK_HOURS) {
+          console.log(`[Webhook Worker] Call ${callId} callback date ${parsedCallback.toISOString()} exceeds ${MAX_CALLBACK_HOURS}h limit (${diffHours.toFixed(1)}h). Saved in context without auto-scheduling.`);
+        } else {
+          console.log(`[Webhook Worker] Call ${callId} callback date ${parsedCallback.toISOString()} is in the past or immediately due. Skipping auto-scheduling.`);
+        }
+      }
+
       const apptStatus = data.appointment_status;
       appointmentBooked = data.appointment_booked !== undefined ? data.appointment_booked : null;
       if (apptStatus && typeof apptStatus === 'string') {
@@ -696,9 +717,9 @@ async function processWebhookJob(jobData, jobId = null) {
         data: updateFields
       });
 
-      const isTerminalStatus = (status) => ['CONNECTED', 'NO_ANSWER', 'BUSY', 'FAILED', 'CANCELLED'].includes(status);
-      const isCallConnected = (dbFields.status === CALL_STATUS.CONNECTED);
-      const wasAlreadyConnected = (existing.status === CALL_STATUS.CONNECTED);
+      const isTerminalStatus = (status) => ['CONNECTED', 'CALLBACK_SCHEDULED', 'NO_ANSWER', 'BUSY', 'FAILED', 'CANCELLED'].includes(status);
+      const isCallConnected = (dbFields.status === CALL_STATUS.CONNECTED || dbFields.status === CALL_STATUS.CALLBACK_SCHEDULED);
+      const wasAlreadyConnected = (existing.status === CALL_STATUS.CONNECTED || existing.status === CALL_STATUS.CALLBACK_SCHEDULED);
       const shouldSkipStats = wasAlreadyConnected || (isTerminalStatus(existing.status) && !isCallConnected);
 
       // Standalone test call credit deduction
@@ -739,7 +760,6 @@ async function processWebhookJob(jobData, jobId = null) {
 
           if (contact) {
             const campaign = contact.campaign;
-            const isCallConnected = (dbFields.status === CALL_STATUS.CONNECTED);
 
             const contactContextUpdate = {
               ...(contact.additional_context || {}),
@@ -751,24 +771,45 @@ async function processWebhookJob(jobData, jobId = null) {
             };
 
             if (isCallConnected) {
-              await prisma.$transaction([
-                prisma.contact.update({
-                  where: { id: contact.id },
-                  data: {
-                    status: 'CONNECTED',
-                    is_called: true,
-                    next_attempt_at: null,
-                    additional_context: contactContextUpdate
-                  }
-                }),
-                prisma.campaign.update({
-                  where: { id: campaign.id },
-                  data: {
-                    calls_connected: { increment: 1 }
-                  }
-                })
-              ]);
-              console.log(`[Webhook Worker] Contact ${contact.id} successfully connected. Marked as CONNECTED.`);
+              if (isScheduledCallback) {
+                await prisma.$transaction([
+                  prisma.contact.update({
+                    where: { id: contact.id },
+                    data: {
+                      status: 'CALLBACK_SCHEDULED',
+                      is_called: false,
+                      next_attempt_at: nextCallbackAttempt,
+                      additional_context: contactContextUpdate
+                    }
+                  }),
+                  prisma.campaign.update({
+                    where: { id: campaign.id },
+                    data: {
+                      calls_connected: { increment: 1 }
+                    }
+                  })
+                ]);
+                console.log(`[Webhook Worker] Contact ${contact.id} successfully marked as CALLBACK_SCHEDULED for ${nextCallbackAttempt.toISOString()}.`);
+              } else {
+                await prisma.$transaction([
+                  prisma.contact.update({
+                    where: { id: contact.id },
+                    data: {
+                      status: 'CONNECTED',
+                      is_called: true,
+                      next_attempt_at: null,
+                      additional_context: contactContextUpdate
+                    }
+                  }),
+                  prisma.campaign.update({
+                    where: { id: campaign.id },
+                    data: {
+                      calls_connected: { increment: 1 }
+                    }
+                  })
+                ]);
+                console.log(`[Webhook Worker] Contact ${contact.id} successfully connected. Marked as CONNECTED.`);
+              }
 
               // Call Credit Deduction
               if (campaign.user_id && existing?.extracted_entities?.is_test_call !== true) {

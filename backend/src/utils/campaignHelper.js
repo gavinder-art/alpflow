@@ -74,6 +74,10 @@ async function checkAndUpdateCampaignStatus(campaign_id) {
             next_attempt_at: { not: null }
           },
           {
+            is_called: false,
+            status: 'CALLBACK_SCHEDULED'
+          },
+          {
             status: 'INITIATED',
             is_called: false,
             updated_date: { gte: stuckCutoff }

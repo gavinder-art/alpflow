@@ -420,6 +420,7 @@ function CallHistory() {
                   { id: 'All', name: 'All Statuses' },
                   { id: 'Initiated', name: 'Initiated' },
                   { id: 'Connected', name: 'Connected' },
+                  { id: 'Callback Scheduled', name: 'Callback Scheduled' },
                   { id: 'Busy', name: 'Busy' },
                   { id: 'No Answer', name: 'No Answer' },
                   { id: 'Failed', name: 'Failed' },
@@ -635,18 +636,21 @@ function CallHistory() {
                         fontWeight: 600,
                         backgroundColor: 
                           call.status === 'CONNECTED' || call.status === 'COMPLETED' ? '#ECFDF5' 
+                          : call.status === 'CALLBACK_SCHEDULED' ? '#F5F3FF'
                           : call.status === 'INITIATED' ? '#EFF6FF' 
                           : call.status === 'BUSY' ? '#FFF7ED'
                           : call.status === 'NO_ANSWER' ? '#FEFCE8'
                           : '#FEF2F2',
                         color: 
                           call.status === 'CONNECTED' || call.status === 'COMPLETED' ? '#059669' 
+                          : call.status === 'CALLBACK_SCHEDULED' ? '#7C3AED'
                           : call.status === 'INITIATED' ? '#2563EB' 
                           : call.status === 'BUSY' ? '#C2410C'
                           : call.status === 'NO_ANSWER' ? '#A16207'
                           : '#DC2626',
                         border: `1px solid ${
                           call.status === 'CONNECTED' || call.status === 'COMPLETED' ? '#A7F3D0' 
+                          : call.status === 'CALLBACK_SCHEDULED' ? '#DDD6FE'
                           : call.status === 'INITIATED' ? '#BFDBFE' 
                           : call.status === 'BUSY' ? '#FFEDD5'
                           : call.status === 'NO_ANSWER' ? '#FEF08A'

@@ -86,7 +86,7 @@ async function pollAndQueueRetries() {
       return;
     }
 
-    // STEP 2: Process due retries (is_called = false, next_attempt_at <= now, campaign RUNNING, retry_enabled = true, and NOT a workflow)
+    // STEP 2: Process due retries and scheduled callbacks (is_called = false, next_attempt_at <= now, campaign RUNNING, and NOT a workflow)
     const dueContacts = await prisma.contact.findMany({
       where: {
         is_deleted: false,
@@ -97,9 +97,12 @@ async function pollAndQueueRetries() {
         campaign: {
           status: CAMPAIGN_STATUS.RUNNING,
           is_deleted: false,
-          workflow_enabled: false,
-          retry_enabled: true
-        }
+          workflow_enabled: false
+        },
+        OR: [
+          { status: 'CALLBACK_SCHEDULED' },
+          { campaign: { retry_enabled: true } }
+        ]
       },
       include: {
         campaign: {
@@ -118,14 +121,16 @@ async function pollAndQueueRetries() {
     const affectedCampaignIds = new Set();
 
     if (dueContacts.length > 0) {
-      console.log(`[Retry Scheduler] Found ${dueContacts.length} contacts due for retry call.`);
+      console.log(`[Retry Scheduler] Found ${dueContacts.length} contacts due for retry/callback call.`);
 
       for (const contact of dueContacts) {
         const campaign = contact.campaign;
         affectedCampaignIds.add(campaign.id);
 
-        // Strict guard: Verify retry is enabled and max retries not exceeded
-        if (!campaign.retry_enabled || (contact.attempts > campaign.retry_max)) {
+        const isCallbackScheduled = (contact.status === 'CALLBACK_SCHEDULED');
+
+        // Strict guard: Verify retry is enabled and max retries not exceeded (bypassed for explicitly scheduled callbacks)
+        if (!isCallbackScheduled && (!campaign.retry_enabled || (contact.attempts > campaign.retry_max))) {
           console.log(`[Retry Scheduler] Contact ${contact.id} not eligible for retry (retry_enabled: ${campaign.retry_enabled}, attempts: ${contact.attempts}, max: ${campaign.retry_max}). Clearing schedule.`);
           await prisma.contact.updateMany({
             where: { id: contact.id },
@@ -162,8 +167,12 @@ async function pollAndQueueRetries() {
         const callApi = process.env.AGENT_CALL_API_URL;
 
         const payload = buildCallPayload(contact, campaign, workflowId);
+        if (isCallbackScheduled) {
+          payload.is_callback = true;
+        }
 
-        const retryJobId = `camp_${campaign.id}_contact_${contact.id}_att_${(contact.attempts || 0) + 1}`;
+        const jobPrefix = isCallbackScheduled ? 'callback' : 'retry';
+        const retryJobId = `camp_${campaign.id}_contact_${contact.id}_${jobPrefix}_${(contact.attempts || 0) + 1}_${Date.now()}`;
         await callQueue.add('trigger-call', {
           contact_id: contact.id,
           contact_number: String(contact.number),
@@ -173,17 +182,19 @@ async function pollAndQueueRetries() {
           apiKey,
           callApi,
           payload,
-          workflowId
+          workflowId,
+          is_callback: isCallbackScheduled
         }, { jobId: retryJobId });
 
-        console.log(`[Retry Scheduler] Contact ${contact.id} successfully queued for retry (JobId: ${retryJobId}).`);
+        console.log(`[Retry Scheduler] Contact ${contact.id} successfully queued for ${jobPrefix} call (JobId: ${retryJobId}).`);
       }
     }
 
-    // Safety cleanup: Clear any dangling next_attempt_at on campaigns where retry is disabled
+    // Safety cleanup: Clear any dangling next_attempt_at on campaigns where retry is disabled (Exclude CALLBACK_SCHEDULED)
     const danglingContacts = await prisma.contact.findMany({
       where: {
         is_deleted: false,
+        status: { not: 'CALLBACK_SCHEDULED' },
         next_attempt_at: { lte: now },
         campaign: {
           status: CAMPAIGN_STATUS.RUNNING,
