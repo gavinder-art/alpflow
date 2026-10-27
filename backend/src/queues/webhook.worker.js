@@ -549,7 +549,9 @@ async function processWebhookJob(jobData, jobId = null) {
       isScheduledCallback = false;
       nextCallbackAttempt = null;
 
-      if (targetStatus === CALL_STATUS.CONNECTED && parsedCallback && parsedCallback instanceof Date && !isNaN(parsedCallback.getTime())) {
+      const isTestCall = existing?.extracted_entities?.is_test_call === true || data?.metadata?.is_test_call === true || data?.is_test_call === true || (!existing?.contact_id && !resolvedCampaignId && !data?.contact_id);
+
+      if (!isTestCall && targetStatus === CALL_STATUS.CONNECTED && parsedCallback && parsedCallback instanceof Date && !isNaN(parsedCallback.getTime())) {
         const now = new Date();
         const diffMs = parsedCallback.getTime() - now.getTime();
         const diffHours = diffMs / (1000 * 60 * 60);
@@ -564,6 +566,8 @@ async function processWebhookJob(jobData, jobId = null) {
         } else {
           console.log(`[Webhook Worker] Call ${callId} callback date ${parsedCallback.toISOString()} is in the past or immediately due. Skipping auto-scheduling.`);
         }
+      } else if (isTestCall && parsedCallback) {
+        console.log(`[Webhook Worker] Call ${callId} is a test call with callback date ${parsedCallback instanceof Date ? parsedCallback.toISOString() : parsedCallback}. Keeping status as CONNECTED.`);
       }
 
       const apptStatus = data.appointment_status;
