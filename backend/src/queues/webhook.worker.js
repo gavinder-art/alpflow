@@ -309,6 +309,8 @@ async function processWebhookJob(jobData, jobId = null) {
   let parsedVk = null;
   let parsedCallback = null;
   let appointmentBooked = null;
+  let isScheduledCallback = false;
+  let nextCallbackAttempt = null;
 
   try {
     // Resolve exact campaign ID dynamically from payload, CallHistory, contact, or agent workflow
@@ -544,8 +546,8 @@ async function processWebhookJob(jobData, jobId = null) {
       }
 
       const MAX_CALLBACK_HOURS = 48;
-      let isScheduledCallback = false;
-      let nextCallbackAttempt = null;
+      isScheduledCallback = false;
+      nextCallbackAttempt = null;
 
       if (targetStatus === CALL_STATUS.CONNECTED && parsedCallback && parsedCallback instanceof Date && !isNaN(parsedCallback.getTime())) {
         const now = new Date();
