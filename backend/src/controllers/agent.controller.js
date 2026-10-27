@@ -83,6 +83,85 @@ const validateCallAgentInput = (agent_name) => {
   return null;
 };
 
+// System-enforced deliverables automatically attached to every voice agent behind the scenes
+const SYSTEM_DELIVERABLES = [
+  {
+    id: 99990001,
+    type: 'short',
+    isGoal: false,
+    options: '',
+    question: 'Callback Date Time',
+    goalValue: '',
+    description: 'YYYY-MM-DDTHH:mm:ss+05:30',
+    is_system: true
+  }
+];
+
+function ensureSystemDeliverables(deliverables) {
+  let list = [];
+  if (Array.isArray(deliverables)) {
+    list = deliverables.map(d => ({ ...d }));
+  } else if (typeof deliverables === 'string') {
+    try {
+      const parsed = JSON.parse(deliverables);
+      if (Array.isArray(parsed)) list = parsed.map(d => ({ ...d }));
+    } catch (_) {}
+  }
+
+  SYSTEM_DELIVERABLES.forEach(sysDeliv => {
+    const sysQuestion = String(sysDeliv.question).trim().toLowerCase();
+    const existingIndex = list.findIndex(d => {
+      const q = String(d.question || d.key || '').trim().toLowerCase();
+      return q === sysQuestion || q === 'callback_date_time';
+    });
+
+    if (existingIndex >= 0) {
+      list[existingIndex] = {
+        ...list[existingIndex],
+        type: 'short',
+        question: 'Callback Date Time',
+        description: sysDeliv.description,
+        is_system: true
+      };
+    } else {
+      list.push({ ...sysDeliv });
+    }
+  });
+
+  return list;
+}
+
+function filterOutSystemDeliverables(deliverables) {
+  if (!deliverables) return [];
+  let list = deliverables;
+  if (typeof deliverables === 'string') {
+    try {
+      list = JSON.parse(deliverables);
+    } catch (_) {
+      return deliverables;
+    }
+  }
+  if (!Array.isArray(list)) return list;
+  return list.filter(d => {
+    if (d && d.is_system === true) return false;
+    const q = String(d?.question || d?.key || '').trim().toLowerCase();
+    return q !== 'callback date time' && q !== 'callback_date_time';
+  });
+}
+
+function formatDeliverablesForProvider(deliverables) {
+  const list = ensureSystemDeliverables(deliverables);
+  return list.map(d => ({
+    id: d.id || Date.now(),
+    type: d.type || 'short',
+    isGoal: Boolean(d.isGoal),
+    options: d.options || '',
+    question: d.question || '',
+    goalValue: d.goalValue || '',
+    description: d.description || ''
+  }));
+}
+
 // GET /api/agent - List all active call agents (supports optional pagination and server-side filtering)
 const getAgents = async (req, res) => {
   try {
@@ -165,8 +244,13 @@ const getAgents = async (req, res) => {
         })
       ]);
 
+      const sanitizedAgents = agents.map(a => ({
+        ...a,
+        deliverables: filterOutSystemDeliverables(a.deliverables)
+      }));
+
       return Responder.success(res, {
-        data: agents,
+        data: sanitizedAgents,
         pagination: {
           total: totalCount,
           page: pageNum,
@@ -190,7 +274,12 @@ const getAgents = async (req, res) => {
         created_at: 'desc'
       }
     });
-    return Responder.success(res, agents);
+
+    const sanitizedAgents = agents.map(a => ({
+      ...a,
+      deliverables: filterOutSystemDeliverables(a.deliverables)
+    }));
+    return Responder.success(res, sanitizedAgents);
   } catch (error) {
     console.error('Error fetching call agents:', error.message);
     return Responder.error(res, 'Failed to retrieve call agents.');
@@ -235,6 +324,7 @@ const getAgentById = async (req, res) => {
 
     return Responder.success(res, {
       ...agent,
+      deliverables: filterOutSystemDeliverables(agent.deliverables),
       webhook_url: vistaraService.getWebhookUrl()
     });
   } catch (error) {
@@ -407,6 +497,9 @@ const createAgent = async (req, res) => {
 
     let targetAgentId = (customId || agent_id) ? (customId || agent_id).trim() : null;
 
+    // Ensure system deliverables (Callback Date Time) are always present
+    const finalDeliverables = ensureSystemDeliverables(parsedDeliverables || []);
+
     // Synchronize / Create at Vistara AI Voice Provider
     try {
       if (!targetAgentId) {
@@ -418,7 +511,7 @@ const createAgent = async (req, res) => {
           language: language || 'Hindi',
           voice: voice || 'meera',
           calling_method: calling_method || 'traditional',
-          deliverables: parsedDeliverables || [],
+          deliverables: formatDeliverablesForProvider(finalDeliverables),
           status: 'active',
           webhook_url: vistaraService.getWebhookUrl()
         });
@@ -433,7 +526,7 @@ const createAgent = async (req, res) => {
           ...(voice ? { voice } : {}),
           ...(language ? { language } : {}),
           ...(calling_method ? { calling_method } : {}),
-          ...(parsedDeliverables ? { deliverables: parsedDeliverables } : {}),
+          deliverables: formatDeliverablesForProvider(finalDeliverables),
           status: 'active',
           webhook_url: vistaraService.getWebhookUrl()
         }).catch(err => console.warn(`[Agent Controller] Provider sync notice for ${targetAgentId}:`, err.message));
@@ -461,11 +554,14 @@ const createAgent = async (req, res) => {
             language: language !== undefined ? language : existing.language,
             voice: voice !== undefined ? voice : existing.voice,
             calling_method: calling_method !== undefined ? calling_method : existing.calling_method,
-            deliverables: parsedDeliverables !== undefined ? parsedDeliverables : existing.deliverables,
+            deliverables: finalDeliverables,
             is_deleted: false
           }
         });
-        return Responder.success(res, reactivated);
+        return Responder.success(res, {
+          ...reactivated,
+          deliverables: filterOutSystemDeliverables(reactivated.deliverables)
+        });
       }
       return Responder.badRequest(res, `An agent with name '${agent_name}' already exists.`);
     }
@@ -485,11 +581,14 @@ const createAgent = async (req, res) => {
         language: language || 'Hindi',
         voice: voice || 'meera',
         calling_method: calling_method || 'traditional',
-        deliverables: parsedDeliverables !== undefined ? parsedDeliverables : undefined
+        deliverables: finalDeliverables
       }
     });
 
-    return Responder.created(res, agent);
+    return Responder.created(res, {
+      ...agent,
+      deliverables: filterOutSystemDeliverables(agent.deliverables)
+    });
   } catch (error) {
     console.error('Error creating call agent:', error.message);
     return Responder.error(res, 'Failed to deploy call agent.');
@@ -596,6 +695,9 @@ const updateAgent = async (req, res) => {
       }
     }
 
+    const targetDeliverables = parsedDeliverables !== undefined ? parsedDeliverables : (existing.deliverables || []);
+    const finalDeliverables = ensureSystemDeliverables(targetDeliverables);
+
     const updateData = {
       agent_name: agent_name.trim(),
       description: description !== undefined ? (description ? description.trim() : null) : undefined,
@@ -608,7 +710,7 @@ const updateAgent = async (req, res) => {
       language: language !== undefined ? language : undefined,
       voice: voice !== undefined ? voice : undefined,
       calling_method: calling_method !== undefined ? calling_method : undefined,
-      deliverables: parsedDeliverables !== undefined ? parsedDeliverables : undefined
+      deliverables: finalDeliverables
     };
 
     if (req.user.role === 'SUPERADMIN') {
@@ -644,9 +746,7 @@ const updateAgent = async (req, res) => {
       if (updated.voice) vistaraUpdateFields.voice = updated.voice;
       if (updated.language) vistaraUpdateFields.language = updated.language;
       if (updated.calling_method) vistaraUpdateFields.calling_method = updated.calling_method;
-      if (updated.deliverables && Array.isArray(updated.deliverables)) {
-        vistaraUpdateFields.deliverables = updated.deliverables;
-      }
+      vistaraUpdateFields.deliverables = formatDeliverablesForProvider(updated.deliverables);
 
       await vistaraService.updateAgent(id, vistaraUpdateFields);
       console.log(`[Agent Controller] Successfully synced update to Vistara AI agent ${id}`);
@@ -654,7 +754,10 @@ const updateAgent = async (req, res) => {
       console.error(`[Agent Controller] Failed to update agent at Vistara AI provider:`, vistaraErr.message);
     }
 
-    return Responder.success(res, updated);
+    return Responder.success(res, {
+      ...updated,
+      deliverables: filterOutSystemDeliverables(updated.deliverables)
+    });
   } catch (error) {
     console.error('Error updating call agent:', error.message);
     return Responder.error(res, 'Failed to update call agent details.');

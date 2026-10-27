@@ -188,6 +188,12 @@ export default function AgentFormPage() {
               } catch (e) {}
             }
           }
+          // Filter out hidden backend system deliverables
+          parsedDeliverables = parsedDeliverables.filter(d => {
+            if (d && d.is_system) return false;
+            const q = String(d?.question || d?.key || '').trim().toLowerCase();
+            return q !== 'callback date time' && q !== 'callback_date_time';
+          });
 
           // If agent has goal_key, ensure the corresponding deliverable has isGoal active
           if (agent.goal_key && parsedDeliverables.length > 0) {
@@ -259,6 +265,11 @@ export default function AgentFormPage() {
           } catch (e) {}
         }
       }
+      parsedDeliverables = parsedDeliverables.filter(d => {
+        if (d && d.is_system) return false;
+        const q = String(d?.question || d?.key || '').trim().toLowerCase();
+        return q !== 'callback date time' && q !== 'callback_date_time';
+      });
 
       setAgentForm({
         id: '',
