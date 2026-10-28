@@ -778,23 +778,15 @@ async function processWebhookJob(jobData, jobId = null) {
 
             if (isCallConnected) {
               if (isScheduledCallback) {
-                await prisma.$transaction([
-                  prisma.contact.update({
-                    where: { id: contact.id },
-                    data: {
-                      status: 'CALLBACK_SCHEDULED',
-                      is_called: false,
-                      next_attempt_at: nextCallbackAttempt,
-                      additional_context: contactContextUpdate
-                    }
-                  }),
-                  prisma.campaign.update({
-                    where: { id: campaign.id },
-                    data: {
-                      calls_connected: { increment: 1 }
-                    }
-                  })
-                ]);
+                await prisma.contact.update({
+                  where: { id: contact.id },
+                  data: {
+                    status: 'CALLBACK_SCHEDULED',
+                    is_called: false,
+                    next_attempt_at: nextCallbackAttempt,
+                    additional_context: contactContextUpdate
+                  }
+                });
                 console.log(`[Webhook Worker] Contact ${contact.id} successfully marked as CALLBACK_SCHEDULED for ${nextCallbackAttempt.toISOString()}.`);
               } else {
                 await prisma.$transaction([

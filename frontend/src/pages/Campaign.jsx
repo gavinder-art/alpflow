@@ -1312,11 +1312,15 @@ function Campaign() {
                         <td>
                           {(() => {
                             const total = item.total_contacts || 0;
-                            const processed = item.processed_contacts !== undefined
+                            const pendingCallbacks = item.pending_callbacks || 0;
+                            let processed = item.processed_contacts !== undefined
                               ? item.processed_contacts
                               : (item.status === 'Completed'
                                   ? total
                                   : Math.min(total, Math.max(0, (item.connected || 0) + (item.calls_not_connected || 0))));
+                            if (item.status !== 'Completed' && pendingCallbacks > 0) {
+                              processed = Math.min(processed, Math.max(0, total - pendingCallbacks));
+                            }
                             const progressPercent = total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0;
 
                             return (

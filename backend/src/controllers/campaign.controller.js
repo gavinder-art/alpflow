@@ -235,6 +235,16 @@ const getCampaigns = async (req, res) => {
                 name: true,
                 email: true
               }
+            },
+            _count: {
+              select: {
+                contacts: {
+                  where: {
+                    status: 'CALLBACK_SCHEDULED',
+                    is_deleted: false
+                  }
+                }
+              }
             }
           },
           orderBy: {
@@ -255,6 +265,7 @@ const getCampaigns = async (req, res) => {
             data: { status: CAMPAIGN_STATUS.RUNNING }
           }).catch(() => { });
         }
+        const pendingCallbacks = c._count?.contacts || 0;
         const totalContacts = c.total_contacts || 0;
         let callsMade = c.calls_made || 0;
         let connected = c.calls_connected || 0;
@@ -264,11 +275,25 @@ const getCampaigns = async (req, res) => {
           connected = Math.min(connected, totalContacts);
         }
 
+        // If connected was incremented during scheduled callbacks, adjust connected count
+        if (pendingCallbacks > 0 && (connected + (c.calls_not_connected || 0)) > (totalContacts - pendingCallbacks)) {
+          connected = Math.max(0, totalContacts - pendingCallbacks - (c.calls_not_connected || 0));
+        }
+
         let processedContacts = (connected || 0) + (c.calls_not_connected || 0);
-        if (currentStatus === CAMPAIGN_STATUS.COMPLETED && totalContacts > 0) {
+
+        // Deduct pending callbacks so a running campaign with active callbacks never shows premature 100% completion
+        if (pendingCallbacks > 0) {
+          processedContacts = Math.min(processedContacts, Math.max(0, totalContacts - pendingCallbacks));
+        }
+
+        if (currentStatus === CAMPAIGN_STATUS.COMPLETED && totalContacts > 0 && pendingCallbacks === 0) {
           processedContacts = totalContacts;
         } else {
           processedContacts = Math.min(totalContacts, Math.max(0, processedContacts));
+          if (pendingCallbacks > 0 && processedContacts >= totalContacts) {
+            processedContacts = Math.max(0, totalContacts - pendingCallbacks);
+          }
         }
 
         const successRate = totalContacts > 0 ? Math.min(100, Math.round((connected / totalContacts) * 100)) : 0;
@@ -279,6 +304,7 @@ const getCampaigns = async (req, res) => {
           total_contacts: totalContacts,
           calls_made: callsMade,
           processed_contacts: processedContacts,
+          pending_callbacks: pendingCallbacks,
           connected: connected,
           success_rate: successRate
         };
@@ -322,6 +348,16 @@ const getCampaigns = async (req, res) => {
               name: true,
               email: true
             }
+          },
+          _count: {
+            select: {
+              contacts: {
+                where: {
+                  status: 'CALLBACK_SCHEDULED',
+                  is_deleted: false
+                }
+              }
+            }
           }
         },
         orderBy: {
@@ -338,6 +374,7 @@ const getCampaigns = async (req, res) => {
             data: { status: CAMPAIGN_STATUS.RUNNING }
           }).catch(() => { });
         }
+        const pendingCallbacks = c._count?.contacts || 0;
         const totalContacts = c.total_contacts || 0;
         let callsMade = c.calls_made || 0;
         let connected = c.calls_connected || 0;
@@ -347,11 +384,25 @@ const getCampaigns = async (req, res) => {
           connected = Math.min(connected, totalContacts);
         }
 
+        // If connected was incremented during scheduled callbacks, adjust connected count
+        if (pendingCallbacks > 0 && (connected + (c.calls_not_connected || 0)) > (totalContacts - pendingCallbacks)) {
+          connected = Math.max(0, totalContacts - pendingCallbacks - (c.calls_not_connected || 0));
+        }
+
         let processedContacts = (connected || 0) + (c.calls_not_connected || 0);
-        if (currentStatus === CAMPAIGN_STATUS.COMPLETED && totalContacts > 0) {
+
+        // Deduct pending callbacks so a running campaign with active callbacks never shows premature 100% completion
+        if (pendingCallbacks > 0) {
+          processedContacts = Math.min(processedContacts, Math.max(0, totalContacts - pendingCallbacks));
+        }
+
+        if (currentStatus === CAMPAIGN_STATUS.COMPLETED && totalContacts > 0 && pendingCallbacks === 0) {
           processedContacts = totalContacts;
         } else {
           processedContacts = Math.min(totalContacts, Math.max(0, processedContacts));
+          if (pendingCallbacks > 0 && processedContacts >= totalContacts) {
+            processedContacts = Math.max(0, totalContacts - pendingCallbacks);
+          }
         }
 
         const successRate = totalContacts > 0 ? Math.min(100, Math.round((connected / totalContacts) * 100)) : 0;
@@ -362,6 +413,7 @@ const getCampaigns = async (req, res) => {
           total_contacts: totalContacts,
           calls_made: callsMade,
           processed_contacts: processedContacts,
+          pending_callbacks: pendingCallbacks,
           connected: connected,
           success_rate: successRate
         };
