@@ -1,4 +1,4 @@
-name: Deploy to AWS EC2
+name: Deploy Alpflow to AWS EC2
 
 on:
   push:
@@ -7,13 +7,10 @@ on:
 
 jobs:
   deploy:
-    name: Deploy Application
+    name: Deploy Alpflow Application
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
       - name: Deploy to EC2
         uses: appleboy/ssh-action@v1.0.3
         with:
@@ -21,15 +18,20 @@ jobs:
           username: ${{ secrets.EC2_USERNAME }}
           key: ${{ secrets.EC2_SSH_KEY }}
           port: 22
+          command_timeout: 15m
           script: |
             echo "========================================="
-            echo "🚀 Starting Production Deployment (AUTOMATIC)"
+            echo "🚀 Starting Alpflow Production Deployment"
             echo "========================================="
-            cd /home/ubuntu/codebase/alpever-A-New
+            cd /home/ubuntu/codebase/alpflow
+            if [ "$(pwd)" != "/home/ubuntu/codebase/alpflow" ]; then
+              echo "❌ SAFETY ERROR: Not in /home/ubuntu/codebase/alpflow directory! Aborting."
+              exit 1
+            fi
             echo "📥 Fetching latest code from origin/main..."
             git fetch origin main
-            echo "🧹 Resetting local changes in production repository..."
+            echo "🧹 Resetting local changes in Alpflow repository..."
             git checkout -f main
             git reset --hard origin/main
-            echo "Starting Alpever deployment..."
-            bash ./deploy.sh all
+            echo "🚀 Starting Alpflow deployment script..."
+            bash ./deploy.sh
