@@ -22,6 +22,7 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { AGENT_USE_CASES, AGENT_OEMS } from '../config/constants';
 
 const VOICE_OPTIONS = [
   { id: 'meera', name: 'Meera', description: 'Female Hindi · Natural & Warm', gender: 'Female' },
@@ -79,6 +80,14 @@ export default function AgentFormPage() {
   const [goalValueDropdownOpen, setGoalValueDropdownOpen] = useState(false);
   const goalValueDropdownRef = useRef(null);
 
+  const [oemDropdownOpen, setOemDropdownOpen] = useState(false);
+  const [oemSearchQuery, setOemSearchQuery] = useState('');
+  const oemDropdownRef = useRef(null);
+
+  const [useCaseDropdownOpen, setUseCaseDropdownOpen] = useState(false);
+  const [useCaseSearchQuery, setUseCaseSearchQuery] = useState('');
+  const useCaseDropdownRef = useRef(null);
+
   // Toast feedback
   const [toast, setToast] = useState({ message: '', type: '' });
   const showToast = (message, type = 'success') => {
@@ -101,7 +110,9 @@ export default function AgentFormPage() {
     voice: 'meera',
     calling_method: 'traditional',
     deliverables: [],
-    webhook_url: ''
+    webhook_url: '',
+    oem: '',
+    use_case: ''
   });
 
   // Test Call state
@@ -141,6 +152,12 @@ export default function AgentFormPage() {
       }
       if (goalValueDropdownRef.current && !goalValueDropdownRef.current.contains(e.target)) {
         setGoalValueDropdownOpen(false);
+      }
+      if (oemDropdownRef.current && !oemDropdownRef.current.contains(e.target)) {
+        setOemDropdownOpen(false);
+      }
+      if (useCaseDropdownRef.current && !useCaseDropdownRef.current.contains(e.target)) {
+        setUseCaseDropdownOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -231,7 +248,9 @@ export default function AgentFormPage() {
             voice: agent.voice || 'meera',
             calling_method: agent.calling_method || 'traditional',
             deliverables: parsedDeliverables,
-            webhook_url: agent.webhook_url || ''
+            webhook_url: agent.webhook_url || '',
+            oem: agent.oem || '',
+            use_case: agent.use_case || ''
           });
         } catch (err) {
           console.error('Failed to load agent:', err);
@@ -296,7 +315,9 @@ export default function AgentFormPage() {
         language: agent.language || 'Hindi',
         voice: agent.voice || 'meera',
         calling_method: agent.calling_method || 'traditional',
-        deliverables: parsedDeliverables
+        deliverables: parsedDeliverables,
+        oem: agent.oem || '',
+        use_case: agent.use_case || ''
       });
     }
   }, [id, isEditMode, location.state, navigate]);
@@ -650,6 +671,18 @@ export default function AgentFormPage() {
       return;
     }
 
+    if (!agentForm.oem || !agentForm.oem.trim()) {
+      showToast('OEM (Manufacturer) is required.', 'danger');
+      setActiveTab('settings');
+      return;
+    }
+
+    if (!agentForm.use_case || !agentForm.use_case.trim()) {
+      showToast('Use Case is required.', 'danger');
+      setActiveTab('settings');
+      return;
+    }
+
     if (agentForm.system_instruction && agentForm.system_instruction.length > 45000) {
       showToast('System instruction cannot exceed 45,000 characters.', 'danger');
       setActiveTab('prompt');
@@ -849,7 +882,21 @@ export default function AgentFormPage() {
               <button
                 type="button"
                 className={`btn btn-sm d-flex align-items-center gap-2 ${activeTab === 'prompt' ? 'btn-primary' : 'btn-light'}`}
-                onClick={() => setActiveTab('prompt')}
+                onClick={() => {
+                  if (!agentForm.agent_name.trim()) {
+                    showToast('Agent display name is required.', 'danger');
+                    return;
+                  }
+                  if (!agentForm.oem || !agentForm.oem.trim()) {
+                    showToast('OEM (Manufacturer) is required.', 'danger');
+                    return;
+                  }
+                  if (!agentForm.use_case || !agentForm.use_case.trim()) {
+                    showToast('Use Case is required.', 'danger');
+                    return;
+                  }
+                  setActiveTab('prompt');
+                }}
                 style={{ borderRadius: '8px', fontWeight: 700, fontSize: '0.85rem', padding: '8px 16px' }}
               >
                 <FileText size={15} />
@@ -858,7 +905,21 @@ export default function AgentFormPage() {
               <button
                 type="button"
                 className={`btn btn-sm d-flex align-items-center gap-2 ${activeTab === 'parameters' ? 'btn-primary' : 'btn-light'}`}
-                onClick={() => setActiveTab('parameters')}
+                onClick={() => {
+                  if (!agentForm.agent_name.trim()) {
+                    showToast('Agent display name is required.', 'danger');
+                    return;
+                  }
+                  if (!agentForm.oem || !agentForm.oem.trim()) {
+                    showToast('OEM (Manufacturer) is required.', 'danger');
+                    return;
+                  }
+                  if (!agentForm.use_case || !agentForm.use_case.trim()) {
+                    showToast('Use Case is required.', 'danger');
+                    return;
+                  }
+                  setActiveTab('parameters');
+                }}
                 style={{ borderRadius: '8px', fontWeight: 700, fontSize: '0.85rem', padding: '8px 16px' }}
               >
                 <Layers size={15} />
@@ -901,6 +962,212 @@ export default function AgentFormPage() {
                       placeholder="e.g. Outbound retention agent for lapsed Tata Motors customers booking service appointments."
                       style={{ borderRadius: '10px', fontSize: '0.9rem', padding: '10px 14px' }}
                     />
+                  </div>
+
+                  {/* OEM Dropdown */}
+                  <div className="col-md-6 position-relative" ref={oemDropdownRef}>
+                    <label className="form-label small text-dark d-flex align-items-center gap-1.5" style={{ fontWeight: 700 }}>
+                      <Target size={16} className="text-primary" />
+                      OEM (Manufacturer) <span className="text-danger">*</span>
+                    </label>
+                    <div
+                      className="form-select text-start d-flex justify-content-between align-items-center"
+                      onClick={() => {
+                        setOemDropdownOpen(!oemDropdownOpen);
+                        setUseCaseDropdownOpen(false);
+                        setVoiceDropdownOpen(false);
+                        setLangDropdownOpen(false);
+                        setUserDropdownOpen(false);
+                        setOemSearchQuery('');
+                      }}
+                      style={{
+                        borderRadius: '10px',
+                        fontSize: '0.9rem',
+                        cursor: 'pointer',
+                        backgroundColor: '#fff',
+                        minHeight: '44px',
+                        padding: '9px 14px'
+                      }}
+                    >
+                      <span className={agentForm.oem ? "text-dark font-weight-medium" : "text-muted"}>
+                        {agentForm.oem || 'Select OEM'}
+                      </span>
+                      <span
+                        className="dropdown-caret"
+                        style={{
+                          borderTop: '5px solid #6c757d',
+                          borderRight: '4px solid transparent',
+                          borderLeft: '4px solid transparent',
+                          display: 'inline-block',
+                          width: 0,
+                          height: 0,
+                          transform: oemDropdownOpen ? 'rotate(180deg)' : 'none',
+                          transition: 'transform 0.15s ease'
+                        }}
+                      />
+                    </div>
+
+                    {oemDropdownOpen && (
+                      <div
+                        className="card border shadow-sm mt-1 p-2 position-absolute w-100"
+                        style={{
+                          zIndex: 1045,
+                          borderRadius: '10px',
+                          maxHeight: '260px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          top: '100%',
+                          left: 0,
+                          boxShadow: '0 8px 24px rgba(0,0,0,0.1)',
+                          backgroundColor: '#fff'
+                        }}
+                      >
+                        <div className="mb-2">
+                          <input
+                            type="text"
+                            className="form-control form-control-sm"
+                            placeholder="Search OEM..."
+                            value={oemSearchQuery}
+                            onChange={(e) => setOemSearchQuery(e.target.value)}
+                            autoFocus
+                            style={{ borderRadius: '8px', fontSize: '0.85rem' }}
+                            onClick={(e) => e.stopPropagation()}
+                          />
+                        </div>
+                        <div style={{ overflowY: 'auto', flex: 1, maxHeight: '190px' }}>
+                          {AGENT_OEMS
+                            .filter(o => o.toLowerCase().includes(oemSearchQuery.toLowerCase()))
+                            .map(oemName => {
+                              const isSelected = agentForm.oem === oemName;
+                              return (
+                                <div
+                                  key={oemName}
+                                  className="dropdown-item py-2 px-3 rounded-1 d-flex justify-content-between align-items-center text-dark"
+                                  onClick={() => {
+                                    setAgentForm({ ...agentForm, oem: oemName });
+                                    setOemDropdownOpen(false);
+                                  }}
+                                  style={{
+                                    cursor: 'pointer',
+                                    fontSize: '0.86rem',
+                                    background: isSelected ? '#f1f5f9' : 'transparent',
+                                    fontWeight: isSelected ? 600 : 400
+                                  }}
+                                >
+                                  <span>{oemName}</span>
+                                  {isSelected && <CheckCircle2 size={15} className="text-dark opacity-75 ms-2 flex-shrink-0" />}
+                                </div>
+                              );
+                            })}
+                          {AGENT_OEMS.filter(o => o.toLowerCase().includes(oemSearchQuery.toLowerCase())).length === 0 && (
+                            <div className="text-muted small text-center py-2">No matching OEM found</div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Use Case Dropdown */}
+                  <div className="col-md-6 position-relative" ref={useCaseDropdownRef}>
+                    <label className="form-label small text-dark d-flex align-items-center gap-1.5" style={{ fontWeight: 700 }}>
+                      <Layers size={16} className="text-primary" />
+                      Use Case <span className="text-danger">*</span>
+                    </label>
+                    <div
+                      className="form-select text-start d-flex justify-content-between align-items-center"
+                      onClick={() => {
+                        setUseCaseDropdownOpen(!useCaseDropdownOpen);
+                        setOemDropdownOpen(false);
+                        setVoiceDropdownOpen(false);
+                        setLangDropdownOpen(false);
+                        setUserDropdownOpen(false);
+                        setUseCaseSearchQuery('');
+                      }}
+                      style={{
+                        borderRadius: '10px',
+                        fontSize: '0.9rem',
+                        cursor: 'pointer',
+                        backgroundColor: '#fff',
+                        minHeight: '44px',
+                        padding: '9px 14px'
+                      }}
+                    >
+                      <span className={agentForm.use_case ? "text-dark font-weight-medium" : "text-muted"}>
+                        {agentForm.use_case || 'Select Use Case'}
+                      </span>
+                      <span
+                        className="dropdown-caret"
+                        style={{
+                          borderTop: '5px solid #6c757d',
+                          borderRight: '4px solid transparent',
+                          borderLeft: '4px solid transparent',
+                          display: 'inline-block',
+                          width: 0,
+                          height: 0,
+                          transform: useCaseDropdownOpen ? 'rotate(180deg)' : 'none',
+                          transition: 'transform 0.15s ease'
+                        }}
+                      />
+                    </div>
+
+                    {useCaseDropdownOpen && (
+                      <div
+                        className="card border shadow-sm mt-1 p-2 position-absolute w-100"
+                        style={{
+                          zIndex: 1045,
+                          borderRadius: '10px',
+                          maxHeight: '260px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          top: '100%',
+                          left: 0,
+                          boxShadow: '0 8px 24px rgba(0,0,0,0.1)',
+                          backgroundColor: '#fff'
+                        }}
+                      >
+                        <div className="mb-2">
+                          <input
+                            type="text"
+                            className="form-control form-control-sm"
+                            placeholder="Search use case..."
+                            value={useCaseSearchQuery}
+                            onChange={(e) => setUseCaseSearchQuery(e.target.value)}
+                            autoFocus
+                            style={{ borderRadius: '8px', fontSize: '0.85rem' }}
+                            onClick={(e) => e.stopPropagation()}
+                          />
+                        </div>
+                        <div style={{ overflowY: 'auto', flex: 1, maxHeight: '190px' }}>
+                          {AGENT_USE_CASES
+                            .filter(u => u.toLowerCase().includes(useCaseSearchQuery.toLowerCase()))
+                            .map(ucName => {
+                              const isSelected = agentForm.use_case === ucName;
+                              return (
+                                <div
+                                  key={ucName}
+                                  className="dropdown-item py-2 px-3 rounded-1 d-flex justify-content-between align-items-center text-dark"
+                                  onClick={() => {
+                                    setAgentForm({ ...agentForm, use_case: ucName });
+                                    setUseCaseDropdownOpen(false);
+                                  }}
+                                  style={{
+                                    cursor: 'pointer',
+                                    fontSize: '0.86rem',
+                                    background: isSelected ? '#f1f5f9' : 'transparent',
+                                    fontWeight: isSelected ? 600 : 400
+                                  }}
+                                >
+                                  <span>{ucName}</span>
+                                  {isSelected && <CheckCircle2 size={15} className="text-dark opacity-75 ms-2 flex-shrink-0" />}
+                                </div>
+                              );
+                            })}
+                          {AGENT_USE_CASES.filter(u => u.toLowerCase().includes(useCaseSearchQuery.toLowerCase())).length === 0 && (
+                            <div className="text-muted small text-center py-2">No matching use case found</div>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div className="col-md-6 position-relative" ref={voiceDropdownRef}>
@@ -1742,6 +2009,14 @@ export default function AgentFormPage() {
                     onClick={() => {
                       if (!agentForm.agent_name.trim()) {
                         showToast('Agent display name is required.', 'danger');
+                        return;
+                      }
+                      if (!agentForm.oem || !agentForm.oem.trim()) {
+                        showToast('OEM (Manufacturer) is required.', 'danger');
+                        return;
+                      }
+                      if (!agentForm.use_case || !agentForm.use_case.trim()) {
+                        showToast('Use Case is required.', 'danger');
                         return;
                       }
                       setActiveTab('prompt');

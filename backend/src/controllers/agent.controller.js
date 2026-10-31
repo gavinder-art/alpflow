@@ -165,7 +165,7 @@ function formatDeliverablesForProvider(deliverables) {
 // GET /api/agent - List all active call agents (supports optional pagination and server-side filtering)
 const getAgents = async (req, res) => {
   try {
-    const { page, limit, agentName, mappedUser, dateField, dateFrom, dateTo } = req.query;
+    const { page, limit, agentName, mappedUser, dateField, dateFrom, dateTo, oem, use_case, useCase } = req.query;
 
     const whereClause = {
       is_deleted: false
@@ -185,6 +185,22 @@ const getAgents = async (req, res) => {
     if (agentName && agentName.trim()) {
       whereClause.agent_name = {
         contains: agentName.trim(),
+        mode: 'insensitive'
+      };
+    }
+
+    const selectedOem = oem;
+    if (selectedOem && selectedOem.trim() && selectedOem.trim() !== 'All') {
+      whereClause.oem = {
+        equals: selectedOem.trim(),
+        mode: 'insensitive'
+      };
+    }
+
+    const selectedUseCase = use_case || useCase;
+    if (selectedUseCase && selectedUseCase.trim() && selectedUseCase.trim() !== 'All') {
+      whereClause.use_case = {
+        equals: selectedUseCase.trim(),
         mode: 'insensitive'
       };
     }
@@ -429,12 +445,21 @@ const createAgent = async (req, res) => {
       language,
       voice,
       calling_method,
-      deliverables
+      deliverables,
+      oem,
+      use_case
     } = req.body;
 
     const validationError = validateCallAgentInput(agent_name);
     if (validationError) {
       return Responder.badRequest(res, validationError);
+    }
+
+    if (!oem || typeof oem !== 'string' || !oem.trim()) {
+      return Responder.badRequest(res, 'OEM is required.');
+    }
+    if (!use_case || typeof use_case !== 'string' || !use_case.trim()) {
+      return Responder.badRequest(res, 'Use Case is required.');
     }
 
     if (system_instruction && typeof system_instruction === 'string' && system_instruction.length > 45000) {
@@ -555,6 +580,8 @@ const createAgent = async (req, res) => {
             voice: voice !== undefined ? voice : existing.voice,
             calling_method: calling_method !== undefined ? calling_method : existing.calling_method,
             deliverables: finalDeliverables,
+            oem: oem !== undefined ? (oem ? oem.trim() : null) : undefined,
+            use_case: use_case !== undefined ? (use_case ? use_case.trim() : null) : undefined,
             is_deleted: false
           }
         });
@@ -581,7 +608,9 @@ const createAgent = async (req, res) => {
         language: language || 'Hindi',
         voice: voice || 'meera',
         calling_method: calling_method || 'traditional',
-        deliverables: finalDeliverables
+        deliverables: finalDeliverables,
+        oem: oem ? oem.trim() : null,
+        use_case: use_case ? use_case.trim() : null
       }
     });
 
@@ -611,12 +640,21 @@ const updateAgent = async (req, res) => {
       language,
       voice,
       calling_method,
-      deliverables
+      deliverables,
+      oem,
+      use_case
     } = req.body;
 
     const validationError = validateCallAgentInput(agent_name);
     if (validationError) {
       return Responder.badRequest(res, validationError);
+    }
+
+    if (!oem || typeof oem !== 'string' || !oem.trim()) {
+      return Responder.badRequest(res, 'OEM is required.');
+    }
+    if (!use_case || typeof use_case !== 'string' || !use_case.trim()) {
+      return Responder.badRequest(res, 'Use Case is required.');
     }
 
     if (system_instruction && typeof system_instruction === 'string' && system_instruction.length > 45000) {
@@ -710,7 +748,9 @@ const updateAgent = async (req, res) => {
       language: language !== undefined ? language : undefined,
       voice: voice !== undefined ? voice : undefined,
       calling_method: calling_method !== undefined ? calling_method : undefined,
-      deliverables: finalDeliverables
+      deliverables: finalDeliverables,
+      oem: oem !== undefined ? (oem ? oem.trim() : null) : undefined,
+      use_case: use_case !== undefined ? (use_case ? use_case.trim() : null) : undefined
     };
 
     if (req.user.role === 'SUPERADMIN') {

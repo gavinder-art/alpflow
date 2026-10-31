@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { Modal, Spinner, Alert, OverlayTrigger, Popover } from 'react-bootstrap';
 import * as XLSX from 'xlsx';
-import { CAMPAIGN_STATUS } from '../config/constants';
+import { CAMPAIGN_STATUS, AGENT_USE_CASES, AGENT_OEMS } from '../config/constants';
 import { formatExcelDate } from '../utils/date';
 import Pagination from '../components/Pagination';
 import SearchableDropdown from '../components/SearchableDropdown';
@@ -146,6 +146,21 @@ function Campaign() {
 
   const [campaignPage, setCampaignPage] = useState(1);
   const [campaignItemsPerPage, setCampaignItemsPerPage] = useState(10);
+
+  const [modalAgentOemFilter, setModalAgentOemFilter] = useState('All');
+  const [modalAgentUseCaseFilter, setModalAgentUseCaseFilter] = useState('All');
+
+  const modalFilteredAgents = useMemo(() => {
+    return agents.filter(a => {
+      if (modalAgentOemFilter !== 'All' && (a.oem || '').toLowerCase() !== modalAgentOemFilter.toLowerCase()) {
+        return false;
+      }
+      if (modalAgentUseCaseFilter !== 'All' && (a.use_case || '').toLowerCase() !== modalAgentUseCaseFilter.toLowerCase()) {
+        return false;
+      }
+      return true;
+    });
+  }, [agents, modalAgentOemFilter, modalAgentUseCaseFilter]);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
@@ -1044,7 +1059,10 @@ function Campaign() {
                 onChange={(val) => { setSelectedAgentFilter(val); setCampaignPage(1); }}
                 options={[
                   { id: 'All', name: 'All Agents' },
-                  ...(Array.isArray(agents) ? agents.map(a => ({ id: a.id, name: a.agent_name })) : [])
+                  ...(Array.isArray(agents) ? agents.map(a => ({
+                    id: a.id,
+                    name: `${a.agent_name}${a.oem || a.use_case ? ` (${[a.oem, a.use_case].filter(Boolean).join(' · ')})` : ''}`
+                  })) : [])
                 ]}
                 placeholder="Search agents..."
               />
@@ -1532,15 +1550,68 @@ function Campaign() {
 
                 {!workflowEnabled ? (
                   <div className="mb-3">
-                    <label htmlFor="campaign-agent-select" className="form-label small text-secondary" style={{ fontWeight: 700 }}>Assign Call Agent <span className="text-danger">*</span></label>
-                    <CustomDropdown
+                    {/* OEM and Use Case Filters to easily find agents */}
+                    <div className="row g-2 mb-2">
+                      <div className="col-md-6">
+                        <label className="form-label small text-secondary mb-1" style={{ fontWeight: 700, fontSize: '0.72rem' }}>
+                          Filter by OEM
+                        </label>
+                        <SearchableDropdown
+                          value={modalAgentOemFilter}
+                          onChange={(val) => setModalAgentOemFilter(val)}
+                          options={[
+                            { id: 'All', name: 'All OEMs' },
+                            ...AGENT_OEMS.map(o => ({ id: o, name: o }))
+                          ]}
+                          placeholder="Search OEM..."
+                        />
+                      </div>
+                      <div className="col-md-6">
+                        <label className="form-label small text-secondary mb-1" style={{ fontWeight: 700, fontSize: '0.72rem' }}>
+                          Filter by Use Case
+                        </label>
+                        <SearchableDropdown
+                          value={modalAgentUseCaseFilter}
+                          onChange={(val) => setModalAgentUseCaseFilter(val)}
+                          options={[
+                            { id: 'All', name: 'All Use Cases' },
+                            ...AGENT_USE_CASES.map(u => ({ id: u, name: u }))
+                          ]}
+                          placeholder="Search Use Case..."
+                        />
+                      </div>
+                    </div>
+
+                    <div className="d-flex justify-content-between align-items-center mb-1">
+                      <label htmlFor="campaign-agent-select" className="form-label small text-secondary mb-0" style={{ fontWeight: 700 }}>
+                        Assign Call Agent <span className="text-danger">*</span>
+                      </label>
+                      {(modalAgentOemFilter !== 'All' || modalAgentUseCaseFilter !== 'All') && (
+                        <button
+                          type="button"
+                          className="btn btn-link p-0 text-decoration-none text-muted"
+                          style={{ fontSize: '0.72rem' }}
+                          onClick={() => {
+                            setModalAgentOemFilter('All');
+                            setModalAgentUseCaseFilter('All');
+                          }}
+                        >
+                          Clear Filters ({modalFilteredAgents.length} agents)
+                        </button>
+                      )}
+                    </div>
+                    <SearchableDropdown
                       id="campaign-agent-select"
                       options={[
                         { id: '', name: '-- Choose Agent Profile --' },
-                        ...agents.map(a => ({ id: a.id, name: a.agent_name }))
+                        ...modalFilteredAgents.map(a => ({
+                          id: a.id,
+                          name: `${a.agent_name}${a.oem || a.use_case ? ` (${[a.oem, a.use_case].filter(Boolean).join(' · ')})` : ''}`
+                        }))
                       ]}
                       value={agentId}
                       onChange={(val) => setAgentId(val)}
+                      placeholder="Search agent by name, OEM, or use case..."
                     />
                   </div>
                 ) : (

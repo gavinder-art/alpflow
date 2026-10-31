@@ -110,6 +110,8 @@ model CallAgent {
   voice              String?       @default("meera")
   calling_method     String?       @default("traditional")
   deliverables       Json?         @default("[]")
+  oem                String?
+  use_case           String?
   created_at         DateTime      @default(now())
   updated_at         DateTime      @default(now()) @updatedAt
   is_deleted         Boolean       @default(false)

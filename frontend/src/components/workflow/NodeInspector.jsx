@@ -225,7 +225,7 @@ export function NodeInspector({ selectedNode, agents = [], onUpdateNodeData, onD
                 <option value="">-- Select Call Agent --</option>
                 {agents.map(a => (
                   <option key={a.id} value={a.id}>
-                    {a.agent_name}
+                    {a.agent_name}{a.oem || a.use_case ? ` (${[a.oem, a.use_case].filter(Boolean).join(' · ')})` : ''}
                   </option>
                 ))}
               </select>

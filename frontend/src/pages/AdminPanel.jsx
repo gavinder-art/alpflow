@@ -5,6 +5,8 @@ import axios from 'axios';
 import { Line, Bar, Doughnut } from 'react-chartjs-2';
 import CustomDropdown from '../components/CustomDropdown';
 import Pagination from '../components/Pagination';
+import SearchableDropdown from '../components/SearchableDropdown';
+import { AGENT_USE_CASES, AGENT_OEMS } from '../config/constants';
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -182,6 +184,8 @@ function AdminPanel({ tab }) {
   // Agent Table Filter & Pagination State (Super Administrator / ORG Admin - Telephony Agents tab)
   const [agentNameFilter, setAgentNameFilter] = useState('');
   const [agentMappedUserFilter, setAgentMappedUserFilter] = useState('');
+  const [agentOemFilter, setAgentOemFilter] = useState('All');
+  const [agentUseCaseFilter, setAgentUseCaseFilter] = useState('All');
   const [agentPage, setAgentPage] = useState(1);
   const [agentLimit, setAgentLimit] = useState(10);
   const [totalAgentsCount, setTotalAgentsCount] = useState(0);
@@ -245,12 +249,16 @@ function AdminPanel({ tab }) {
       const params = { page, limit };
       const name = overrideFilters && overrideFilters.agentName !== undefined ? overrideFilters.agentName : agentNameFilter;
       const mapped = overrideFilters && overrideFilters.mappedUser !== undefined ? overrideFilters.mappedUser : agentMappedUserFilter;
+      const oem = overrideFilters && overrideFilters.oem !== undefined ? overrideFilters.oem : agentOemFilter;
+      const useCase = overrideFilters && overrideFilters.useCase !== undefined ? overrideFilters.useCase : agentUseCaseFilter;
       const field = overrideFilters && overrideFilters.dateField !== undefined ? overrideFilters.dateField : dateFilterField;
       const from = overrideFilters && overrideFilters.dateFrom !== undefined ? overrideFilters.dateFrom : dateFilterFrom;
       const to = overrideFilters && overrideFilters.dateTo !== undefined ? overrideFilters.dateTo : dateFilterTo;
 
       if (name && name.trim()) params.agentName = name.trim();
       if (mapped && mapped.trim()) params.mappedUser = mapped.trim();
+      if (oem && oem !== 'All') params.oem = oem;
+      if (useCase && useCase !== 'All') params.useCase = useCase;
       if (from || to) {
         params.dateField = field;
         if (from) params.dateFrom = from;
@@ -962,23 +970,35 @@ function AdminPanel({ tab }) {
       }, 300);
       return () => clearTimeout(timer);
     }
-  }, [agentNameFilter, agentMappedUserFilter, dateFilterField, dateFilterFrom, dateFilterTo]);
+  }, [agentNameFilter, agentMappedUserFilter, agentOemFilter, agentUseCaseFilter, dateFilterField, dateFilterFrom, dateFilterTo]);
 
   const handleClearAgentFilters = () => {
     setAgentNameFilter('');
     setAgentMappedUserFilter('');
+    setAgentOemFilter('All');
+    setAgentUseCaseFilter('All');
     setDateFilterField('created');
     setDateFilterFrom('');
     setDateFilterTo('');
     setAgentDateRange('All');
     setDateFilterDropdownOpen(false);
     setAgentPage(1);
-    fetchAgents(1, agentLimit, { agentName: '', mappedUser: '', dateField: 'created', dateFrom: '', dateTo: '' });
+    fetchAgents(1, agentLimit, {
+      agentName: '',
+      mappedUser: '',
+      oem: 'All',
+      useCase: 'All',
+      dateField: 'created',
+      dateFrom: '',
+      dateTo: ''
+    });
   };
 
   const hasActiveAgentFilters =
     agentNameFilter.trim() !== '' ||
     agentMappedUserFilter.trim() !== '' ||
+    agentOemFilter !== 'All' ||
+    agentUseCaseFilter !== 'All' ||
     dateFilterFrom !== '' ||
     dateFilterTo !== '';
 
@@ -1635,6 +1655,38 @@ function AdminPanel({ tab }) {
                 />
               </div>
 
+              <div className="filter-group m-0" style={{ minWidth: '180px', flex: '1 1 180px' }}>
+                <label className="form-label small text-secondary mb-1" style={{ fontWeight: 700, fontSize: '0.68rem' }}>OEM</label>
+                <SearchableDropdown
+                  value={agentOemFilter}
+                  onChange={(val) => {
+                    setAgentOemFilter(val);
+                    setAgentPage(1);
+                  }}
+                  options={[
+                    { id: 'All', name: 'All OEMs' },
+                    ...AGENT_OEMS.map(o => ({ id: o, name: o }))
+                  ]}
+                  placeholder="Search OEM..."
+                />
+              </div>
+
+              <div className="filter-group m-0" style={{ minWidth: '180px', flex: '1 1 180px' }}>
+                <label className="form-label small text-secondary mb-1" style={{ fontWeight: 700, fontSize: '0.68rem' }}>Use Case</label>
+                <SearchableDropdown
+                  value={agentUseCaseFilter}
+                  onChange={(val) => {
+                    setAgentUseCaseFilter(val);
+                    setAgentPage(1);
+                  }}
+                  options={[
+                    { id: 'All', name: 'All Use Cases' },
+                    ...AGENT_USE_CASES.map(u => ({ id: u, name: u }))
+                  ]}
+                  placeholder="Search Use Case..."
+                />
+              </div>
+
               {/* Single Date Filter: field selector dropdown + range calendar */}
               <div className="filter-group m-0 position-relative" style={{ minWidth: '230px' }}>
                 <label className="form-label small text-secondary mb-1" style={{ fontWeight: 700, fontSize: '0.68rem' }}>Date Filter</label>
@@ -1770,6 +1822,8 @@ function AdminPanel({ tab }) {
                   <thead>
                     <tr>
                       <th>Agent Name</th>
+                      <th>OEM</th>
+                      <th>Use Case</th>
                       <th>Description</th>
                       <th>Mapped User</th>
                       {(currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN') && <th>Created At</th>}
@@ -1781,6 +1835,24 @@ function AdminPanel({ tab }) {
                     {agents.map(a => (
                       <tr key={a.id}>
                         <td className="font-weight-semibold text-dark">{a.agent_name}</td>
+                        <td>
+                          {a.oem ? (
+                            <span className="badge bg-light text-dark border px-2 py-1" style={{ fontSize: '0.75rem', fontWeight: 600 }}>
+                              {a.oem}
+                            </span>
+                          ) : (
+                            <span className="text-muted small">—</span>
+                          )}
+                        </td>
+                        <td>
+                          {a.use_case ? (
+                            <span className="badge bg-primary-subtle text-primary border border-primary-subtle px-2 py-1" style={{ fontSize: '0.75rem', fontWeight: 600 }}>
+                              {a.use_case}
+                            </span>
+                          ) : (
+                            <span className="text-muted small">—</span>
+                          )}
+                        </td>
                         <td className="text-secondary" style={{ fontSize: '0.8rem' }}>
                           {a.description ? a.description : <span className="text-muted small">No description</span>}
                         </td>
