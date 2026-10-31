@@ -32,7 +32,7 @@ export const AGENT_USE_CASES = [
   'Feedback',
   'Complaint Management',
   'Appointment Booking',
-  'lost customer',
+  'Lost customer',
   'Other'
 ];
 
