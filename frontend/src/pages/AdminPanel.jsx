@@ -1824,7 +1824,6 @@ function AdminPanel({ tab }) {
                       <th>Agent Name</th>
                       <th>OEM</th>
                       <th>Use Case</th>
-                      <th>Description</th>
                       <th>Mapped User</th>
                       {(currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN') && <th>Created At</th>}
                       {(currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN') && <th>Updated At</th>}
@@ -1837,7 +1836,7 @@ function AdminPanel({ tab }) {
                         <td className="font-weight-semibold text-dark">{a.agent_name}</td>
                         <td>
                           {a.oem ? (
-                            <span className="badge bg-light text-dark border px-2 py-1" style={{ fontSize: '0.75rem', fontWeight: 600 }}>
+                            <span className="badge bg-light text-dark border px-2 py-1" style={{ fontSize: '0.75rem', fontWeight: 600, minWidth: '68px', display: 'inline-flex', justifyContent: 'center', alignItems: 'center' }}>
                               {a.oem}
                             </span>
                           ) : (
@@ -1846,15 +1845,12 @@ function AdminPanel({ tab }) {
                         </td>
                         <td>
                           {a.use_case ? (
-                            <span className="badge bg-primary-subtle text-primary border border-primary-subtle px-2 py-1" style={{ fontSize: '0.75rem', fontWeight: 600 }}>
+                            <span className="badge bg-primary-subtle text-primary border border-primary-subtle px-2 py-1" style={{ fontSize: '0.75rem', fontWeight: 600, minWidth: '150px', display: 'inline-flex', justifyContent: 'center', alignItems: 'center' }}>
                               {a.use_case}
                             </span>
                           ) : (
                             <span className="text-muted small">—</span>
                           )}
-                        </td>
-                        <td className="text-secondary" style={{ fontSize: '0.8rem' }}>
-                          {a.description ? a.description : <span className="text-muted small">No description</span>}
                         </td>
                         <td className="text-secondary" style={{ fontSize: '0.825rem' }}>
                           {a.user ? a.user.email : <span className="text-muted small">Unassigned</span>}
@@ -1910,7 +1906,7 @@ function AdminPanel({ tab }) {
                     ))}
                     {agents.length === 0 && (
                       <tr>
-                        <td colSpan={currentUser?.role === 'SUPERADMIN' ? 6 : (currentUser?.role === 'ADMIN' ? 5 : 3)} className="text-center py-4 text-secondary">
+                        <td colSpan={currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN' ? 7 : 4} className="text-center py-4 text-secondary">
                           {hasActiveAgentFilters
                             ? 'No agents match the selected filters.'
                             : 'No telephony agents configured.'}
