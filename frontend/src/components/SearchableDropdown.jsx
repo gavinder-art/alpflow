@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 
 function SearchableDropdown({ options = [], value, onChange, placeholder = 'Search...', id }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -41,12 +41,27 @@ function SearchableDropdown({ options = [], value, onChange, placeholder = 'Sear
     };
   }, [isOpen]);
 
-  const selectedOption = options.find(opt => opt.id === value);
-  const selectedName = selectedOption ? selectedOption.name : (options[0] ? options[0].name : '');
+  // Deduplicate options by id to prevent duplicate entries and React key collision
+  const uniqueOptions = useMemo(() => {
+    const seen = new Set();
+    return (options || []).filter(opt => {
+      if (!opt) return false;
+      const key = opt.id !== undefined && opt.id !== null ? opt.id : opt.name;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [options]);
 
-  const filteredOptions = options.filter(opt =>
-    (opt.name || '').toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const selectedOption = uniqueOptions.find(opt => opt.id === value);
+  const selectedName = selectedOption ? selectedOption.name : (uniqueOptions[0] ? uniqueOptions[0].name : '');
+
+  const filteredOptions = useMemo(() => {
+    const q = (searchQuery || '').trim().toLowerCase();
+    return uniqueOptions.filter(opt =>
+      !q || (opt.name || '').toLowerCase().includes(q)
+    );
+  }, [uniqueOptions, searchQuery]);
 
   const handleOptionSelect = (optionId) => {
     onChange(optionId);
@@ -101,9 +116,9 @@ function SearchableDropdown({ options = [], value, onChange, placeholder = 'Sear
 
           <div className="searchable-select-options">
             {filteredOptions.length > 0 ? (
-              filteredOptions.map((opt) => (
+              filteredOptions.map((opt, idx) => (
                 <button
-                  key={opt.id}
+                  key={`${opt.id}-${idx}`}
                   type="button"
                   className={`searchable-option-item d-flex align-items-center justify-content-between ${opt.id === value ? 'selected' : ''}`}
                   onClick={() => handleOptionSelect(opt.id)}

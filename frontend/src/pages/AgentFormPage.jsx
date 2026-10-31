@@ -1035,13 +1035,13 @@ export default function AgentFormPage() {
                           />
                         </div>
                         <div style={{ overflowY: 'auto', flex: 1, maxHeight: '190px' }}>
-                          {AGENT_OEMS
-                            .filter(o => o.toLowerCase().includes(oemSearchQuery.toLowerCase()))
-                            .map(oemName => {
+                          {Array.from(new Set(AGENT_OEMS))
+                            .filter(o => o.toLowerCase().includes(oemSearchQuery.trim().toLowerCase()))
+                            .map((oemName, idx) => {
                               const isSelected = agentForm.oem === oemName;
                               return (
                                 <div
-                                  key={oemName}
+                                  key={`${oemName}-${idx}`}
                                   className="dropdown-item py-2 px-3 rounded-1 d-flex justify-content-between align-items-center text-dark"
                                   onClick={() => {
                                     setAgentForm({ ...agentForm, oem: oemName });
@@ -1138,13 +1138,13 @@ export default function AgentFormPage() {
                           />
                         </div>
                         <div style={{ overflowY: 'auto', flex: 1, maxHeight: '190px' }}>
-                          {AGENT_USE_CASES
-                            .filter(u => u.toLowerCase().includes(useCaseSearchQuery.toLowerCase()))
-                            .map(ucName => {
+                          {Array.from(new Set(AGENT_USE_CASES))
+                            .filter(u => u.toLowerCase().includes(useCaseSearchQuery.trim().toLowerCase()))
+                            .map((ucName, idx) => {
                               const isSelected = agentForm.use_case === ucName;
                               return (
                                 <div
-                                  key={ucName}
+                                  key={`${ucName}-${idx}`}
                                   className="dropdown-item py-2 px-3 rounded-1 d-flex justify-content-between align-items-center text-dark"
                                   onClick={() => {
                                     setAgentForm({ ...agentForm, use_case: ucName });

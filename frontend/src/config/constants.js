@@ -49,7 +49,6 @@ export const AGENT_OEMS = [
   'Mahindra',
   'Tata',
   'Toyota',
-  'Tata',
-  'BMW',
+  'Bmw',
   'Other'
 ];
