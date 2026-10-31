@@ -757,6 +757,31 @@ textarea.form-control {
   }
 }
 
+.telephony-agents-table {
+  border-collapse: separate;
+  border-spacing: 0;
+
+  td {
+    border-bottom: 1px solid hsl(var(--border));
+    background-color: hsl(var(--surface));
+  }
+
+  .telephony-agent-row {
+    transition: transform 0.16s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.16s cubic-bezier(0.4, 0, 0.2, 1);
+    position: relative;
+
+    &:hover {
+      transform: translateY(-1.5px);
+      z-index: 2;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+
+      > td {
+        background-color: hsl(var(--surface-alt)) !important;
+      }
+    }
+  }
+}
+
 .status-badge {
   padding: 2px 8px;
   border-radius: var(--r-full);

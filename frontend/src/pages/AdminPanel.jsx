@@ -1818,7 +1818,7 @@ function AdminPanel({ tab }) {
           ) : (
             <>
               <div className="table-responsive">
-                <table className="table premium-table align-middle">
+                <table className="table premium-table telephony-agents-table align-middle">
                   <thead>
                     <tr>
                       <th>Agent Name</th>
@@ -1833,7 +1833,7 @@ function AdminPanel({ tab }) {
                   </thead>
                   <tbody>
                     {agents.map(a => (
-                      <tr key={a.id}>
+                      <tr key={a.id} className="telephony-agent-row">
                         <td className="font-weight-semibold text-dark">{a.agent_name}</td>
                         <td>
                           {a.oem ? (
