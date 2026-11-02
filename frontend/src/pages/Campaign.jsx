@@ -1550,43 +1550,45 @@ function Campaign() {
 
                 {!workflowEnabled ? (
                   <div className="mb-3">
-                    {/* OEM and Use Case Filters to easily find agents */}
-                    <div className="row g-2 mb-2">
-                      <div className="col-md-6">
-                        <label className="form-label small text-secondary mb-1" style={{ fontWeight: 700, fontSize: '0.72rem' }}>
-                          Filter by OEM
-                        </label>
-                        <SearchableDropdown
-                          value={modalAgentOemFilter}
-                          onChange={(val) => setModalAgentOemFilter(val)}
-                          options={[
-                            { id: 'All', name: 'All OEMs' },
-                            ...AGENT_OEMS.map(o => ({ id: o, name: o }))
-                          ]}
-                          placeholder="Search OEM..."
-                        />
+                    {/* OEM and Use Case Filters to easily find agents (Super Admin Only) */}
+                    {user?.role?.toUpperCase() === 'SUPERADMIN' && (
+                      <div className="row g-2 mb-2">
+                        <div className="col-md-6">
+                          <label className="form-label small text-secondary mb-1" style={{ fontWeight: 700, fontSize: '0.72rem' }}>
+                            Filter by OEM
+                          </label>
+                          <SearchableDropdown
+                            value={modalAgentOemFilter}
+                            onChange={(val) => setModalAgentOemFilter(val)}
+                            options={[
+                              { id: 'All', name: 'All OEMs' },
+                              ...AGENT_OEMS.map(o => ({ id: o, name: o }))
+                            ]}
+                            placeholder="Search OEM..."
+                          />
+                        </div>
+                        <div className="col-md-6">
+                          <label className="form-label small text-secondary mb-1" style={{ fontWeight: 700, fontSize: '0.72rem' }}>
+                            Filter by Use Case
+                          </label>
+                          <SearchableDropdown
+                            value={modalAgentUseCaseFilter}
+                            onChange={(val) => setModalAgentUseCaseFilter(val)}
+                            options={[
+                              { id: 'All', name: 'All Use Cases' },
+                              ...AGENT_USE_CASES.map(u => ({ id: u, name: u }))
+                            ]}
+                            placeholder="Search Use Case..."
+                          />
+                        </div>
                       </div>
-                      <div className="col-md-6">
-                        <label className="form-label small text-secondary mb-1" style={{ fontWeight: 700, fontSize: '0.72rem' }}>
-                          Filter by Use Case
-                        </label>
-                        <SearchableDropdown
-                          value={modalAgentUseCaseFilter}
-                          onChange={(val) => setModalAgentUseCaseFilter(val)}
-                          options={[
-                            { id: 'All', name: 'All Use Cases' },
-                            ...AGENT_USE_CASES.map(u => ({ id: u, name: u }))
-                          ]}
-                          placeholder="Search Use Case..."
-                        />
-                      </div>
-                    </div>
+                    )}
 
                     <div className="d-flex justify-content-between align-items-center mb-1">
                       <label htmlFor="campaign-agent-select" className="form-label small text-secondary mb-0" style={{ fontWeight: 700 }}>
                         Assign Call Agent <span className="text-danger">*</span>
                       </label>
-                      {(modalAgentOemFilter !== 'All' || modalAgentUseCaseFilter !== 'All') && (
+                      {user?.role?.toUpperCase() === 'SUPERADMIN' && (modalAgentOemFilter !== 'All' || modalAgentUseCaseFilter !== 'All') && (
                         <button
                           type="button"
                           className="btn btn-link p-0 text-decoration-none text-muted"

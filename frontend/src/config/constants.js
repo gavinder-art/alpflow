@@ -17,22 +17,16 @@ export const CALL_STATUS = {
 };
 
 export const AGENT_USE_CASES = [
-  'Sales',
-  'Service',
-  'Free Service',
-  'Paid Service',
-  'Service Feedback',
-  'Customer Satisfaction',
-  'Test Drive',
-  'Lead Management',
-  'Follow-up',
-  'Customer Support',
-  'Insurance',
-  'Annual Maintenance',
-  'Feedback',
-  'Complaint Management',
-  'Appointment Booking',
+  'Sales-Cold calling',
+  'Sales-offer',
+  'Sales-lead inquiry',
+  'Sales-Feedback',
   'Lost customer',
+  'Service-Free Service',
+  'Service-Paid Service',
+  'Service-Feedback',
+  'Insurance Renewal',
+  'Annual Maintenance',
   'Other'
 ];
 

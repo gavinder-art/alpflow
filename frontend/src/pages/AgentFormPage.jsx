@@ -848,8 +848,8 @@ export default function AgentFormPage() {
         </div>
 
         {/* Action Header Buttons */}
-        {isEditMode && (currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN') && (
-          <div className="d-flex align-items-center gap-2">
+        <div className="d-flex align-items-center gap-2">
+          {isEditMode && (currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN') && (
             <button
               type="button"
               className="btn btn-outline-primary d-inline-flex align-items-center gap-2"
@@ -859,8 +859,39 @@ export default function AgentFormPage() {
               <PhoneCall size={16} />
               Test Call
             </button>
-          </div>
-        )}
+          )}
+          {activeTab !== 'settings' && (
+            <>
+              <button
+                type="button"
+                className="btn btn-light"
+                onClick={() => navigate('/admin/agents')}
+                style={{ borderRadius: '10px', fontSize: '0.85rem', fontWeight: 600, padding: '9px 16px' }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSubmit}
+                disabled={saving}
+                className="glass-btn-primary d-inline-flex align-items-center gap-1.5"
+                style={{ borderRadius: '10px', fontSize: '0.85rem', fontWeight: 700, padding: '9px 20px' }}
+              >
+                {saving ? (
+                  <>
+                    <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                    Saving...
+                  </>
+                ) : (
+                  <>
+                    <Save size={15} />
+                    Save
+                  </>
+                )}
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Main Workspace Layout */}
@@ -2003,7 +2034,7 @@ export default function AgentFormPage() {
                 )}
               </div>
               <div className="d-flex gap-2">
-                {activeTab === 'settings' ? (
+                {activeTab === 'settings' && (
                   <button
                     type="button"
                     onClick={() => {
@@ -2027,36 +2058,6 @@ export default function AgentFormPage() {
                     Next
                     <ArrowRight size={16} />
                   </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="btn btn-light"
-                      onClick={() => navigate('/admin/agents')}
-                      style={{ borderRadius: '10px', fontSize: '0.85rem', fontWeight: 600, padding: '8px 16px' }}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleSubmit}
-                      disabled={saving}
-                      className="glass-btn-primary d-inline-flex align-items-center gap-1.5"
-                      style={{ borderRadius: '10px', fontSize: '0.85rem', fontWeight: 700, padding: '8px 20px' }}
-                    >
-                      {saving ? (
-                        <>
-                          <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
-                          Saving...
-                        </>
-                      ) : (
-                        <>
-                          <Save size={15} />
-                          Save
-                        </>
-                      )}
-                    </button>
-                  </>
                 )}
               </div>
             </div>
