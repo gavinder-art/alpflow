@@ -178,6 +178,8 @@ function CampaignAnalytics({ campaignId, campaignName, onGoalClick }) {
     const dist = analyticsData.statusDistribution;
     const mapping = [
       { key: 'CONNECTED', label: 'Connected', color: '#10b981', hoverColor: '#059669' },
+      { key: 'CALLBACK_SCHEDULED', label: 'Callback Scheduled', color: '#7c3aed', hoverColor: '#6d28d9' },
+      { key: 'RETRY_SCHEDULED', label: 'Retry Scheduled', color: '#f97316', hoverColor: '#ea580c' },
       { key: 'BUSY', label: 'Busy', color: '#f59e0b', hoverColor: '#d97706' },
       { key: 'NO_ANSWER', label: 'No Answer', color: '#3b82f6', hoverColor: '#2563eb' },
       { key: 'CANCELED', label: 'Canceled', color: '#6b7280', hoverColor: '#4b5563' },

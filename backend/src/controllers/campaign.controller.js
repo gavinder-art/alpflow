@@ -647,8 +647,42 @@ const getCampaignById = async (req, res) => {
 
 
 
+    const [pendingCallbacks, pendingRetries] = await Promise.all([
+      prisma.contact.count({
+        where: { campaign_id: id, is_deleted: false, status: 'CALLBACK_SCHEDULED' }
+      }),
+      prisma.contact.count({
+        where: { campaign_id: id, is_deleted: false, status: 'RETRY_SCHEDULED' }
+      })
+    ]);
+
+    let nextScheduledAttempt = null;
+    if (pendingCallbacks > 0 || pendingRetries > 0) {
+      const nextDue = await prisma.contact.findFirst({
+        where: {
+          campaign_id: id,
+          is_deleted: false,
+          is_called: false,
+          status: { in: ['CALLBACK_SCHEDULED', 'RETRY_SCHEDULED'] },
+          next_attempt_at: { not: null }
+        },
+        orderBy: { next_attempt_at: 'asc' },
+        select: { next_attempt_at: true, status: true }
+      });
+      if (nextDue) {
+        nextScheduledAttempt = nextDue;
+      }
+    }
+
+    const campaignWithDetails = {
+      ...campaign,
+      pending_callbacks: pendingCallbacks,
+      pending_retries: pendingRetries,
+      next_scheduled_attempt: nextScheduledAttempt
+    };
+
     return Responder.success(res, {
-      campaign,
+      campaign: campaignWithDetails,
       contacts,
       ...(exportCsv ? { histories } : {}),
       pagination: exportCsv ? undefined : {
@@ -1370,6 +1404,8 @@ const getCampaignAnalytics = async (req, res) => {
     // 4.5 Compute Outcome Status Distribution (Based on Total Contacts)
     const statusDistribution = {
       CONNECTED: 0,
+      CALLBACK_SCHEDULED: 0,
+      RETRY_SCHEDULED: 0,
       BUSY: 0,
       NO_ANSWER: 0,
       CANCELED: 0,
@@ -1408,6 +1444,16 @@ const getCampaignAnalytics = async (req, res) => {
 
     if (campaignContacts.length > 0) {
       campaignContacts.forEach(contact => {
+        const rawStatus = (contact.status || '').toUpperCase();
+        if (rawStatus === 'CALLBACK_SCHEDULED') {
+          statusDistribution.CALLBACK_SCHEDULED++;
+          return;
+        }
+        if (rawStatus === 'RETRY_SCHEDULED') {
+          statusDistribution.RETRY_SCHEDULED++;
+          return;
+        }
+
         const digits = String(contact.number || '').replace(/\D/g, '').slice(-10);
         const relatedCalls = callsByContactId.get(contact.id) || (digits ? callsByNumber.get(digits) : null) || [];
 
@@ -1431,7 +1477,6 @@ const getCampaignAnalytics = async (req, res) => {
             }
           }
         } else {
-          const rawStatus = (contact.status || 'INITIATED').toUpperCase();
           let status = 'INITIATED';
           if (rawStatus === 'CONNECTED' || rawStatus === 'COMPLETED') {
             status = 'CONNECTED';
@@ -1627,7 +1672,25 @@ const getCampaignAnalytics = async (req, res) => {
         totalMeaningfulConversations,
         totalCampaignCost,
         goalKey,
-        goalLabel
+        goalLabel,
+        pendingCallbacksCount: statusDistribution.CALLBACK_SCHEDULED || 0,
+        pendingRetriesCount: statusDistribution.RETRY_SCHEDULED || 0,
+        nextScheduledAttempt: await (async () => {
+          if ((statusDistribution.CALLBACK_SCHEDULED || 0) > 0 || (statusDistribution.RETRY_SCHEDULED || 0) > 0) {
+            return await prisma.contact.findFirst({
+              where: {
+                campaign_id: id,
+                is_deleted: false,
+                is_called: false,
+                status: { in: ['CALLBACK_SCHEDULED', 'RETRY_SCHEDULED'] },
+                next_attempt_at: { not: null }
+              },
+              orderBy: { next_attempt_at: 'asc' },
+              select: { next_attempt_at: true, status: true }
+            });
+          }
+          return null;
+        })()
       },
       goalValuesDistribution,
       statusDistribution,
