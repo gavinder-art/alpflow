@@ -26,8 +26,8 @@ export const AGENT_USE_CASES = [
   'Paid Service',
   'Service-Lost customer',
   'Service-Feedback',
-  'Insurance Renewal',
   'Annual Maintenance',
+  'Insurance Renewal',
   'Other'
 ];
 
