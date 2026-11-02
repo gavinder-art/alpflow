@@ -45,7 +45,7 @@ const createOrg = async (req, res) => {
       return Responder.forbidden(res, 'Only SUPERADMIN can create organizations.');
     }
 
-    const { name, organization_id, ratePerMinute, expiryDate } = req.body;
+    const { name, organization_id, ratePerMinute, expiryDate, priority } = req.body;
     if (!name || typeof name !== 'string' || name.trim() === '') {
       return Responder.badRequest(res, 'Organization name is required.');
     }
@@ -87,7 +87,8 @@ const createOrg = async (req, res) => {
         organization_id: organization_id || null,
         ratePerMinute: parsedRate,
         expiryDate: parsedExpiryDate,
-        walletBalance: 0.0
+        walletBalance: 0.0,
+        priority: (priority && String(priority).toUpperCase() === 'HIGH') ? 'HIGH' : 'LOW'
       }
     });
 
@@ -106,7 +107,7 @@ const updateOrg = async (req, res) => {
     }
 
     const { id } = req.params;
-    const { name, ratePerMinute, expiryDate } = req.body;
+    const { name, ratePerMinute, expiryDate, priority } = req.body;
 
     if (!name || typeof name !== 'string' || name.trim() === '') {
       return Responder.badRequest(res, 'Organization name is required.');
@@ -151,7 +152,8 @@ const updateOrg = async (req, res) => {
       data: {
         name: trimmedName,
         ratePerMinute: parsedRate,
-        expiryDate: parsedExpiryDate
+        expiryDate: parsedExpiryDate,
+        ...(priority ? { priority: String(priority).toUpperCase() === 'HIGH' ? 'HIGH' : 'LOW' } : {})
       }
     });
 

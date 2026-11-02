@@ -87,7 +87,7 @@ const buildCallLogsWhere = async (query, orgId, user) => {
   if (status && status !== 'All') {
     const s = String(status).trim().toUpperCase().replace(/[\s_-]+/g, '');
     if (s === 'CONNECTED' || s === 'COMPLETED') {
-      where.status = { in: [CALL_STATUS.CONNECTED, 'COMPLETED'] };
+      where.status = { in: [CALL_STATUS.CONNECTED, 'COMPLETED', CALL_STATUS.CALLBACK_SCHEDULED] };
     } else if (s === 'CALLBACKSCHEDULED') {
       where.status = CALL_STATUS.CALLBACK_SCHEDULED;
     } else if (s === 'INITIATED') {
@@ -994,10 +994,25 @@ const getCallById = async (req, res) => {
       return Responder.notFound(res, 'Call record not found.');
     }
 
+    let contact = null;
+    if (call.contact_id) {
+      contact = await prisma.contact.findUnique({
+        where: { id: call.contact_id },
+        select: {
+          id: true,
+          name: true,
+          status: true,
+          next_attempt_at: true,
+          additional_context: true
+        }
+      });
+    }
+
     const { agent, ...rest } = call;
     return Responder.success(res, {
       ...rest,
-      agent: agent ? agent.agent_name : ''
+      agent: agent ? agent.agent_name : '',
+      contact
     });
   } catch (error) {
     console.error('Error fetching call details:', error.message);

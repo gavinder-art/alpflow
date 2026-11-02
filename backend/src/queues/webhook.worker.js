@@ -559,8 +559,10 @@ async function processWebhookJob(jobData, jobId = null) {
         if (diffMs > 60 * 1000 && diffHours <= MAX_CALLBACK_HOURS) {
           isScheduledCallback = true;
           nextCallbackAttempt = adjustToCallingWindow(parsedCallback);
-          targetStatus = CALL_STATUS.CALLBACK_SCHEDULED;
-          console.log(`[Webhook Worker] Call ${callId} requested callback at ${parsedCallback.toISOString()} (within ${MAX_CALLBACK_HOURS}h). Adjusted calling time: ${nextCallbackAttempt.toISOString()}. Marking status as CALLBACK_SCHEDULED.`);
+          // Keep targetStatus as CONNECTED for CallHistory because the call was answered/connected.
+          // The callback scheduling is recorded on Contact and in CallHistory.extracted_entities.
+          targetStatus = CALL_STATUS.CONNECTED;
+          console.log(`[Webhook Worker] Call ${callId} requested callback at ${parsedCallback.toISOString()} (within ${MAX_CALLBACK_HOURS}h). Adjusted calling time: ${nextCallbackAttempt.toISOString()}. Keeping CallHistory status as CONNECTED, contact will be scheduled for callback.`);
         } else if (diffHours > MAX_CALLBACK_HOURS) {
           console.log(`[Webhook Worker] Call ${callId} callback date ${parsedCallback.toISOString()} exceeds ${MAX_CALLBACK_HOURS}h limit (${diffHours.toFixed(1)}h). Saved in context without auto-scheduling.`);
         } else {
@@ -602,6 +604,12 @@ async function processWebhookJob(jobData, jobId = null) {
         if (!coreKeys.includes(key)) {
           extractedEntities[key] = value;
         }
+      }
+
+      if (isScheduledCallback && nextCallbackAttempt) {
+        extractedEntities.is_callback_scheduled = true;
+        extractedEntities['Callback Date Time'] = nextCallbackAttempt.toISOString();
+        extractedEntities.callback_date = nextCallbackAttempt.toISOString();
       }
 
       dbFields = {
@@ -789,24 +797,44 @@ async function processWebhookJob(jobData, jobId = null) {
                 });
                 console.log(`[Webhook Worker] Contact ${contact.id} successfully marked as CALLBACK_SCHEDULED for ${nextCallbackAttempt.toISOString()}.`);
               } else {
-                await prisma.$transaction([
-                  prisma.contact.update({
+                const isNonMeaningful = (dbFields.meaningful_conversation === false);
+                const shouldRetryNonMeaningful = Boolean(campaign.retry_on_non_meaningful) && isNonMeaningful && (contact.attempts <= campaign.retry_max);
+
+                if (shouldRetryNonMeaningful) {
+                  const intervalObj = Array.isArray(campaign.retry_intervals) ? campaign.retry_intervals[contact.attempts - 1] : null;
+                  const delaySeconds = getIntervalInSeconds(intervalObj);
+                  const nextAttempt = adjustToCallingWindow(new Date(Date.now() + (delaySeconds * 1000)));
+
+                  await prisma.contact.update({
                     where: { id: contact.id },
                     data: {
-                      status: 'CONNECTED',
-                      is_called: true,
-                      next_attempt_at: null,
+                      status: 'RETRY_SCHEDULED',
+                      is_called: false,
+                      next_attempt_at: nextAttempt,
                       additional_context: contactContextUpdate
                     }
-                  }),
-                  prisma.campaign.update({
-                    where: { id: campaign.id },
-                    data: {
-                      calls_connected: { increment: 1 }
-                    }
-                  })
-                ]);
-                console.log(`[Webhook Worker] Contact ${contact.id} successfully connected. Marked as CONNECTED.`);
+                  });
+                  console.log(`[Webhook Worker] Contact ${contact.id} connected but non-meaningful (Retry ${contact.attempts}/${campaign.retry_max}). Scheduled retry in ${delaySeconds}s.`);
+                } else {
+                  await prisma.$transaction([
+                    prisma.contact.update({
+                      where: { id: contact.id },
+                      data: {
+                        status: 'CONNECTED',
+                        is_called: true,
+                        next_attempt_at: null,
+                        additional_context: contactContextUpdate
+                      }
+                    }),
+                    prisma.campaign.update({
+                      where: { id: campaign.id },
+                      data: {
+                        calls_connected: { increment: 1 }
+                      }
+                    })
+                  ]);
+                  console.log(`[Webhook Worker] Contact ${contact.id} successfully connected. Marked as CONNECTED.`);
+                }
               }
 
               // Call Credit Deduction
@@ -956,6 +984,13 @@ async function processWebhookJob(jobData, jobId = null) {
       console.error('[Webhook Worker] Failed to write error to DB:', logErr.message);
     }
     // Return normally, do NOT re-throw, so job is removed from queue
+  } finally {
+    try {
+      const { notifyDispatcher } = require('./queue.manager');
+      notifyDispatcher();
+    } catch (dispErr) {
+      // non-blocking
+    }
   }
 }
 

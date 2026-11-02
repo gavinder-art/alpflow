@@ -445,6 +445,7 @@ const createAgent = async (req, res) => {
       language,
       voice,
       calling_method,
+      tts_pace,
       deliverables,
       oem,
       use_case
@@ -536,6 +537,7 @@ const createAgent = async (req, res) => {
           language: language || 'Hindi',
           voice: voice || 'meera',
           calling_method: calling_method || 'traditional',
+          tts_pace: tts_pace !== undefined ? Number(tts_pace) : 1.05,
           deliverables: formatDeliverablesForProvider(finalDeliverables),
           status: 'active',
           webhook_url: vistaraService.getWebhookUrl()
@@ -551,6 +553,7 @@ const createAgent = async (req, res) => {
           ...(voice ? { voice } : {}),
           ...(language ? { language } : {}),
           ...(calling_method ? { calling_method } : {}),
+          ...(tts_pace !== undefined ? { tts_pace: Number(tts_pace) } : {}),
           deliverables: formatDeliverablesForProvider(finalDeliverables),
           status: 'active',
           webhook_url: vistaraService.getWebhookUrl()
@@ -579,6 +582,7 @@ const createAgent = async (req, res) => {
             language: language !== undefined ? language : existing.language,
             voice: voice !== undefined ? voice : existing.voice,
             calling_method: calling_method !== undefined ? calling_method : existing.calling_method,
+            tts_pace: tts_pace !== undefined ? Number(tts_pace) : existing.tts_pace,
             deliverables: finalDeliverables,
             oem: oem !== undefined ? (oem ? oem.trim() : null) : undefined,
             use_case: use_case !== undefined ? (use_case ? use_case.trim() : null) : undefined,
@@ -608,6 +612,7 @@ const createAgent = async (req, res) => {
         language: language || 'Hindi',
         voice: voice || 'meera',
         calling_method: calling_method || 'traditional',
+        tts_pace: tts_pace !== undefined ? Number(tts_pace) : 1.05,
         deliverables: finalDeliverables,
         oem: oem ? oem.trim() : null,
         use_case: use_case ? use_case.trim() : null
@@ -640,6 +645,7 @@ const updateAgent = async (req, res) => {
       language,
       voice,
       calling_method,
+      tts_pace,
       deliverables,
       oem,
       use_case
@@ -748,6 +754,7 @@ const updateAgent = async (req, res) => {
       language: language !== undefined ? language : undefined,
       voice: voice !== undefined ? voice : undefined,
       calling_method: calling_method !== undefined ? calling_method : undefined,
+      tts_pace: tts_pace !== undefined ? Number(tts_pace) : undefined,
       deliverables: finalDeliverables,
       oem: oem !== undefined ? (oem ? oem.trim() : null) : undefined,
       use_case: use_case !== undefined ? (use_case ? use_case.trim() : null) : undefined
@@ -786,6 +793,9 @@ const updateAgent = async (req, res) => {
       if (updated.voice) vistaraUpdateFields.voice = updated.voice;
       if (updated.language) vistaraUpdateFields.language = updated.language;
       if (updated.calling_method) vistaraUpdateFields.calling_method = updated.calling_method;
+      if (updated.tts_pace !== null && updated.tts_pace !== undefined) {
+        vistaraUpdateFields.tts_pace = Number(updated.tts_pace);
+      }
       vistaraUpdateFields.deliverables = formatDeliverablesForProvider(updated.deliverables);
 
       await vistaraService.updateAgent(id, vistaraUpdateFields);

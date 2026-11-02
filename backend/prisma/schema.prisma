@@ -47,6 +47,7 @@ model Org {
   ratePerMinute   Float         @default(0.0)
   expiryDate      DateTime?
   walletBalance   Float         @default(0.0)
+  priority        String        @default("LOW")
 }
 
 model Oem {
@@ -69,6 +70,7 @@ model Campaign {
   retry_enabled       Boolean    @default(false)
   retry_max           Int        @default(3)
   retry_intervals     Json       @default("[]")
+  retry_on_non_meaningful Boolean    @default(false)
   calls_made          Int        @default(0)
   calls_connected     Int        @default(0)
   calls_not_connected Int        @default(0)
@@ -109,6 +111,7 @@ model CallAgent {
   language           String?       @default("Hindi")
   voice              String?       @default("meera")
   calling_method     String?       @default("traditional")
+  tts_pace           Float?        @default(1.05)
   deliverables       Json?         @default("[]")
   oem                String?
   use_case           String?

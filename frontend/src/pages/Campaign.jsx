@@ -137,6 +137,7 @@ function Campaign() {
   const [createError, setCreateError] = useState(null);
   const [createSuccess, setCreateSuccess] = useState(null);
   const [retryEnabled, setRetryEnabled] = useState(false);
+  const [retryOnNonMeaningful, setRetryOnNonMeaningful] = useState(false);
   const [retryMax, setRetryMax] = useState(1);
   const [retryIntervals, setRetryIntervals] = useState([
     { type: 'HOUR', value: 1 }
@@ -173,6 +174,7 @@ function Campaign() {
   const [editStatus, setEditStatus] = useState(CAMPAIGN_STATUS.RUNNING);
   const [editError, setEditError] = useState(null);
   const [editRetryEnabled, setEditRetryEnabled] = useState(false);
+  const [editRetryOnNonMeaningful, setEditRetryOnNonMeaningful] = useState(false);
   const [editRetryMax, setEditRetryMax] = useState(3);
   const [editRetryIntervals, setEditRetryIntervals] = useState([
     { type: 'HOUR', value: 1 },
@@ -426,6 +428,7 @@ function Campaign() {
         workflow_id: workflowEnabled ? selectedWorkflowId : null,
         status: CAMPAIGN_STATUS.RUNNING,
         retry_enabled: isApi ? false : retryEnabled,
+        retry_on_non_meaningful: isApi ? false : retryOnNonMeaningful,
         retry_max: isApi ? 0 : retryMax,
         retry_intervals: isApi ? [] : retryIntervals,
         is_api: isApi,
@@ -549,6 +552,7 @@ function Campaign() {
       setWorkflowEnabled(false);
       setSelectedWorkflowId('');
       setRetryEnabled(false);
+      setRetryOnNonMeaningful(false);
       setRetryMax(3);
       setRetryIntervals([
         { type: 'HOUR', value: 1 },
@@ -634,6 +638,7 @@ function Campaign() {
     setEditAgentId(campaign.agent_id || campaign.agent?.id || '');
     setEditStatus(campaign.status || CAMPAIGN_STATUS.RUNNING);
     setEditRetryEnabled(Boolean(campaign.retry_enabled));
+    setEditRetryOnNonMeaningful(Boolean(campaign.retry_on_non_meaningful));
     setEditRetryMax(campaign.retry_max || 1);
 
     const intervals = Array.isArray(campaign.retry_intervals) ? campaign.retry_intervals : [];
@@ -693,6 +698,7 @@ function Campaign() {
         agent_id: editAgentId,
         status: editStatus,
         retry_enabled: editRetryEnabled,
+        retry_on_non_meaningful: editIsApi ? false : editRetryOnNonMeaningful,
         retry_max: editRetryMax,
         retry_intervals: editRetryIntervals,
         is_api: editIsApi,
@@ -1744,6 +1750,24 @@ function Campaign() {
                             </div>
                           ))}
                         </div>
+                        <div className="form-check form-switch p-0 d-flex align-items-center justify-content-between pt-3 mt-3 border-top">
+                          <div>
+                            <label htmlFor="campaign-retry-non-meaningful-switch" className="form-check-label small text-dark m-0" style={{ fontWeight: 700, cursor: 'pointer' }}>
+                              Retry on Non-Meaningful Conversation
+                            </label>
+                            <p className="text-secondary small m-0" style={{ fontSize: '0.75rem' }}>
+                              Automatically retry if customer answered but conversation wasn't meaningful.
+                            </p>
+                          </div>
+                          <input
+                            id="campaign-retry-non-meaningful-switch"
+                            className="form-check-input ms-0"
+                            type="checkbox"
+                            checked={retryOnNonMeaningful}
+                            onChange={(e) => setRetryOnNonMeaningful(e.target.checked)}
+                            style={{ width: '40px', height: '20px', cursor: 'pointer' }}
+                          />
+                        </div>
                       </div>
                     )}
                   </>
@@ -2155,6 +2179,24 @@ function Campaign() {
                             </div>
                           </div>
                         ))}
+                      </div>
+                      <div className="form-check form-switch p-0 d-flex align-items-center justify-content-between pt-3 mt-3 border-top">
+                        <div>
+                          <label htmlFor="edit-campaign-retry-non-meaningful-switch" className="form-check-label small text-dark m-0" style={{ fontWeight: 700, cursor: 'pointer' }}>
+                            Retry on Non-Meaningful Conversation
+                          </label>
+                          <p className="text-secondary small m-0" style={{ fontSize: '0.75rem' }}>
+                            Automatically retry if customer answered but conversation wasn't meaningful.
+                          </p>
+                        </div>
+                        <input
+                          id="edit-campaign-retry-non-meaningful-switch"
+                          className="form-check-input ms-0"
+                          type="checkbox"
+                          checked={editRetryOnNonMeaningful}
+                          onChange={(e) => setEditRetryOnNonMeaningful(e.target.checked)}
+                          style={{ width: '40px', height: '20px', cursor: 'pointer' }}
+                        />
                       </div>
                     </div>
                   )}

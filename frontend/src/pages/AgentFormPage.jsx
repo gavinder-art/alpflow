@@ -19,7 +19,8 @@ import {
   Globe, 
   Layers,
   Target,
-  ArrowRight
+  ArrowRight,
+  Gauge
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { AGENT_USE_CASES, AGENT_OEMS } from '../config/constants';
@@ -109,6 +110,7 @@ export default function AgentFormPage() {
     language: 'Hindi',
     voice: 'meera',
     calling_method: 'traditional',
+    tts_pace: 1.05,
     deliverables: [],
     webhook_url: '',
     oem: '',
@@ -247,6 +249,7 @@ export default function AgentFormPage() {
             language: agent.language || 'Hindi',
             voice: agent.voice || 'meera',
             calling_method: agent.calling_method || 'traditional',
+            tts_pace: agent.tts_pace !== undefined && agent.tts_pace !== null ? Number(agent.tts_pace) : 1.05,
             deliverables: parsedDeliverables,
             webhook_url: agent.webhook_url || '',
             oem: agent.oem || '',
@@ -315,6 +318,7 @@ export default function AgentFormPage() {
         language: agent.language || 'Hindi',
         voice: agent.voice || 'meera',
         calling_method: agent.calling_method || 'traditional',
+        tts_pace: agent.tts_pace !== undefined && agent.tts_pace !== null ? Number(agent.tts_pace) : 1.05,
         deliverables: parsedDeliverables,
         oem: agent.oem || '',
         use_case: agent.use_case || ''
@@ -997,9 +1001,9 @@ export default function AgentFormPage() {
 
                   {/* OEM Dropdown */}
                   <div className="col-md-6 position-relative" ref={oemDropdownRef}>
-                    <label className="form-label small text-dark d-flex align-items-center gap-1.5" style={{ fontWeight: 700 }}>
-                      <Target size={16} className="text-primary" />
-                      OEM (Manufacturer) <span className="text-danger">*</span>
+                    <label className="form-label small text-dark d-flex align-items-center gap-2" style={{ fontWeight: 700 }}>
+                      <Target size={16} className="text-primary flex-shrink-0" style={{ overflow: 'visible' }} />
+                      <span>OEM (Manufacturer) <span className="text-danger">*</span></span>
                     </label>
                     <div
                       className="form-select text-start d-flex justify-content-between align-items-center"
@@ -1100,9 +1104,9 @@ export default function AgentFormPage() {
 
                   {/* Use Case Dropdown */}
                   <div className="col-md-6 position-relative" ref={useCaseDropdownRef}>
-                    <label className="form-label small text-dark d-flex align-items-center gap-1.5" style={{ fontWeight: 700 }}>
-                      <Layers size={16} className="text-primary" />
-                      Use Case <span className="text-danger">*</span>
+                    <label className="form-label small text-dark d-flex align-items-center gap-2" style={{ fontWeight: 700 }}>
+                      <Layers size={16} className="text-primary flex-shrink-0" style={{ overflow: 'visible' }} />
+                      <span>Use Case <span className="text-danger">*</span></span>
                     </label>
                     <div
                       className="form-select text-start d-flex justify-content-between align-items-center"
@@ -1202,9 +1206,9 @@ export default function AgentFormPage() {
                   </div>
 
                   <div className="col-md-6 position-relative" ref={voiceDropdownRef}>
-                    <label className="form-label small text-dark d-flex align-items-center gap-1.5" style={{ fontWeight: 700 }}>
-                      <Volume2 size={16} className="text-primary" />
-                      Voice Model
+                    <label className="form-label small text-dark d-flex align-items-center gap-2" style={{ fontWeight: 700 }}>
+                      <Volume2 size={16} className="text-primary flex-shrink-0" style={{ overflow: 'visible' }} />
+                      <span>Voice Model</span>
                     </label>
                     {(() => {
                       const curVoice = VOICE_OPTIONS.find(v => v.id.toLowerCase() === (agentForm.voice || 'meera').toLowerCase()) || VOICE_OPTIONS[0];
@@ -1288,9 +1292,9 @@ export default function AgentFormPage() {
                   </div>
 
                   <div className="col-md-6 position-relative" ref={langDropdownRef}>
-                    <label className="form-label small text-dark d-flex align-items-center gap-1.5" style={{ fontWeight: 700 }}>
-                      <Globe size={16} className="text-primary" />
-                      Primary Call Language
+                    <label className="form-label small text-dark d-flex align-items-center gap-2" style={{ fontWeight: 700 }}>
+                      <Globe size={16} className="text-primary flex-shrink-0" style={{ overflow: 'visible' }} />
+                      <span>Primary Call Language</span>
                     </label>
                     {(() => {
                       const curLang = LANGUAGE_OPTIONS.find(l => l.id.toLowerCase() === (agentForm.language || 'Hindi').toLowerCase()) || LANGUAGE_OPTIONS[0];
@@ -1373,7 +1377,64 @@ export default function AgentFormPage() {
                     })()}
                   </div>
 
-                  <div className="col-12 position-relative" ref={userDropdownRef}>
+                  {/* TTS Pace Configuration */}
+                  <div className="col-md-6">
+                    <div className="d-flex justify-content-between align-items-center form-label mb-2">
+                      <span className="small text-dark d-inline-flex align-items-center gap-2" style={{ fontWeight: 700 }}>
+                        <Gauge size={16} className="text-primary flex-shrink-0" style={{ overflow: 'visible' }} />
+                        <span>TTS Pace (Speech Speed)</span>
+                      </span>
+                      <span className="text-secondary small" style={{ fontSize: '0.72rem' }}>
+                        Default: 1.05x
+                      </span>
+                    </div>
+                    <div
+                      className="d-flex align-items-center justify-content-between gap-3 px-3 bg-white border"
+                      style={{
+                        height: '44px',
+                        borderRadius: '10px',
+                        borderColor: '#dee2e6'
+                      }}
+                    >
+                      <input
+                        type="range"
+                        className="form-range flex-grow-1"
+                        min="0.5"
+                        max="2.0"
+                        step="0.05"
+                        value={agentForm.tts_pace ?? 1.05}
+                        onChange={(e) => setAgentForm({ ...agentForm, tts_pace: parseFloat(e.target.value) })}
+                        style={{ accentColor: '#EE5C06', cursor: 'pointer' }}
+                      />
+                      <div className="d-flex align-items-center gap-0.5 px-2 py-1 rounded-2" style={{ backgroundColor: 'rgba(238, 92, 6, 0.1)', color: '#EE5C06' }}>
+                        <input
+                          type="number"
+                          min="0.5"
+                          max="2.0"
+                          step="0.05"
+                          value={agentForm.tts_pace ?? 1.05}
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value);
+                            setAgentForm({ ...agentForm, tts_pace: isNaN(val) ? 1.05 : val });
+                          }}
+                          style={{
+                            width: '42px',
+                            border: 'none',
+                            background: 'transparent',
+                            color: '#EE5C06',
+                            fontWeight: 700,
+                            fontSize: '0.85rem',
+                            textAlign: 'right',
+                            outline: 'none',
+                            padding: 0
+                          }}
+                        />
+                        <span style={{ fontWeight: 700, fontSize: '0.85rem' }}>x</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="col-md-6 position-relative" ref={userDropdownRef}>
                     <label className="form-label small text-dark" style={{ fontWeight: 700 }}>
                       Mapped Dealership Account User
                     </label>

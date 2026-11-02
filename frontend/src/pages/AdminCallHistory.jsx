@@ -460,7 +460,6 @@ function AdminCallHistory() {
                   { id: 'All', name: 'All Statuses' },
                   { id: 'Initiated', name: 'Initiated' },
                   { id: 'Connected', name: 'Connected' },
-                  { id: 'Callback Scheduled', name: 'Callback Scheduled' },
                   { id: 'Busy', name: 'Busy' },
                   { id: 'No Answer', name: 'No Answer' },
                   { id: 'Failed', name: 'Failed' },
@@ -649,29 +648,31 @@ function AdminCallHistory() {
                         fontSize: '0.7rem',
                         fontWeight: 600,
                         backgroundColor: 
-                          call.status === 'CONNECTED' || call.status === 'COMPLETED' ? '#ECFDF5' 
-                          : call.status === 'CALLBACK_SCHEDULED' ? '#F5F3FF'
+                          call.status === 'CONNECTED' || call.status === 'COMPLETED' || call.status === 'CALLBACK_SCHEDULED' ? '#ECFDF5' 
                           : call.status === 'INITIATED' ? '#EFF6FF' 
                           : call.status === 'BUSY' ? '#FFF7ED'
                           : call.status === 'NO_ANSWER' ? '#FEFCE8'
                           : '#FEF2F2',
                         color: 
-                          call.status === 'CONNECTED' || call.status === 'COMPLETED' ? '#059669' 
-                          : call.status === 'CALLBACK_SCHEDULED' ? '#7C3AED'
+                          call.status === 'CONNECTED' || call.status === 'COMPLETED' || call.status === 'CALLBACK_SCHEDULED' ? '#059669' 
                           : call.status === 'INITIATED' ? '#2563EB' 
                           : call.status === 'BUSY' ? '#C2410C'
                           : call.status === 'NO_ANSWER' ? '#A16207'
                           : '#DC2626',
                         border: `1px solid ${
-                          call.status === 'CONNECTED' || call.status === 'COMPLETED' ? '#A7F3D0' 
-                          : call.status === 'CALLBACK_SCHEDULED' ? '#DDD6FE'
+                          call.status === 'CONNECTED' || call.status === 'COMPLETED' || call.status === 'CALLBACK_SCHEDULED' ? '#A7F3D0' 
                           : call.status === 'INITIATED' ? '#BFDBFE' 
                           : call.status === 'BUSY' ? '#FFEDD5'
                           : call.status === 'NO_ANSWER' ? '#FEF08A'
                           : '#FCA5A5'
                         }`
                       }}>
-                        {call.status ? (call.status === 'NO_ANSWER' ? 'No Answer' : call.status.toLowerCase().replace(/_/g, ' ')) : 'unknown'}
+                        {call.status ? (
+                          (call.status === 'CONNECTED' || call.status === 'COMPLETED' || call.status === 'CALLBACK_SCHEDULED')
+                            ? 'Connected'
+                            : call.status === 'NO_ANSWER' ? 'No Answer' 
+                            : call.status.toLowerCase().replace(/_/g, ' ')
+                        ) : 'unknown'}
                       </span>
                     </td>
                     <td className="text-end" style={{ paddingRight: '20px' }}>
@@ -791,6 +792,80 @@ function AdminCallHistory() {
                       <span className="detail-label">Duration</span>
                       <span className="detail-value">{formatDuration(detailsCall.duration)}</span>
                     </div>
+                    <div className="col-6 col-sm-3">
+                      <span className="detail-label">Meaningful Conv.</span>
+                      <span className="detail-value">
+                        {detailsCall.meaningful_conversation === true ? (
+                          <span className="badge" style={{ background: "#ECFDF5", color: "#059669", border: "1px solid #A7F3D0", fontSize: "0.75rem" }}>Yes</span>
+                        ) : detailsCall.meaningful_conversation === false ? (
+                          <span className="badge" style={{ background: "#FFFBEB", color: "#D97706", border: "1px solid #FDE68A", fontSize: "0.75rem" }}>No</span>
+                        ) : (
+                          <span className="text-muted" style={{ fontSize: "0.75rem" }}>-</span>
+                        )}
+                      </span>
+                    </div>
+                    {(() => {
+                      const entities = detailsCall.extracted_entities || {};
+                      let rawCb = detailsCall.callback_date
+                        || entities['Callback Date Time']
+                        || entities['callback_date_time']
+                        || entities['callback_datetime']
+                        || entities['callback_date']
+                        || entities['Callback Date']
+                        || entities['callback']
+                        || detailsCall.contact?.next_attempt_at
+                        || detailsCall.contact?.additional_context?.callback_date;
+
+                      if (!rawCb && typeof entities === 'object') {
+                        const cbKey = Object.keys(entities).find(k => k.toLowerCase().includes('callback'));
+                        if (cbKey && entities[cbKey]) rawCb = entities[cbKey];
+                      }
+
+                      const isScheduled = detailsCall.status === 'CALLBACK_SCHEDULED'
+                        || detailsCall.contact?.status === 'CALLBACK_SCHEDULED'
+                        || entities.is_callback_scheduled === true
+                        || (rawCb && String(rawCb).toLowerCase() !== 'no' && String(rawCb).toLowerCase() !== 'none' && String(rawCb).toLowerCase() !== 'false');
+
+                      let formattedDate = null;
+                      if (rawCb) {
+                        const d = new Date(rawCb);
+                        if (!isNaN(d.getTime())) {
+                          formattedDate = d.toLocaleString('en-IN', {
+                            day: 'numeric',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            hour12: true
+                          });
+                        } else {
+                          formattedDate = String(rawCb);
+                        }
+                      }
+
+                      return (
+                        <div className="col-6 col-sm-3">
+                          <span className="detail-label">Callback</span>
+                          <span className="detail-value">
+                            {isScheduled ? (
+                              <div className="d-flex flex-column align-items-start">
+                                <span className="badge" style={{ background: "#F5F3FF", color: "#7C3AED", border: "1px solid #DDD6FE", fontSize: "0.75rem" }}>
+                                  Scheduled
+                                </span>
+                                {formattedDate && (
+                                  <span className="text-secondary" style={{ fontSize: "0.72rem", fontWeight: 500, marginTop: "2px" }}>
+                                    {formattedDate}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="badge" style={{ background: "#F3F4F6", color: "#6B7280", border: "1px solid #E5E7EB", fontSize: "0.75rem" }}>
+                                No
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                      );
+                    })()}
                     {detailsCall.call_end_reason && (
                       <div className="col-6 col-sm-3">
                         <span className="detail-label">End Reason</span>

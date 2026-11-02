@@ -88,7 +88,7 @@ const validateCampaignInput = async (name, agent_id, org_id, user = null, workfl
 // POST /api/campaign - Create Campaign
 const createCampaign = async (req, res) => {
   try {
-    const { name, agent_id, status, retry_enabled, retry_max, retry_intervals, is_api, webhookTargetUrl, webhook_target_url, workflow_enabled, workflow_id } = req.body;
+    const { name, agent_id, status, retry_enabled, retry_max, retry_intervals, retry_on_non_meaningful, is_api, webhookTargetUrl, webhook_target_url, workflow_enabled, workflow_id } = req.body;
 
     const isWorkflowEnabledBool = workflow_enabled === true || workflow_enabled === 'true';
 
@@ -167,6 +167,7 @@ const createCampaign = async (req, res) => {
         retry_enabled: retry_enabled !== undefined ? Boolean(retry_enabled) : undefined,
         retry_max: retry_max !== undefined ? Number(retry_max) : undefined,
         retry_intervals: retry_intervals !== undefined ? retry_intervals : undefined,
+        retry_on_non_meaningful: retry_on_non_meaningful !== undefined ? Boolean(retry_on_non_meaningful) : undefined,
         is_api: isApiBool,
         webhookTargetUrl: isApiBool && targetWebhookUrl ? targetWebhookUrl.trim() : null,
         agent_locked: true
@@ -750,6 +751,12 @@ const applyCampaignStatusUpdate = async (campaign, newStatus, user) => {
     pollAndQueueRetries().catch(err => console.error('[Campaign Controller] Error triggering retry scheduler on resume:', err.message));
   }
 
+  try {
+    const { notifyDispatcher } = require('../queues/queue.manager');
+    notifyDispatcher();
+  } catch (dispErr) {
+    console.error('[Campaign Status] notifyDispatcher error:', dispErr.message);
+  }
   return { success: true, campaign: updated };
 };
 
@@ -800,7 +807,7 @@ const updateCampaignStatus = async (req, res) => {
 const updateCampaign = async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, agent_id, status, retry_enabled, retry_max, retry_intervals, is_api, webhookTargetUrl, webhook_target_url } = req.body;
+    const { name, agent_id, status, retry_enabled, retry_max, retry_intervals, retry_on_non_meaningful, is_api, webhookTargetUrl, webhook_target_url } = req.body;
 
     const userRoleUpper = req.user?.role ? String(req.user.role).toUpperCase() : '';
     const existingWhere = { id };
@@ -914,6 +921,9 @@ const updateCampaign = async (req, res) => {
     }
     if (retry_intervals !== undefined) {
       updateData.retry_intervals = retry_intervals;
+    }
+    if (retry_on_non_meaningful !== undefined) {
+      updateData.retry_on_non_meaningful = Boolean(retry_on_non_meaningful);
     }
 
     const updated = await prisma.campaign.update({

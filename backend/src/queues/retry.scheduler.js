@@ -128,10 +128,11 @@ async function pollAndQueueRetries() {
         affectedCampaignIds.add(campaign.id);
 
         const isCallbackScheduled = (contact.status === 'CALLBACK_SCHEDULED');
+        const shouldRetry = isCallbackScheduled || Boolean(campaign.retry_enabled) || Boolean(campaign.retry_on_non_meaningful);
 
         // Strict guard: Verify retry is enabled and max retries not exceeded (bypassed for explicitly scheduled callbacks)
-        if (!isCallbackScheduled && (!campaign.retry_enabled || (contact.attempts > campaign.retry_max))) {
-          console.log(`[Retry Scheduler] Contact ${contact.id} not eligible for retry (retry_enabled: ${campaign.retry_enabled}, attempts: ${contact.attempts}, max: ${campaign.retry_max}). Clearing schedule.`);
+        if (!isCallbackScheduled && (!shouldRetry || (contact.attempts > campaign.retry_max))) {
+          console.log(`[Retry Scheduler] Contact ${contact.id} not eligible for retry (retry_enabled: ${campaign.retry_enabled}, retry_on_non_meaningful: ${campaign.retry_on_non_meaningful}, attempts: ${contact.attempts}, max: ${campaign.retry_max}). Clearing schedule.`);
           await prisma.contact.updateMany({
             where: { id: contact.id },
             data: {
@@ -142,51 +143,14 @@ async function pollAndQueueRetries() {
           });
           continue;
         }
+      }
 
-        const updateResult = await prisma.contact.updateMany({
-          where: {
-            id: contact.id,
-            next_attempt_at: {
-              lte: now
-            }
-          },
-          data: {
-            next_attempt_at: null
-          }
-        });
-
-        if (updateResult.count === 0) {
-          // Already claimed/queued by another scheduler instance
-          continue;
-        }
-
-        console.log(`[Retry Scheduler] Claimed contact ${contact.id} (${contact.number}). Re-queueing to SQS.`);
-
-        const apiKey = campaign?.agent?.user?.proxy_api_key || campaign?.user?.proxy_api_key || undefined;
-        const workflowId = campaign?.agent?.id || undefined;
-        const callApi = process.env.AGENT_CALL_API_URL;
-
-        const payload = buildCallPayload(contact, campaign, workflowId);
-        if (isCallbackScheduled) {
-          payload.is_callback = true;
-        }
-
-        const jobPrefix = isCallbackScheduled ? 'callback' : 'retry';
-        const retryJobId = `camp_${campaign.id}_contact_${contact.id}_${jobPrefix}_${(contact.attempts || 0) + 1}_${Date.now()}`;
-        await callQueue.add('trigger-call', {
-          contact_id: contact.id,
-          contact_number: String(contact.number),
-          campaign_id: campaign.id,
-          org_id: contact.org_id,
-          campaign_agent_id: campaign?.agent_id || null,
-          apiKey,
-          callApi,
-          payload,
-          workflowId,
-          is_callback: isCallbackScheduled
-        }, { jobId: retryJobId });
-
-        console.log(`[Retry Scheduler] Contact ${contact.id} successfully queued for ${jobPrefix} call (JobId: ${retryJobId}).`);
+      // Notify Queue Manager to dispatch due retries adhering to Concurrency and Priority rules
+      try {
+        const { notifyDispatcher } = require('./queue.manager');
+        notifyDispatcher();
+      } catch (dispErr) {
+        // non-blocking
       }
     }
 
@@ -200,7 +164,8 @@ async function pollAndQueueRetries() {
           status: CAMPAIGN_STATUS.RUNNING,
           is_deleted: false,
           workflow_enabled: false,
-          retry_enabled: false
+          retry_enabled: false,
+          retry_on_non_meaningful: false
         }
       },
       select: { id: true, campaign_id: true }
@@ -222,7 +187,6 @@ async function pollAndQueueRetries() {
     }
 
     // STEP 3: Recover pending first-attempt contacts missed during pause/resume or queue drops (standard campaigns only)
-    // Only recover contacts stranded for at least 5 minutes to prevent race conditions with newly queued campaigns
     const strandedCutoff = new Date(now.getTime() - 5 * 60 * 1000);
     const pendingContacts = await prisma.contact.findMany({
       where: {
@@ -230,7 +194,7 @@ async function pollAndQueueRetries() {
         is_called: false,
         attempts: 0,
         next_attempt_at: null,
-        status: { not: 'INITIATED' },
+        status: { in: ['NOT_YET_CALLED', 'QUEUED'] },
         created_date: { lt: strandedCutoff },
         updated_date: { lt: strandedCutoff },
         campaign: {
@@ -239,64 +203,27 @@ async function pollAndQueueRetries() {
           workflow_enabled: false
         }
       },
-      include: {
-        campaign: {
-          include: {
-            agent: {
-              include: {
-                user: true
-              }
-            },
-            user: true
-          }
-        }
-      },
-      take: 100
+      select: { id: true, campaign_id: true }
     });
 
     if (pendingContacts.length > 0) {
-      console.log(`[Retry Scheduler] Found ${pendingContacts.length} pending initial contacts. Queueing to SQS.`);
-
-      for (const contact of pendingContacts) {
-        const campaign = contact.campaign;
-        affectedCampaignIds.add(campaign.id);
-
-        const lockTime = new Date(Date.now() + 5 * 60 * 1000);
-        const claimResult = await prisma.contact.updateMany({
-          where: {
-            id: contact.id,
-            is_called: false,
-            attempts: 0,
-            next_attempt_at: null,
-            status: { not: 'INITIATED' }
-          },
-          data: {
-            next_attempt_at: lockTime
-          }
-        });
-
-        if (claimResult.count === 0) continue;
-
-        const apiKey = campaign?.agent?.user?.proxy_api_key || campaign?.user?.proxy_api_key || undefined;
-        const workflowId = campaign?.agent?.id || undefined;
-        const callApi = process.env.AGENT_CALL_API_URL;
-
-        const payload = buildCallPayload(contact, campaign, workflowId);
-
-        const initialJobId = `camp_${campaign.id}_contact_${contact.id}_init`;
-        await callQueue.add('trigger-call', {
-          contact_id: contact.id,
-          contact_number: String(contact.number),
-          campaign_id: campaign.id,
-          org_id: contact.org_id,
-          campaign_agent_id: campaign?.agent_id || null,
-          apiKey,
-          callApi,
-          payload,
-          workflowId
-        }, { jobId: initialJobId });
+      console.log(`[Retry Scheduler] Found ${pendingContacts.length} pending initial contacts. Re-queueing via Queue Manager.`);
+      const pendingIds = pendingContacts.map(c => c.id);
+      await prisma.contact.updateMany({
+        where: { id: { in: pendingIds } },
+        data: { status: 'QUEUED' }
+      });
+      for (const c of pendingContacts) {
+        affectedCampaignIds.add(c.campaign_id);
+      }
+      try {
+        const { notifyDispatcher } = require('./queue.manager');
+        notifyDispatcher();
+      } catch (dispErr) {
+        // non-blocking
       }
     }
+
 
     // STEP 4: Check completion for affected or all active RUNNING campaigns
     if (affectedCampaignIds.size > 0) {

@@ -150,9 +150,9 @@ function AdminPanel({ tab }) {
   const [newOemName, setNewOemName] = useState('');
   const [creatingOem, setCreatingOem] = useState(false);
   const [orgCreateModalOpen, setOrgCreateModalOpen] = useState(false);
-  const [createOrgForm, setCreateOrgForm] = useState({ name: '', ratePerMinute: '', expiryDate: '' });
+  const [createOrgForm, setCreateOrgForm] = useState({ name: '', ratePerMinute: '', expiryDate: '', priority: 'LOW' });
   const [orgDetailsEditModalOpen, setOrgDetailsEditModalOpen] = useState(false);
-  const [editOrgForm, setEditOrgForm] = useState({ name: '', ratePerMinute: '', expiryDate: '' });
+  const [editOrgForm, setEditOrgForm] = useState({ name: '', ratePerMinute: '', expiryDate: '', priority: 'LOW' });
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -334,7 +334,8 @@ function AdminPanel({ tab }) {
         name: createOrgForm.name.trim(),
         organization_id: selectedOrgId,
         ratePerMinute: parseFloat(createOrgForm.ratePerMinute),
-        expiryDate: new Date(createOrgForm.expiryDate).toISOString()
+        expiryDate: new Date(createOrgForm.expiryDate).toISOString(),
+        priority: createOrgForm.priority || 'LOW'
       };
 
       await axios.post('/api/orgs', payload, {
@@ -370,7 +371,8 @@ function AdminPanel({ tab }) {
       const payload = {
         name: editOrgForm.name.trim(),
         ratePerMinute: parseFloat(editOrgForm.ratePerMinute),
-        expiryDate: new Date(editOrgForm.expiryDate).toISOString()
+        expiryDate: new Date(editOrgForm.expiryDate).toISOString(),
+        priority: editOrgForm.priority || 'LOW'
       };
 
       await axios.put(`/api/orgs/${editingOrg.id}`, payload, {
@@ -1452,6 +1454,12 @@ function AdminPanel({ tab }) {
                                   >
                                     {isExpired ? 'Inactive' : 'Active'}
                                   </span>
+                                  <span
+                                    className={`badge px-2 py-1 ms-1 rounded-2 ${org.priority === 'HIGH' ? 'bg-danger-subtle text-danger border border-danger-subtle' : 'bg-secondary-subtle text-secondary'}`}
+                                    style={{ fontSize: '0.65rem', fontWeight: 600 }}
+                                  >
+                                    {org.priority === 'HIGH' ? 'High Priority' : 'Low Priority'}
+                                  </span>
                                 </div>
                                 <span className="text-muted small mt-1" style={{ fontSize: '0.75rem' }}>
                                   Expiry: {org.expiryDate ? new Date(org.expiryDate).toLocaleDateString(undefined, { timeZone: 'UTC' }) : 'N/A'}
@@ -1471,7 +1479,8 @@ function AdminPanel({ tab }) {
                                     setEditOrgForm({
                                       name: org.name,
                                       ratePerMinute: org.ratePerMinute ?? 0,
-                                      expiryDate: org.expiryDate ? new Date(org.expiryDate).toISOString().split('T')[0] : ''
+                                      expiryDate: org.expiryDate ? new Date(org.expiryDate).toISOString().split('T')[0] : '',
+                                      priority: org.priority || 'LOW',
                                     });
                                     setOrgDetailsEditModalOpen(true);
                                   }}
@@ -2218,6 +2227,18 @@ function AdminPanel({ tab }) {
                       style={{ borderRadius: '10px', fontSize: '0.85rem' }}
                     />
                   </div>
+                  <div className="mb-3">
+                    <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>Queue Priority</label>
+                    <select
+                      className="form-select"
+                      value={createOrgForm.priority || 'LOW'}
+                      onChange={(e) => setCreateOrgForm({ ...createOrgForm, priority: e.target.value })}
+                      style={{ borderRadius: '10px', fontSize: '0.85rem' }}
+                    >
+                      <option value="LOW">Low Priority (Default)</option>
+                      <option value="HIGH">High Priority (Top Queue Access)</option>
+                    </select>
+                  </div>
                 </div>
                 <div className="modal-footer border-0 pt-1">
                   <button type="button" className="btn btn-light py-2 px-3" style={{ borderRadius: '10px', fontSize: '0.85rem' }} onClick={() => setOrgCreateModalOpen(false)}>Cancel</button>
@@ -2280,6 +2301,18 @@ function AdminPanel({ tab }) {
                       onChange={(e) => setEditOrgForm({ ...editOrgForm, expiryDate: e.target.value })}
                       style={{ borderRadius: '10px', fontSize: '0.85rem' }}
                     />
+                  </div>
+                  <div className="mb-3">
+                    <label className="form-label small text-secondary" style={{ fontWeight: 600 }}>Queue Priority</label>
+                    <select
+                      className="form-select"
+                      value={editOrgForm.priority || 'LOW'}
+                      onChange={(e) => setEditOrgForm({ ...editOrgForm, priority: e.target.value })}
+                      style={{ borderRadius: '10px', fontSize: '0.85rem' }}
+                    >
+                      <option value="LOW">Low Priority (Default)</option>
+                      <option value="HIGH">High Priority (Top Queue Access)</option>
+                    </select>
                   </div>
                 </div>
                 <div className="modal-footer border-0 pt-1">

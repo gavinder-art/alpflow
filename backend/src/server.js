@@ -12,6 +12,8 @@ if (process.env.START_WORKERS !== 'false') {
   require('./queues/call.worker');
   const { startRetryScheduler } = require('./queues/retry.scheduler');
   startRetryScheduler(60 * 1000);
+  const { startDispatcherWorker } = require('./queues/queue.manager');
+  startDispatcherWorker(3000);
 } else {
   console.log('[Server] Running server without in-process queue workers (START_WORKERS=false).');
 }

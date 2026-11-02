@@ -203,36 +203,32 @@ async function processContactUploadJob(job) {
           return;
         }
 
-        for (const c of contacts) {
-          const currentCampaign = await prisma.campaign.findUnique({
-            where: { id: campaign_id },
-            select: { status: true, user_id: true }
-          });
-          if (currentCampaign?.status === CAMPAIGN_STATUS.PAUSED || currentCampaign?.status === CAMPAIGN_STATUS.STOPPED) {
-            console.log(`[Contact Worker] Campaign ${campaign_id} is ${currentCampaign.status}. Exiting call trigger loop.`);
-            break;
-          }
-
-          if (isWorkflowCampaign) {
+        if (isWorkflowCampaign) {
+          for (const c of contacts) {
+            const currentCampaign = await prisma.campaign.findUnique({
+              where: { id: campaign_id },
+              select: { status: true, user_id: true }
+            });
+            if (currentCampaign?.status === CAMPAIGN_STATUS.PAUSED || currentCampaign?.status === CAMPAIGN_STATUS.STOPPED) {
+              break;
+            }
             const wfResult = await initializeContactWorkflow(c, campaign, campaign.workflow);
             if (wfResult?.agentId) {
               await triggerWorkflowStepCall(c, campaign, wfResult.agentId, wfResult.state);
             }
-          } else {
-            const payload = buildCallPayload(c, campaign, workflowId);
-            await callQueue.add('trigger-call', {
-              contact_id: c.id,
-              call_id: c.id,
-              contact_number: String(c.number),
-              campaign_id: campaign_id,
-              org_id: org_id || campaign.org_id,
-              campaign_agent_id: campaign?.agent_id || null,
-              apiKey,
-              callApi,
-              payload,
-              workflowId
-            }, { jobId: `camp_${campaign_id}_contact_${c.id}_init` });
           }
+        } else {
+          const contactIds = contacts.map(c => c.id);
+          await prisma.contact.updateMany({
+            where: {
+              id: { in: contactIds },
+              is_called: false,
+              status: { in: ['NOT_YET_CALLED', 'QUEUED'] }
+            },
+            data: { status: 'QUEUED' }
+          });
+          const { notifyDispatcher } = require('./queue.manager');
+          notifyDispatcher();
         }
         return;
       }
@@ -280,6 +276,7 @@ async function processContactUploadJob(job) {
               org_id: org_id,
               name: c.name,
               number: numStr,
+              status: 'QUEUED',
               additional_context: c.additional_context || null
             });
           }
@@ -363,81 +360,24 @@ async function processContactUploadJob(job) {
           return;
         }
 
-        for (const c of contactsWithIds) {
-          // Dynamic status check to abort loop if campaign has been paused
-          const currentCampaign = await prisma.campaign.findUnique({
-            where: { id: campaign_id },
-            select: { status: true, user_id: true }
-          });
-          if (currentCampaign?.status === CAMPAIGN_STATUS.PAUSED || currentCampaign?.status === CAMPAIGN_STATUS.STOPPED) {
-            console.log(`[Contact Worker] Campaign ${campaign_id} is ${currentCampaign.status}. Exiting call trigger loop.`);
-            break;
-          }
-
-          // Check Wallet Balance and Expiry in loop
-          if (currentCampaign?.user_id) {
-            const user = await prisma.user.findUnique({
-              where: { id: currentCampaign.user_id }
+        if (isWorkflowCampaign) {
+          for (const c of contactsWithIds) {
+            const currentCampaign = await prisma.campaign.findUnique({
+              where: { id: campaign_id },
+              select: { status: true, user_id: true }
             });
-            if (user) {
-              if (user.role === 'SUPERADMIN') {
-                // Super Admin has unlimited credits and no validation checks
-              } else {
-                // Check Org Expiry and Wallet Balance
-                if (user.org_id) {
-                  const org = await prisma.org.findUnique({
-                    where: { id: user.org_id }
-                  });
-                  if (org) {
-                    if (org.expiryDate && new Date() >= new Date(org.expiryDate)) {
-                      console.log(`[Contact Worker] Auto-pausing campaign ${campaign_id} because organization has expired.`);
-                      await prisma.campaign.update({
-                        where: { id: campaign_id },
-                        data: { status: CAMPAIGN_STATUS.PAUSED }
-                      });
-                      break; // Stop triggers
-                    }
-
-                    const rate = await getEffectiveRatePerMinute(currentCampaign.user_id);
-                    const hasInsufficientBalance = org.walletBalance <= 0 || org.walletBalance < rate;
-                    if (hasInsufficientBalance) {
-                      console.log(`[Contact Worker] Auto-pausing campaign ${campaign_id} due to insufficient balance.`);
-                      await prisma.campaign.update({
-                        where: { id: campaign_id },
-                        data: { status: CAMPAIGN_STATUS.PAUSED }
-                      });
-                      break; // Stop triggers
-                    }
-                  }
-                }
-              }
+            if (currentCampaign?.status === CAMPAIGN_STATUS.PAUSED || currentCampaign?.status === CAMPAIGN_STATUS.STOPPED) {
+              break;
             }
-          }
-
-          if (isWorkflowCampaign) {
             const wfResult = await initializeContactWorkflow(c, campaign, campaign.workflow);
             if (wfResult?.agentId) {
               await triggerWorkflowStepCall(c, campaign, wfResult.agentId, wfResult.state);
             }
-          } else {
-            const payload = buildCallPayload(c, campaign, workflowId);
-
-            // Delegate to SQS call queue
-            await callQueue.add('trigger-call', {
-              contact_id: c.id,
-              call_id: c.id,
-              contact_number: String(c.number),
-              campaign_id: campaign_id,
-              org_id: org_id,
-              campaign_agent_id: campaign?.agent_id || null,
-              apiKey,
-              callApi,
-              payload,
-              workflowId
-            }, { jobId: `camp_${campaign_id}_contact_${c.id}_init` });
           }
+        } else {
+          const { notifyDispatcher } = require('./queue.manager');
+          notifyDispatcher();
         }
-
       } else {
         // Fallback for single contact creation (backward compatibility)
         let org_id = data.org_id;
@@ -571,19 +511,12 @@ async function processContactUploadJob(job) {
         } else {
           const payload = buildCallPayload(contact, campaign, workflowId);
 
-          // Delegate to SQS call queue
-          await callQueue.add('trigger-call', {
-            contact_id: contact.id,
-            call_id: contact.id,
-            contact_number: String(contact.number),
-            campaign_id: contact.campaign_id,
-            org_id: org_id || 'default-org',
-            campaign_agent_id: campaign?.agent_id || null,
-            apiKey,
-            callApi,
-            payload,
-            workflowId
-          }, { jobId: `camp_${contact.campaign_id}_contact_${contact.id}_init` });
+          await prisma.contact.update({
+            where: { id: contact.id },
+            data: { status: 'QUEUED' }
+          });
+          const { notifyDispatcher } = require('./queue.manager');
+          notifyDispatcher();
         }
       }
     } catch (error) {
