@@ -79,13 +79,7 @@ const doughnutOptions = {
   maintainAspectRatio: false,
   plugins: {
     legend: {
-      position: 'right',
-      labels: {
-        font: { family: 'Outfit, sans-serif', size: 9, weight: '600' },
-        color: '#4b5563',
-        usePointStyle: true,
-        padding: 8
-      }
+      display: false
     },
     tooltip: {
       backgroundColor: '#1f2937',
@@ -170,10 +164,10 @@ function CampaignAnalytics({ campaignId, campaignName, onGoalClick }) {
     return matched ? matched.name : agentFilter;
   }, [agentFilter, agentOptions]);
 
-  // Call Outcomes Chart data
-  const outcomeChartData = useMemo(() => {
+  // Outcome stats list for table view & chart
+  const outcomeStats = useMemo(() => {
     if (!analyticsData || !analyticsData.statusDistribution) {
-      return { labels: [], datasets: [] };
+      return { items: [], total: 0 };
     }
     const dist = { ...analyticsData.statusDistribution };
     if (dist.RETRY_SCHEDULED) {
@@ -181,7 +175,7 @@ function CampaignAnalytics({ campaignId, campaignName, onGoalClick }) {
     }
     const mapping = [
       { key: 'CONNECTED', label: 'Connected', color: '#10b981', hoverColor: '#059669' },
-      { key: 'CALLBACK_SCHEDULED', label: 'Callback / Retry Scheduled', color: '#7c3aed', hoverColor: '#6d28d9' },
+      { key: 'CALLBACK_SCHEDULED', label: 'Callback Scheduled', color: '#7c3aed', hoverColor: '#6d28d9' },
       { key: 'BUSY', label: 'Busy', color: '#f59e0b', hoverColor: '#d97706' },
       { key: 'NO_ANSWER', label: 'No Answer', color: '#3b82f6', hoverColor: '#2563eb' },
       { key: 'INITIATED', label: 'Initiated', color: '#06b6d4', hoverColor: '#0891b2' },
@@ -192,22 +186,36 @@ function CampaignAnalytics({ campaignId, campaignName, onGoalClick }) {
     ];
     const activeMapping = mapping.filter(m => dist[m.key] > 0);
     const finalMapping = activeMapping.length > 0 ? activeMapping : mapping;
+    const items = finalMapping.map(m => ({
+      ...m,
+      value: dist[m.key] || 0
+    }));
+    const total = items.reduce((sum, item) => sum + item.value, 0);
+    return { items, total };
+  }, [analyticsData]);
+
+  // Call Outcomes Chart data
+  const outcomeChartData = useMemo(() => {
+    const { items } = outcomeStats;
+    if (items.length === 0) {
+      return { labels: [], datasets: [] };
+    }
     return {
-      labels: finalMapping.map(m => m.label),
+      labels: items.map(m => m.label),
       datasets: [
         {
           label: 'Contacts',
-          data: finalMapping.map(m => dist[m.key] || 0),
-          backgroundColor: finalMapping.map(m => m.color),
-          hoverBackgroundColor: finalMapping.map(m => m.hoverColor),
+          data: items.map(m => m.value),
+          backgroundColor: items.map(m => m.color),
+          hoverBackgroundColor: items.map(m => m.hoverColor),
           borderWidth: chart3Type === 'doughnut' ? 2 : 1.5,
-          borderColor: chart3Type === 'doughnut' ? '#ffffff' : finalMapping.map(m => m.color),
+          borderColor: chart3Type === 'doughnut' ? '#ffffff' : items.map(m => m.color),
           borderRadius: chart3Type === 'doughnut' ? 0 : 8,
           barThickness: 18,
         }
       ]
     };
-  }, [analyticsData, chart3Type]);
+  }, [outcomeStats, chart3Type]);
 
   // Duration stats percentages
   const durationStats = useMemo(() => {
@@ -520,13 +528,64 @@ function CampaignAnalytics({ campaignId, campaignName, onGoalClick }) {
                     </div>
                   </div>
 
-                  <div className="chart-container mt-auto mb-auto" style={{ position: 'relative', height: '190px', width: '100%', overflow: 'hidden' }}>
-                    {chart3Type === 'doughnut' ? (
-                      <Doughnut data={outcomeChartData} options={doughnutOptions} />
-                    ) : (
+                  {chart3Type === 'doughnut' ? (
+                    <div className="d-flex align-items-center justify-content-center flex-grow-1 my-auto" style={{ minHeight: '190px', gap: '16px' }}>
+                      {/* Donut Chart - Prominent & clean */}
+                      <div style={{ position: 'relative', width: '185px', height: '185px', flexShrink: 0 }}>
+                        <Doughnut data={outcomeChartData} options={doughnutOptions} />
+                      </div>
+
+                      {/* Outcomes Table - Compact width, tight gap between label & number */}
+                      <div className="my-auto" style={{ maxHeight: '185px', overflowY: 'auto' }}>
+                        <table style={{ width: 'auto', borderCollapse: 'collapse', fontSize: '0.725rem' }}>
+                          <tbody>
+                            {outcomeStats.items.map((item) => (
+                              <tr key={item.key}>
+                                <td style={{ padding: '3px 16px 3px 0', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                                  <div className="d-flex align-items-center" style={{ gap: '8px' }}>
+                                    <span
+                                      style={{
+                                        display: 'inline-block',
+                                        width: '7px',
+                                        height: '7px',
+                                        borderRadius: '50%',
+                                        backgroundColor: item.color,
+                                        flexShrink: 0
+                                      }}
+                                    />
+                                    <span
+                                      style={{
+                                        fontWeight: 500,
+                                        color: '#4b5563',
+                                        fontSize: '0.725rem'
+                                      }}
+                                    >
+                                      {item.label}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td style={{ padding: '3px 0 3px 0', textAlign: 'right', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                                  <span
+                                    className="text-dark"
+                                    style={{
+                                      fontWeight: 700,
+                                      fontSize: '0.75rem'
+                                    }}
+                                  >
+                                    {item.value}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="chart-container mt-auto mb-auto" style={{ position: 'relative', height: '190px', width: '100%', overflow: 'hidden' }}>
                       <Bar data={outcomeChartData} options={{ ...chartOptionsBase, plugins: { ...chartOptionsBase.plugins, legend: { display: false } } }} />
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
