@@ -10,6 +10,8 @@ const DISPATCH_PACING_MS = parseInt(process.env.DISPATCH_PACING_MS, 10) || 50;
 let isDispatching = false;
 let dispatchPending = false;
 let backgroundTicker = null;
+let highFreshCursor = 0;
+let highRetryCursor = 0;
 
 function formatDueDate(dateVal) {
   if (!dateVal) return "";
@@ -204,16 +206,21 @@ async function runDispatchCycle() {
       }
 
       const activeHighIds = Object.keys(freshMap);
-      if (activeHighIds.length > 0) {
+      const numHighFresh = activeHighIds.length;
+      if (numHighFresh > 0) {
         let addedInRound = true;
         while (availableSlots > 0 && addedInRound) {
           addedInRound = false;
-          for (const campId of activeHighIds) {
-            if (availableSlots > 0 && freshMap[campId].contacts.length > 0) {
+          for (let i = 0; i < numHighFresh; i++) {
+            if (availableSlots <= 0) break;
+            const currentIndex = (highFreshCursor + i) % numHighFresh;
+            const campId = activeHighIds[currentIndex];
+            if (freshMap[campId].contacts.length > 0) {
               const contact = freshMap[campId].contacts.shift();
               selectedContactsToDispatch.push({ contact, campaign: freshMap[campId].campaign });
               availableSlots--;
               addedInRound = true;
+              highFreshCursor = (currentIndex + 1) % numHighFresh;
             }
           }
         }
@@ -258,16 +265,21 @@ async function runDispatchCycle() {
         }
 
         const activeRetryHighIds = Object.keys(retryMap);
-        if (activeRetryHighIds.length > 0) {
+        const numHighRetry = activeRetryHighIds.length;
+        if (numHighRetry > 0) {
           let addedInRound = true;
           while (availableSlots > 0 && addedInRound) {
             addedInRound = false;
-            for (const campId of activeRetryHighIds) {
-              if (availableSlots > 0 && retryMap[campId].contacts.length > 0) {
+            for (let i = 0; i < numHighRetry; i++) {
+              if (availableSlots <= 0) break;
+              const currentIndex = (highRetryCursor + i) % numHighRetry;
+              const campId = activeRetryHighIds[currentIndex];
+              if (retryMap[campId].contacts.length > 0) {
                 const contact = retryMap[campId].contacts.shift();
                 selectedContactsToDispatch.push({ contact, campaign: retryMap[campId].campaign });
                 availableSlots--;
                 addedInRound = true;
+                highRetryCursor = (currentIndex + 1) % numHighRetry;
               }
             }
           }
