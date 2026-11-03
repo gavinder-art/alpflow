@@ -4,10 +4,20 @@ const crypto = require('crypto');
  * Lightweight In-Process Asynchronous Job Queue
  * Replaces AWS SQS FIFO queues with direct event loop dispatching (setImmediate).
  * Provides the same queue.add(name, data) interface without external network dependencies.
+ * Includes real-time waiting/active job tracking and getJobCounts() for accurate concurrency guards.
  */
 class InMemoryQueue {
   constructor(name) {
     this.name = name;
+    this.waitingCount = 0;
+    this.activeCount = 0;
+  }
+
+  async getJobCounts() {
+    return {
+      waiting: this.waitingCount,
+      active: this.activeCount
+    };
   }
 
   async add(jobName, data, options = {}) {
@@ -19,10 +29,14 @@ class InMemoryQueue {
       timestamp: new Date()
     };
 
-    console.log(`[Queue Dispatcher] Enqueued job "${jobName}" (${jobId}) on ${this.name}`);
+    this.waitingCount++;
+    console.log(`[Queue Dispatcher] Enqueued job "${jobName}" (${jobId}) on ${this.name} (Waiting: ${this.waitingCount}, Active: ${this.activeCount})`);
 
     // Asynchronously dispatch job execution without blocking the caller
     setImmediate(async () => {
+      this.waitingCount = Math.max(0, this.waitingCount - 1);
+      this.activeCount++;
+
       try {
         if (this.name === 'contact-upload' || jobName === 'bulk-upload') {
           const { processContactUploadJob } = require('./contact.worker');
@@ -42,6 +56,8 @@ class InMemoryQueue {
         }
       } catch (err) {
         console.error(`[Queue Dispatcher Error] Failed processing job ${jobId} on ${this.name}:`, err.message);
+      } finally {
+        this.activeCount = Math.max(0, this.activeCount - 1);
       }
     });
 
