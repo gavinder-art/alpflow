@@ -90,6 +90,8 @@ const buildCallLogsWhere = async (query, orgId, user) => {
       where.status = { in: [CALL_STATUS.CONNECTED, 'COMPLETED', CALL_STATUS.CALLBACK_SCHEDULED] };
     } else if (s === 'CALLBACKSCHEDULED') {
       where.status = CALL_STATUS.CALLBACK_SCHEDULED;
+    } else if (s === 'QUEUED') {
+      where.status = { in: ['QUEUED', 'NOT_YET_CALLED'] };
     } else if (s === 'INITIATED') {
       where.status = CALL_STATUS.INITIATED;
     } else if (s === 'BUSY') {
@@ -213,6 +215,118 @@ const getCallLogs = async (req, res) => {
     }
 
     const where = await buildCallLogsWhere(req.query, req.user.org_id, req.user);
+
+    const isQueued = (req.query.status && String(req.query.status).trim().toUpperCase().replace(/[\s_-]+/g, '') === 'QUEUED');
+
+    if (isQueued) {
+      const contactWhere = {
+        is_deleted: false,
+        status: { in: ['QUEUED', 'NOT_YET_CALLED'] }
+      };
+
+      if (req.user && req.user.role !== 'SUPERADMIN' && req.user.org_id) {
+        contactWhere.org_id = req.user.org_id;
+      }
+
+      if (req.query.campaign_id && req.query.campaign_id !== 'All' && req.query.campaign_id !== 'test-calls') {
+        contactWhere.campaign_id = req.query.campaign_id;
+      }
+
+      if (req.query.agent && req.query.agent !== 'All') {
+        contactWhere.campaign = { agent_id: req.query.agent };
+      }
+
+      if (req.user && req.user.role !== 'ADMIN' && req.user.role !== 'SUPERADMIN') {
+        contactWhere.campaign = { ...(contactWhere.campaign || {}), user_id: req.user.id };
+      } else if (req.query.user_id && req.query.user_id !== 'All') {
+        contactWhere.campaign = { ...(contactWhere.campaign || {}), user_id: req.query.user_id };
+      }
+
+      if (req.query.search && req.query.search.trim() !== '') {
+        contactWhere.number = { contains: req.query.search.trim() };
+      }
+
+      if (where.created_date) {
+        contactWhere.created_date = where.created_date;
+      }
+
+      const mapContactToCallLog = (c) => ({
+        id: c.id,
+        call_id: null,
+        campaign_id: c.campaign_id,
+        agent_id: c.campaign?.agent_id || null,
+        contact_number: c.number,
+        contact_id: c.id,
+        status: 'QUEUED',
+        duration: 0,
+        recording_url: null,
+        meaningful_conversation: false,
+        conversation_tone: null,
+        created_date: c.created_date,
+        agent: c.campaign?.agent?.agent_name || 'Automated Agent',
+        contact: {
+          id: c.id,
+          name: c.name,
+          status: c.status,
+          next_attempt_at: c.next_attempt_at,
+          additional_context: c.additional_context
+        }
+      });
+
+      const page = req.query.page ? parseInt(req.query.page, 10) : null;
+      const limit = req.query.limit ? parseInt(req.query.limit, 10) : null;
+
+      if (page && limit) {
+        const skip = (page - 1) * limit;
+        const [contacts, totalCount] = await Promise.all([
+          prisma.contact.findMany({
+            where: contactWhere,
+            orderBy: { created_date: 'desc' },
+            skip,
+            take: limit,
+            include: {
+              campaign: {
+                select: {
+                  id: true,
+                  name: true,
+                  agent_id: true,
+                  agent: { select: { id: true, agent_name: true } }
+                }
+              }
+            }
+          }),
+          prisma.contact.count({ where: contactWhere })
+        ]);
+
+        return Responder.success(res, {
+          data: contacts.map(mapContactToCallLog),
+          pagination: {
+            total: totalCount,
+            page,
+            limit,
+            totalPages: Math.ceil(totalCount / limit)
+          }
+        });
+      } else {
+        const contacts = await prisma.contact.findMany({
+          where: contactWhere,
+          orderBy: { created_date: 'desc' },
+          take: 5000,
+          include: {
+            campaign: {
+              select: {
+                id: true,
+                name: true,
+                agent_id: true,
+                agent: { select: { id: true, agent_name: true } }
+              }
+            }
+          }
+        });
+
+        return Responder.success(res, contacts.map(mapContactToCallLog));
+      }
+    }
 
     const page = req.query.page ? parseInt(req.query.page, 10) : null;
     const limit = req.query.limit ? parseInt(req.query.limit, 10) : null;
@@ -646,6 +760,8 @@ const exportCallLogsCsv = async (req, res) => {
     // UTF-8 BOM for Microsoft Excel compatibility
     res.write('\ufeff');
 
+    const isQueued = (req.query.status && String(req.query.status).trim().toUpperCase().replace(/[\s_-]+/g, '') === 'QUEUED');
+
     const headers = [
       'Date & Time',
       'Contact Number',
@@ -656,6 +772,75 @@ const exportCallLogsCsv = async (req, res) => {
     ];
 
     res.write(headers.map(h => escapeCSV(h)).join(',') + '\n');
+
+    if (isQueued) {
+      const contactWhere = {
+        is_deleted: false,
+        status: { in: ['QUEUED', 'NOT_YET_CALLED'] }
+      };
+      if (req.user && req.user.role !== 'SUPERADMIN' && req.user.org_id) {
+        contactWhere.org_id = req.user.org_id;
+      }
+      if (req.query.campaign_id && req.query.campaign_id !== 'All' && req.query.campaign_id !== 'test-calls') {
+        contactWhere.campaign_id = req.query.campaign_id;
+      }
+      if (req.query.agent && req.query.agent !== 'All') {
+        contactWhere.campaign = { agent_id: req.query.agent };
+      }
+      if (req.user && req.user.role !== 'ADMIN' && req.user.role !== 'SUPERADMIN') {
+        contactWhere.campaign = { ...(contactWhere.campaign || {}), user_id: req.user.id };
+      } else if (req.query.user_id && req.query.user_id !== 'All') {
+        contactWhere.campaign = { ...(contactWhere.campaign || {}), user_id: req.query.user_id };
+      }
+      if (req.query.search && req.query.search.trim() !== '') {
+        contactWhere.number = { contains: req.query.search.trim() };
+      }
+      if (where.created_date) {
+        contactWhere.created_date = where.created_date;
+      }
+
+      const batchSize = 5000;
+      let skip = 0;
+      let hasMore = true;
+
+      while (hasMore) {
+        const contacts = await prisma.contact.findMany({
+          where: contactWhere,
+          orderBy: { created_date: 'desc' },
+          skip,
+          take: batchSize,
+          include: {
+            campaign: {
+              select: {
+                id: true,
+                name: true,
+                agent: { select: { agent_name: true } }
+              }
+            }
+          }
+        });
+
+        if (contacts.length === 0) break;
+
+        for (const c of contacts) {
+          const row = [
+            formatExportDate(c.created_date),
+            c.number || '',
+            c.campaign ? c.campaign.name : 'Unknown Campaign',
+            c.campaign?.agent ? c.campaign.agent.agent_name : 'Automated Agent',
+            '0s',
+            'Queued'
+          ];
+          res.write(row.map(val => escapeCSV(val)).join(',') + '\n');
+        }
+
+        skip += contacts.length;
+        if (contacts.length < batchSize) {
+          hasMore = false;
+        }
+      }
+      return res.end();
+    }
 
     const batchSize = 5000;
     let skip = 0;
@@ -991,6 +1176,40 @@ const getCallById = async (req, res) => {
     });
 
     if (!call) {
+      const contactRecord = await prisma.contact.findFirst({
+        where: { id: req.params.id, is_deleted: false },
+        include: {
+          campaign: {
+            include: { agent: true }
+          }
+        }
+      });
+      if (contactRecord) {
+        return Responder.success(res, {
+          id: contactRecord.id,
+          call_id: null,
+          campaign_id: contactRecord.campaign_id,
+          agent_id: contactRecord.campaign?.agent_id || null,
+          contact_number: contactRecord.number,
+          contact_id: contactRecord.id,
+          status: 'QUEUED',
+          duration: 0,
+          recording_url: null,
+          meaningful_conversation: false,
+          conversation_tone: null,
+          voice_call_summary_default: 'Contact is in queue awaiting dial.',
+          transcript: 'Call has not been initiated yet. Contact is currently queued in this campaign.',
+          created_date: contactRecord.created_date,
+          agent: contactRecord.campaign?.agent?.agent_name || 'Automated Agent',
+          contact: {
+            id: contactRecord.id,
+            name: contactRecord.name,
+            status: contactRecord.status,
+            next_attempt_at: contactRecord.next_attempt_at,
+            additional_context: contactRecord.additional_context
+          }
+        });
+      }
       return Responder.notFound(res, 'Call record not found.');
     }
 

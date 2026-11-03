@@ -175,17 +175,20 @@ function CampaignAnalytics({ campaignId, campaignName, onGoalClick }) {
     if (!analyticsData || !analyticsData.statusDistribution) {
       return { labels: [], datasets: [] };
     }
-    const dist = analyticsData.statusDistribution;
+    const dist = { ...analyticsData.statusDistribution };
+    if (dist.RETRY_SCHEDULED) {
+      dist.CALLBACK_SCHEDULED = (dist.CALLBACK_SCHEDULED || 0) + dist.RETRY_SCHEDULED;
+    }
     const mapping = [
       { key: 'CONNECTED', label: 'Connected', color: '#10b981', hoverColor: '#059669' },
-      { key: 'CALLBACK_SCHEDULED', label: 'Callback Scheduled', color: '#7c3aed', hoverColor: '#6d28d9' },
-      { key: 'RETRY_SCHEDULED', label: 'Retry Scheduled', color: '#f97316', hoverColor: '#ea580c' },
+      { key: 'CALLBACK_SCHEDULED', label: 'Callback / Retry Scheduled', color: '#7c3aed', hoverColor: '#6d28d9' },
       { key: 'BUSY', label: 'Busy', color: '#f59e0b', hoverColor: '#d97706' },
       { key: 'NO_ANSWER', label: 'No Answer', color: '#3b82f6', hoverColor: '#2563eb' },
-      { key: 'CANCELED', label: 'Canceled', color: '#6b7280', hoverColor: '#4b5563' },
+      { key: 'INITIATED', label: 'Initiated', color: '#06b6d4', hoverColor: '#0891b2' },
+      { key: 'QUEUED', label: 'Queued', color: '#94a3b8', hoverColor: '#64748b' },
       { key: 'FAILED', label: 'Failed', color: '#ef4444', hoverColor: '#dc2626' },
       { key: 'FAILED_DND', label: 'DND Failed', color: '#ec4899', hoverColor: '#db2777' },
-      { key: 'INITIATED', label: 'Initiated', color: '#06b6d4', hoverColor: '#0891b2' },
+      { key: 'CANCELED', label: 'Canceled', color: '#6b7280', hoverColor: '#4b5563' },
     ];
     const activeMapping = mapping.filter(m => dist[m.key] > 0);
     const finalMapping = activeMapping.length > 0 ? activeMapping : mapping;
@@ -245,7 +248,7 @@ function CampaignAnalytics({ campaignId, campaignName, onGoalClick }) {
   const meaningfulConversationRatio = connectedCalls > 0 ? Math.round((meaningfulConversations / connectedCalls) * 100) : 0;
 
   const goalKey = analyticsData?.summary?.goalKey || 'appointment_status';
-  const goalRatio = meaningfulConversations > 0 ? Math.round((goalCount / meaningfulConversations) * 100) : 0;
+  const goalRatio = connectedCalls > 0 ? Math.round((goalCount / connectedCalls) * 100) : 0;
 
   const formatGoalKeyLabel = (key) => {
     if (!key) return '';
@@ -438,9 +441,9 @@ function CampaignAnalytics({ campaignId, campaignName, onGoalClick }) {
               <div className="w-100">
                 <h3 className="mb-0 text-dark d-flex align-items-center" style={{ fontWeight: 800, fontSize: '1.25rem' }}>
                   {analyticsData?.summary?.totalGoalsAchieved !== undefined ? analyticsData.summary.totalGoalsAchieved : (analyticsData?.summary?.totalAppointmentsBooked || 0)}
-                  {analyticsData?.summary?.totalMeaningfulConversations > 0 && (
+                  {analyticsData?.summary?.totalCallsConnected > 0 && (
                     <span className="kpi-trend-badge trend-up" style={{ backgroundColor: 'rgba(139, 92, 246, 0.08)', color: '#8b5cf6' }}>
-                      {Math.round(((analyticsData?.summary?.totalGoalsAchieved || 0) / analyticsData.summary.totalMeaningfulConversations) * 100)}%
+                      {Math.round(((analyticsData?.summary?.totalGoalsAchieved || 0) / analyticsData.summary.totalCallsConnected) * 100)}%
                     </span>
                   )}
                 </h3>

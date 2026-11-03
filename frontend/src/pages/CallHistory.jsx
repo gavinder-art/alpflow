@@ -418,6 +418,7 @@ function CallHistory() {
                 onChange={(val) => { setSelectedStatus(val); setCurrentPage(1); }}
                 options={[
                   { id: 'All', name: 'All Statuses' },
+                  { id: 'Queued', name: 'Queued' },
                   { id: 'Initiated', name: 'Initiated' },
                   { id: 'Connected', name: 'Connected' },
                   { id: 'Busy', name: 'Busy' },
@@ -633,20 +634,23 @@ function CallHistory() {
                       <span className={`badge px-2 py-1 rounded-2 text-capitalize`} style={{
                         fontSize: '0.7rem',
                         fontWeight: 600,
-                        backgroundColor: 
-                          call.status === 'CONNECTED' || call.status === 'COMPLETED' || call.status === 'CALLBACK_SCHEDULED' ? '#ECFDF5' 
+                        backgroundColor:
+                          call.status === 'QUEUED' || call.status === 'NOT_YET_CALLED' ? '#F1F5F9'
+                          : call.status === 'CONNECTED' || call.status === 'COMPLETED' || call.status === 'CALLBACK_SCHEDULED' ? '#ECFDF5' 
                           : call.status === 'INITIATED' ? '#EFF6FF' 
                           : call.status === 'BUSY' ? '#FFF7ED'
                           : call.status === 'NO_ANSWER' ? '#FEFCE8'
                           : '#FEF2F2',
-                        color: 
-                          call.status === 'CONNECTED' || call.status === 'COMPLETED' || call.status === 'CALLBACK_SCHEDULED' ? '#059669' 
+                        color:
+                          call.status === 'QUEUED' || call.status === 'NOT_YET_CALLED' ? '#475569'
+                          : call.status === 'CONNECTED' || call.status === 'COMPLETED' || call.status === 'CALLBACK_SCHEDULED' ? '#059669' 
                           : call.status === 'INITIATED' ? '#2563EB' 
                           : call.status === 'BUSY' ? '#C2410C'
                           : call.status === 'NO_ANSWER' ? '#A16207'
                           : '#DC2626',
                         border: `1px solid ${
-                          call.status === 'CONNECTED' || call.status === 'COMPLETED' || call.status === 'CALLBACK_SCHEDULED' ? '#A7F3D0' 
+                          call.status === 'QUEUED' || call.status === 'NOT_YET_CALLED' ? '#CBD5E1'
+                          : call.status === 'CONNECTED' || call.status === 'COMPLETED' || call.status === 'CALLBACK_SCHEDULED' ? '#A7F3D0' 
                           : call.status === 'INITIATED' ? '#BFDBFE' 
                           : call.status === 'BUSY' ? '#FFEDD5'
                           : call.status === 'NO_ANSWER' ? '#FEF08A'
@@ -654,7 +658,8 @@ function CallHistory() {
                         }`
                       }}>
                         {call.status ? (
-                          (call.status === 'CONNECTED' || call.status === 'COMPLETED' || call.status === 'CALLBACK_SCHEDULED')
+                          (call.status === 'QUEUED' || call.status === 'NOT_YET_CALLED') ? 'Queued'
+                          : (call.status === 'CONNECTED' || call.status === 'COMPLETED' || call.status === 'CALLBACK_SCHEDULED')
                             ? 'Connected'
                             : call.status === 'NO_ANSWER' ? 'No Answer' 
                             : call.status.toLowerCase().replace(/_/g, ' ')
@@ -676,25 +681,27 @@ function CallHistory() {
                             </svg>
                           </button>
                         )}
-                        <button
-                          className="btn btn-sm btn-outline-secondary border-0 p-1.5"
-                          onClick={() => handleSyncCall(call.id)}
-                          disabled={syncingCallId === call.id}
-                          style={{ borderRadius: '6px' }}
-                          title="Sync / Refresh latest status"
-                        >
-                          <svg 
-                            width="14" 
-                            height="14" 
-                            viewBox="0 0 24 24" 
-                            fill="none" 
-                            stroke="currentColor" 
-                            strokeWidth="2.5"
-                            style={{ animation: syncingCallId === call.id ? 'spin 1s linear infinite' : 'none' }}
+                        {call.status !== 'QUEUED' && call.status !== 'NOT_YET_CALLED' && (
+                          <button
+                            className="btn btn-sm btn-outline-secondary border-0 p-1.5"
+                            onClick={() => handleSyncCall(call.id)}
+                            disabled={syncingCallId === call.id}
+                            style={{ borderRadius: '6px' }}
+                            title="Sync / Refresh latest status"
                           >
-                            <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
-                          </svg>
-                        </button>
+                            <svg 
+                              width="14" 
+                              height="14" 
+                              viewBox="0 0 24 24" 
+                              fill="none" 
+                              stroke="currentColor" 
+                              strokeWidth="2.5"
+                              style={{ animation: syncingCallId === call.id ? 'spin 1s linear infinite' : 'none' }}
+                            >
+                              <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
+                            </svg>
+                          </button>
+                        )}
                         <button
                           className="btn btn-sm btn-outline-primary border-0 p-1.5"
                           onClick={() => handleOpenDetails(call.id)}

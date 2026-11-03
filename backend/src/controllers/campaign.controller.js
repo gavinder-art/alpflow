@@ -1411,7 +1411,8 @@ const getCampaignAnalytics = async (req, res) => {
       CANCELED: 0,
       FAILED: 0,
       FAILED_DND: 0,
-      INITIATED: 0
+      INITIATED: 0,
+      QUEUED: 0
     };
 
     const campaignContacts = await prisma.contact.findMany({
@@ -1445,12 +1446,8 @@ const getCampaignAnalytics = async (req, res) => {
     if (campaignContacts.length > 0) {
       campaignContacts.forEach(contact => {
         const rawStatus = (contact.status || '').toUpperCase();
-        if (rawStatus === 'CALLBACK_SCHEDULED') {
+        if (rawStatus === 'CALLBACK_SCHEDULED' || rawStatus === 'RETRY_SCHEDULED') {
           statusDistribution.CALLBACK_SCHEDULED++;
-          return;
-        }
-        if (rawStatus === 'RETRY_SCHEDULED') {
-          statusDistribution.RETRY_SCHEDULED++;
           return;
         }
 
@@ -1478,7 +1475,9 @@ const getCampaignAnalytics = async (req, res) => {
           }
         } else {
           let status = 'INITIATED';
-          if (rawStatus === 'CONNECTED' || rawStatus === 'COMPLETED') {
+          if (rawStatus === 'QUEUED' || rawStatus === 'NOT_YET_CALLED') {
+            status = 'QUEUED';
+          } else if (rawStatus === 'CONNECTED' || rawStatus === 'COMPLETED') {
             status = 'CONNECTED';
           } else if (rawStatus === 'BUSY' || rawStatus === 'NO_ANSWER' || rawStatus === 'FAILED' || rawStatus === 'FAILED_DND' || rawStatus === 'CANCELED') {
             status = rawStatus;
