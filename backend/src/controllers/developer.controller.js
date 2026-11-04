@@ -353,7 +353,7 @@ const initiateCallApi = async (req, res) => {
     let nextWindowStart = null;
     if (!withinCallingWindow) {
       nextWindowStart = getNextCallingWindowStart();
-      console.log(`[Developer Controller] Call initiation request received outside calling window (09:00 AM - 07:30 PM IST). Scheduling contact for next window start: ${nextWindowStart.toISOString()}`);
+      console.log(`[Developer Controller] Call initiation request received outside calling window (09:00 AM - 08:00 PM IST). Scheduling contact for next window start: ${nextWindowStart.toISOString()}`);
     }
 
     // Always create a new contact entry for every API initiate request (allow duplicate mobile numbers for API calls)
@@ -387,7 +387,7 @@ const initiateCallApi = async (req, res) => {
         call_id: contact.id,
         status: 'scheduled',
         scheduled_for: nextWindowStart.toISOString(),
-        message: 'Call scheduled for next calling window (09:00 AM - 07:30 PM IST).'
+        message: 'Call scheduled for next calling window (09:00 AM - 08:00 PM IST).'
       });
     }
 

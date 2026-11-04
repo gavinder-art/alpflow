@@ -90,10 +90,10 @@ async function processCallTriggerJob(job) {
   console.log(`[Call Worker] Processing call trigger job ${job.id} for contact ${contact_id} (App Call ID: ${appCallId})`);
 
     try {
-      // 0. Enforce Global Calling Window (09:00 AM to 07:30 PM IST) - Bypassed for standalone test calls
+      // 0. Enforce Global Calling Window (09:00 AM to 08:00 PM IST) - Bypassed for standalone test calls
       if (!is_test_call && !isStandaloneTestCall && !isWithinCallingWindow()) {
         const nextWindowStart = getNextCallingWindowStart();
-        console.log(`[Call Worker] Current time is outside calling window (09:00 AM - 07:30 PM IST). Postponing call to next calling window: ${nextWindowStart.toISOString()}`);
+        console.log(`[Call Worker] Current time is outside calling window (09:00 AM - 08:00 PM IST). Postponing call to next calling window: ${nextWindowStart.toISOString()}`);
 
         if (contact_id) {
           await prisma.contact.updateMany({

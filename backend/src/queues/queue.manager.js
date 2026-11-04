@@ -111,7 +111,7 @@ async function runDispatchCycle() {
   dispatchPending = false;
 
   try {
-    // 1. Calling Window Guard (09:00 AM - 07:30 PM IST)
+    // 1. Calling Window Guard (09:00 AM - 08:00 PM IST)
     if (!isWithinCallingWindow()) {
       return;
     }

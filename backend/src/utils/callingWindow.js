@@ -1,10 +1,10 @@
 /**
  * Global Calling Window Utility
- * Enforces calling window of 09:00 AM to 07:30 PM Indian Standard Time (IST, UTC+5:30).
+ * Enforces calling window of 09:00 AM to 08:00 PM Indian Standard Time (IST, UTC+5:30).
  * 
  * Rules:
- * - Calling window: 09:00:00 AM IST to 07:30:00 PM IST daily.
- * - Any call scheduled or initiated after 07:30 PM IST is deferred to 09:00:00 AM IST the next day.
+ * - Calling window: 09:00:00 AM IST to 08:00:00 PM IST daily.
+ * - Any call scheduled or initiated after 08:00 PM IST is deferred to 09:00:00 AM IST the next day.
  * - Any call scheduled or initiated before 09:00 AM IST is deferred to 09:00:00 AM IST the same day.
  */
 
@@ -14,9 +14,9 @@ const WINDOW_START_HOUR = 9;
 const WINDOW_START_MINUTE = 0;
 const WINDOW_START_SECONDS = (WINDOW_START_HOUR * 3600) + (WINDOW_START_MINUTE * 60); // 32,400s (09:00 AM)
 
-const WINDOW_END_HOUR = 19;
-const WINDOW_END_MINUTE = 30;
-const WINDOW_END_SECONDS = (WINDOW_END_HOUR * 3600) + (WINDOW_END_MINUTE * 60); // 70,200s (07:30 PM)
+const WINDOW_END_HOUR = 20;
+const WINDOW_END_MINUTE = 0;
+const WINDOW_END_SECONDS = (WINDOW_END_HOUR * 3600) + (WINDOW_END_MINUTE * 60); // 72,000s (08:00 PM)
 
 /**
  * Safely converts any Date, string, or timestamp into a valid Date object.
@@ -62,7 +62,7 @@ function getISTDateComponents(date = new Date()) {
 }
 
 /**
- * Checks whether a given timestamp falls within the active calling window (09:00:00 AM to 07:30:00 PM IST).
+ * Checks whether a given timestamp falls within the active calling window (09:00:00 AM to 08:00:00 PM IST).
  * @param {Date|string|number} date 
  * @returns {boolean}
  */
@@ -73,9 +73,9 @@ function isWithinCallingWindow(date = new Date()) {
 
 /**
  * Adjusts a target execution date so that it strictly adheres to the calling window.
- * - If within window (09:00 AM - 07:30 PM IST): returns targetDate unchanged.
+ * - If within window (09:00 AM - 08:00 PM IST): returns targetDate unchanged.
  * - If before 09:00 AM IST: shifts to 09:00:00 AM IST on the SAME day.
- * - If after 07:30 PM IST: shifts to 09:00:00 AM IST on the NEXT day.
+ * - If after 08:00 PM IST: shifts to 09:00:00 AM IST on the NEXT day.
  * 
  * @param {Date|string|number} targetDate 
  * @returns {Date}
@@ -94,7 +94,7 @@ function adjustToCallingWindow(targetDate = new Date()) {
     return new Date(todayAt9UtcMs);
   }
 
-  // After 07:30 PM IST -> Next day at 09:00:00.000 AM IST
+  // After 08:00 PM IST -> Next day at 09:00:00.000 AM IST
   const nextDayAt9UtcMs = Date.UTC(comp.year, comp.month - 1, comp.day + 1, WINDOW_START_HOUR, WINDOW_START_MINUTE, 0, 0) - IST_OFFSET_MS;
   return new Date(nextDayAt9UtcMs);
 }
@@ -137,7 +137,7 @@ function getCallingWindowStatus(date = new Date()) {
     isWithinCallingWindow: withinWindow,
     currentTimeIST,
     windowStartIST: '09:00:00 AM',
-    windowEndIST: '07:30:00 PM',
+    windowEndIST: '08:00:00 PM',
     nextCallingWindowStart: nextStart.toISOString()
   };
 }

@@ -171,10 +171,10 @@ async function processContactUploadJob(job) {
         const isWorkflowCampaign = campaign?.workflow_enabled && campaign?.workflow;
         const { initializeContactWorkflow, triggerWorkflowStepCall } = isWorkflowCampaign ? require('../services/workflowEngine.service') : {};
 
-        // Enforce Global Calling Window (09:00 AM to 07:30 PM IST)
+        // Enforce Global Calling Window (09:00 AM to 08:00 PM IST)
         if (!isWithinCallingWindow()) {
           const nextWindow = getNextCallingWindowStart();
-          console.log(`[Contact Worker] Current time is outside calling window (09:00 AM - 07:30 PM IST). Postponing ${contacts.length} calls for campaign ${campaign_id} to ${nextWindow.toISOString()}`);
+          console.log(`[Contact Worker] Current time is outside calling window (09:00 AM - 08:00 PM IST). Postponing ${contacts.length} calls for campaign ${campaign_id} to ${nextWindow.toISOString()}`);
 
           const contactIds = contacts.map(c => c.id);
           await prisma.contact.updateMany({
@@ -328,10 +328,10 @@ async function processContactUploadJob(job) {
         const isWorkflowCampaign = campaign?.workflow_enabled && campaign?.workflow;
         const { initializeContactWorkflow, triggerWorkflowStepCall } = isWorkflowCampaign ? require('../services/workflowEngine.service') : {};
 
-        // Enforce Global Calling Window (09:00 AM to 07:30 PM IST)
+        // Enforce Global Calling Window (09:00 AM to 08:00 PM IST)
         if (!isWithinCallingWindow()) {
           const nextWindow = getNextCallingWindowStart();
-          console.log(`[Contact Worker] Current time is outside calling window (09:00 AM - 07:30 PM IST). Postponing ${contactsWithIds.length} calls for campaign ${campaign_id} to ${nextWindow.toISOString()}`);
+          console.log(`[Contact Worker] Current time is outside calling window (09:00 AM - 08:00 PM IST). Postponing ${contactsWithIds.length} calls for campaign ${campaign_id} to ${nextWindow.toISOString()}`);
 
           const contactIds = contactsWithIds.map(c => c.id);
           await prisma.contact.updateMany({
@@ -474,7 +474,7 @@ async function processContactUploadJob(job) {
           }
         }
 
-        // Enforce Global Calling Window (09:00 AM to 07:30 PM IST)
+        // Enforce Global Calling Window (09:00 AM to 08:00 PM IST)
         if (!isWithinCallingWindow()) {
           const nextWindow = getNextCallingWindowStart();
           console.log(`[Contact Worker] Current time is outside calling window. Postponing single call for contact ${contact.id} to ${nextWindow.toISOString()}`);

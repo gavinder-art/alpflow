@@ -80,7 +80,7 @@ async function pollAndQueueRetries() {
     // STEP 1B: Watchdog: Recover stranded workflow states (> 5 mins)
     await resolveStaleWorkflowStates();
 
-    // Enforce Global Calling Window (09:00 AM to 07:30 PM IST)
+    // Enforce Global Calling Window (09:00 AM to 08:00 PM IST)
     if (!isWithinCallingWindow(now)) {
       // Off hours: Do not queue retries, pending contacts, or workflow step calls
       return;
