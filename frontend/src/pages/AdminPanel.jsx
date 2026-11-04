@@ -120,7 +120,7 @@ function AdminPanel({ tab }) {
   }, [tab]);
 
   // Date Filter State
-  const [dateRange, setDateRange] = useState('Last7Days');
+  const [dateRange, setDateRange] = useState('Today');
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
 
@@ -1027,6 +1027,7 @@ function AdminPanel({ tab }) {
                 onChange={handleDateRangeChange}
                 options={[
                   { id: 'Today', name: 'Today' },
+                  { id: 'Yesterday', name: 'Yesterday' },
                   { id: 'Last7Days', name: 'Last 7 Days' },
                   { id: 'Last30Days', name: 'Last 30 Days' },
                   { id: 'ThisMonth', name: 'This Month' },
@@ -1146,7 +1147,10 @@ function AdminPanel({ tab }) {
             <div className="row g-4">
               <div className="col-lg-8 col-12">
                 <div className="glass-panel p-4 d-flex flex-column h-100" style={{ background: '#ffffff', borderRadius: '16px', border: '1px solid rgba(22,22,22,0.05)', minHeight: '350px' }}>
-                  <h5 className="mb-3 text-dark" style={{ fontWeight: 700, fontSize: '0.9rem' }}>Call Traffic & Connectivity Trends</h5>
+                  <h5 className="mb-3 text-dark d-flex align-items-center justify-content-between" style={{ fontWeight: 700, fontSize: '0.9rem' }}>
+                    <span>Call Traffic & Connectivity Trends</span>
+                    {(dateRange === 'Today' || dateRange === 'Yesterday') && <span className="badge bg-light text-secondary border fw-medium" style={{ fontSize: '0.72rem', letterSpacing: '0.02em' }}>Hourly (9 AM – 8 PM)</span>}
+                  </h5>
                   <div className="chart-container flex-grow-1" style={{ minHeight: '260px', position: 'relative' }}>
                     <Line data={trendsChartData} options={chartOptionsBase} />
                   </div>

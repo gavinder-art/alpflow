@@ -395,6 +395,73 @@ const getCallLogs = async (req, res) => {
   }
 };
 
+const formatHourLabel = (h) => {
+  const period = h >= 12 ? 'PM' : 'AM';
+  const displayHour = h % 12 === 0 ? 12 : h % 12;
+  return `${displayHour} ${period}`;
+};
+
+const formatHourlyTrends = (rows, startHour = 9, endHour = 20) => {
+  const map = new Map();
+  for (const r of rows) {
+    const h = parseInt(r.hour, 10);
+    map.set(h, {
+      callsMade: Number(r.total || 0),
+      connected: Number(r.connected || 0),
+      failed: Number(r.failed || 0),
+      meaningful: Number(r.meaningful || 0)
+    });
+  }
+
+  const result = [];
+  for (let h = startHour; h <= endHour; h++) {
+    const existing = map.get(h) || { callsMade: 0, connected: 0, failed: 0, meaningful: 0 };
+    result.push({
+      date: `Hour ${h}`,
+      label: formatHourLabel(h),
+      hour: h,
+      ...existing
+    });
+  }
+  return result;
+};
+
+const aggregateRowsByHour = (rows, startHour = 9, endHour = 20) => {
+  const map = new Map();
+  for (const r of rows) {
+    if (!r.created_date) continue;
+    const hourStr = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Kolkata',
+      hour: 'numeric',
+      hour12: false
+    }).format(new Date(r.created_date));
+    const h = parseInt(hourStr, 10);
+    const current = map.get(h) || { callsMade: 0, connected: 0, failed: 0, meaningful: 0 };
+    current.callsMade++;
+    if (r.status === 'CONNECTED' || r.status === 'COMPLETED') {
+      current.connected++;
+    } else if (r.status === 'FAILED') {
+      current.failed++;
+    }
+    if (r.meaningful_conversation === true) {
+      current.meaningful++;
+    }
+    map.set(h, current);
+  }
+
+  const result = [];
+  for (let h = startHour; h <= endHour; h++) {
+    const existing = map.get(h) || { callsMade: 0, connected: 0, failed: 0, meaningful: 0 };
+    result.push({
+      date: `Hour ${h}`,
+      label: formatHourLabel(h),
+      hour: h,
+      ...existing
+    });
+  }
+  return result;
+};
+
 const formatDailyTrends = (rows, startDate, endDate) => {
   const map = new Map();
   for (const r of rows) {
@@ -429,7 +496,7 @@ const formatDailyTrends = (rows, startDate, endDate) => {
   let safety = 0;
   while (curr <= end && safety < 366) {
     const key = curr.toISOString().split('T')[0];
-    const label = curr.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    const label = curr.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'Asia/Kolkata' });
     const existing = map.get(key) || { callsMade: 0, connected: 0, failed: 0, meaningful: 0 };
     result.push({
       date: key,
@@ -627,6 +694,8 @@ const getCallAnalytics = async (req, res) => {
       }
     }
 
+    const isHourly = req.query.dateRange === 'Today' || req.query.dateRange === 'Yesterday';
+
     let dailyTrends = [];
     if (totalCalls > 0) {
       try {
@@ -665,21 +734,37 @@ const getCallAnalytics = async (req, res) => {
         }
 
         const whereClause = sqlConditions.length > 0 ? Prisma.sql`WHERE ${Prisma.join(sqlConditions, ' AND ')}` : Prisma.empty;
-        const rows = await prisma.$queryRaw`
-          SELECT 
-            DATE_TRUNC('day', ch.created_date AT TIME ZONE 'UTC') as day,
-            COUNT(*)::int as total,
-            COUNT(*) FILTER (WHERE ch.status IN ('CONNECTED', 'COMPLETED'))::int as connected,
-            COUNT(*) FILTER (WHERE ch.status = 'FAILED')::int as failed,
-            COUNT(*) FILTER (WHERE ch.meaningful_conversation = true)::int as meaningful
-          FROM "CallHistory" ch
-          LEFT JOIN "CallAgents" ca ON ca.id = ch.agent_id
-          ${whereClause}
-          GROUP BY day
-          ORDER BY day ASC
-        `;
-
-        dailyTrends = formatDailyTrends(rows, where.created_date?.gte, where.created_date?.lte);
+        if (isHourly) {
+          const rows = await prisma.$queryRaw`
+            SELECT 
+              EXTRACT(HOUR FROM timezone('Asia/Kolkata', timezone('UTC', ch.created_date)))::int as hour,
+              COUNT(*)::int as total,
+              COUNT(*) FILTER (WHERE ch.status IN ('CONNECTED', 'COMPLETED'))::int as connected,
+              COUNT(*) FILTER (WHERE ch.status = 'FAILED')::int as failed,
+              COUNT(*) FILTER (WHERE ch.meaningful_conversation = true)::int as meaningful
+            FROM "CallHistory" ch
+            LEFT JOIN "CallAgents" ca ON ca.id = ch.agent_id
+            ${whereClause}
+            GROUP BY hour
+            ORDER BY hour ASC
+          `;
+          dailyTrends = formatHourlyTrends(rows, 9, 20);
+        } else {
+          const rows = await prisma.$queryRaw`
+            SELECT 
+              DATE_TRUNC('day', timezone('Asia/Kolkata', timezone('UTC', ch.created_date))) as day,
+              COUNT(*)::int as total,
+              COUNT(*) FILTER (WHERE ch.status IN ('CONNECTED', 'COMPLETED'))::int as connected,
+              COUNT(*) FILTER (WHERE ch.status = 'FAILED')::int as failed,
+              COUNT(*) FILTER (WHERE ch.meaningful_conversation = true)::int as meaningful
+            FROM "CallHistory" ch
+            LEFT JOIN "CallAgents" ca ON ca.id = ch.agent_id
+            ${whereClause}
+            GROUP BY day
+            ORDER BY day ASC
+          `;
+          dailyTrends = formatDailyTrends(rows, where.created_date?.gte, where.created_date?.lte);
+        }
       } catch (sqlErr) {
         console.warn('SQL daily trends fallback to lean findMany:', sqlErr.message);
         const rows = await prisma.callHistory.findMany({
@@ -687,10 +772,14 @@ const getCallAnalytics = async (req, res) => {
           select: { created_date: true, status: true, meaningful_conversation: true },
           take: 10000
         });
-        dailyTrends = aggregateRowsByDay(rows, where.created_date?.gte, where.created_date?.lte);
+        dailyTrends = isHourly
+          ? aggregateRowsByHour(rows, 9, 20)
+          : aggregateRowsByDay(rows, where.created_date?.gte, where.created_date?.lte);
       }
     } else {
-      dailyTrends = formatDailyTrends([], where.created_date?.gte, where.created_date?.lte);
+      dailyTrends = isHourly
+        ? formatHourlyTrends([], 9, 20)
+        : formatDailyTrends([], where.created_date?.gte, where.created_date?.lte);
     }
 
     return Responder.success(res, {

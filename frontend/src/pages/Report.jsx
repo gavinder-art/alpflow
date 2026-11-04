@@ -63,7 +63,7 @@ function Report() {
   // Filter States
   const [selectedCampaign, setSelectedCampaign] = useState('All');
   const [selectedAgent, setSelectedAgent] = useState('All');
-  const [dateRange, setDateRange] = useState('Last7Days'); // 'Today', 'Last7Days', 'Last30Days', 'ThisMonth', 'Custom'
+  const [dateRange, setDateRange] = useState('Today'); // 'Today', 'Last7Days', 'Last30Days', 'ThisMonth', 'Custom'
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
 
@@ -75,9 +75,9 @@ function Report() {
       const [campaignsRes, agentsRes, analyticsRes, denialReasonsRes, callEndReasonsRes] = await Promise.all([
         axios.get('/api/campaign'),
         axios.get('/api/agent'),
-        axios.get('/api/report/analytics', { params: { dateRange: 'Last7Days' } }),
-        axios.get('/api/report/denial-reasons', { params: { dateRange: 'Last7Days' } }),
-        axios.get('/api/report/call-end-reasons', { params: { dateRange: 'Last7Days' } })
+        axios.get('/api/report/analytics', { params: { dateRange: 'Today' } }),
+        axios.get('/api/report/denial-reasons', { params: { dateRange: 'Today' } }),
+        axios.get('/api/report/call-end-reasons', { params: { dateRange: 'Today' } })
       ]);
 
       setCampaigns(Array.isArray(campaignsRes.data) ? campaignsRes.data : []);
@@ -200,10 +200,10 @@ function Report() {
   const handleResetFilters = () => {
     setSelectedCampaign('All');
     setSelectedAgent('All');
-    setDateRange('Last7Days');
+    setDateRange('Today');
     setCustomStartDate('');
     setCustomEndDate('');
-    fetchFilteredCalls({ dateRange: 'Last7Days' });
+    fetchFilteredCalls({ dateRange: 'Today' });
   };
 
   const handleApplyFilters = () => {
@@ -401,6 +401,7 @@ function Report() {
             onChange={(val) => setDateRange(val)}
             options={[
               { id: 'Today', name: 'Today' },
+                  { id: 'Yesterday', name: 'Yesterday' },
               { id: 'Last7Days', name: 'Last 7 Days' },
               { id: 'Last30Days', name: 'Last 30 Days' },
               { id: 'ThisMonth', name: 'This Month' },
@@ -608,7 +609,7 @@ function Report() {
                     <polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline>
                     <polyline points="17 6 23 6 23 12"></polyline>
                   </svg>
-                  Daily Call Metrics & Service Acceptance
+                  {(dateRange === 'Today' || dateRange === 'Yesterday') ? 'Hourly Call Metrics (9 AM – 8 PM) & Service Acceptance' : 'Daily Call Metrics & Service Acceptance'}
                 </h4>
                 <div className="chart-canvas-wrapper">
                   <Line data={lineData} options={lineOptions} />

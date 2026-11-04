@@ -19,7 +19,7 @@ function Dashboard() {
   const [error, setError] = useState(null);
 
   // Filter States
-  const [dateRange, setDateRange] = useState('Last7Days');
+  const [dateRange, setDateRange] = useState('Today');
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
 
@@ -47,7 +47,7 @@ function Dashboard() {
 
   // Fetch Data on mount with default Last7Days
   useEffect(() => {
-    fetchData('Last7Days');
+    fetchData('Today');
   }, []);
 
   // Handle dropdown change
@@ -87,6 +87,7 @@ function Dashboard() {
               onChange={(val) => handleDateRangeChange(val)}
               options={[
                 { id: 'Today', name: 'Today' },
+                  { id: 'Yesterday', name: 'Yesterday' },
                 { id: 'Last7Days', name: 'Last 7 Days' },
                 { id: 'Last30Days', name: 'Last 30 Days' },
                 { id: 'ThisMonth', name: 'This Month' },

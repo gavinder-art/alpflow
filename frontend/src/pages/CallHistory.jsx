@@ -22,7 +22,7 @@ function CallHistory() {
   const [selectedCampaign, setSelectedCampaign] = useState('All');
   const [selectedAgent, setSelectedAgent] = useState('All');
   const [selectedStatus, setSelectedStatus] = useState('All');
-  const [dateRange, setDateRange] = useState('Last7Days'); // 'Today', 'Last7Days', 'Last30Days', 'ThisMonth', 'Custom'
+  const [dateRange, setDateRange] = useState('Today'); // 'Today', 'Last7Days', 'Last30Days', 'ThisMonth', 'Custom'
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
   const [dateFilterDropdownOpen, setDateFilterDropdownOpen] = useState(false);
@@ -455,6 +455,7 @@ function CallHistory() {
                 }}
                 options={[
                   { id: 'Today', name: 'Today' },
+                  { id: 'Yesterday', name: 'Yesterday' },
                   { id: 'Last7Days', name: 'Last 7 Days' },
                   { id: 'Last30Days', name: 'Last 30 Days' },
                   { id: 'ThisMonth', name: 'This Month' },
