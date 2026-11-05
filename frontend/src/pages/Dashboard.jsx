@@ -16,6 +16,7 @@ function Dashboard() {
     avgDuration: 0
   });
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
 
   // Filter States
@@ -24,8 +25,8 @@ function Dashboard() {
   const [customEndDate, setCustomEndDate] = useState('');
 
   // Fetch Data function
-  const fetchData = async (range = dateRange, start = customStartDate, end = customEndDate) => {
-    setLoading(true);
+  const fetchData = async (range = dateRange, start = customStartDate, end = customEndDate, silent = false) => {
+    if (!silent) setLoading(true);
     setError(null);
     try {
       const params = { dateRange: range };
@@ -41,7 +42,17 @@ function Dashboard() {
       console.error('Failed to load dashboard data:', err);
       setError('Could not establish real-time dashboard connection.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
+    }
+  };
+
+  const handleRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await fetchData(dateRange, customStartDate, customEndDate, true);
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -122,6 +133,53 @@ function Dashboard() {
               </button>
             </div>
           )}
+
+          {/* Real-time Refresh Button */}
+          <button
+            type="button"
+            className="btn btn-sm d-inline-flex align-items-center justify-content-center"
+            onClick={handleRefresh}
+            disabled={refreshing}
+            title="Refresh real-time data"
+            style={{
+              height: '32px',
+              width: '32px',
+              borderRadius: '8px',
+              border: '1px solid hsl(var(--border))',
+              background: 'hsl(var(--surface))',
+              color: 'hsl(var(--text-secondary))',
+              transition: 'all 0.2s ease',
+              padding: 0,
+              cursor: refreshing ? 'not-allowed' : 'pointer'
+            }}
+            onMouseEnter={(e) => {
+              if (!refreshing) {
+                e.currentTarget.style.borderColor = 'hsl(var(--brand))';
+                e.currentTarget.style.color = 'hsl(var(--brand))';
+              }
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.borderColor = 'hsl(var(--border))';
+              e.currentTarget.style.color = 'hsl(var(--text-secondary))';
+            }}
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              style={{
+                animation: refreshing ? 'spin 0.8s linear infinite' : 'none'
+              }}
+            >
+              <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+              <path d="M21 3v5h-5" />
+            </svg>
+          </button>
         </div>
       </div>
 

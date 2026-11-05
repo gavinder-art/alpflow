@@ -137,6 +137,7 @@ function AdminPanel({ tab }) {
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [loadingAgents, setLoadingAgents] = useState(false);
   const [loadingAnalytics, setLoadingAnalytics] = useState(false);
+  const [refreshingAnalytics, setRefreshingAnalytics] = useState(false);
   const [loadingOrgs, setLoadingOrgs] = useState(false);
   const [loadingOems, setLoadingOems] = useState(false);
 
@@ -436,8 +437,8 @@ function AdminPanel({ tab }) {
     }
   };
 
-  const fetchAnalytics = async (range = dateRange, start = customStartDate, end = customEndDate) => {
-    setLoadingAnalytics(true);
+  const fetchAnalytics = async (range = dateRange, start = customStartDate, end = customEndDate, silent = false) => {
+    if (!silent) setLoadingAnalytics(true);
     try {
       const params = { dateRange: range };
       if (range === 'Custom') {
@@ -458,7 +459,25 @@ function AdminPanel({ tab }) {
       console.error('Failed to load analytics:', err);
       showToast('Failed to retrieve dashboard analytics.', 'danger');
     } finally {
-      setLoadingAnalytics(false);
+      if (!silent) setLoadingAnalytics(false);
+    }
+  };
+
+  const handleRefreshAnalytics = async () => {
+    if (refreshingAnalytics) return;
+    setRefreshingAnalytics(true);
+    try {
+      await Promise.all([
+        fetchAnalytics(dateRange, customStartDate, customEndDate, true),
+        fetchUsers(),
+        fetchAgents(1, agentLimit, { agentName: '', mappedUser: '', dateField: 'created', dateFrom: '', dateTo: '' })
+      ]);
+      showToast('Dashboard data refreshed successfully.');
+    } catch (err) {
+      console.error('Failed to refresh analytics:', err);
+      showToast('Failed to refresh dashboard data.', 'danger');
+    } finally {
+      setRefreshingAnalytics(false);
     }
   };
 
@@ -1067,6 +1086,55 @@ function AdminPanel({ tab }) {
                 </button>
               </>
             )}
+
+            {/* Real-time Refresh Button */}
+            <div className="ms-auto d-flex align-items-center">
+              <button
+                type="button"
+                className="btn btn-sm d-inline-flex align-items-center justify-content-center"
+                onClick={handleRefreshAnalytics}
+                disabled={refreshingAnalytics}
+                title="Refresh real-time data"
+                style={{
+                  height: '32px',
+                  width: '32px',
+                  borderRadius: '8px',
+                  border: '1px solid hsl(var(--border))',
+                  background: 'hsl(var(--surface))',
+                  color: 'hsl(var(--text-secondary))',
+                  transition: 'all 0.2s ease',
+                  padding: 0,
+                  cursor: refreshingAnalytics ? 'not-allowed' : 'pointer'
+                }}
+                onMouseEnter={(e) => {
+                  if (!refreshingAnalytics) {
+                    e.currentTarget.style.borderColor = 'hsl(var(--brand))';
+                    e.currentTarget.style.color = 'hsl(var(--brand))';
+                  }
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.borderColor = 'hsl(var(--border))';
+                  e.currentTarget.style.color = 'hsl(var(--text-secondary))';
+                }}
+              >
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  style={{
+                    animation: refreshingAnalytics ? 'spin 0.8s linear infinite' : 'none'
+                  }}
+                >
+                  <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+                  <path d="M21 3v5h-5" />
+                </svg>
+              </button>
+            </div>
           </div>
 
           {/* High level KPI summary blocks */}
