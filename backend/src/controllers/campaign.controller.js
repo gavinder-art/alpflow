@@ -2035,7 +2035,7 @@ const exportWorkflowCampaignCSV = async (req, res) => {
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="workflow-campaign-${id}-contacts.csv"`);
-    return res.status(200).send(csvContent);
+    return res.status(200).send('\uFEFF' + csvContent);
 
   } catch (error) {
     console.error('Error generating workflow CSV export:', error);

@@ -842,7 +842,7 @@ const exportCallLogsCsv = async (req, res) => {
     const campaignMap = new Map(campaigns.map(c => [c.id, c.name]));
 
     // Set headers for file transfer streaming
-    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="call_history_${new Date().toISOString().split('T')[0]}.csv"`);
     res.setHeader('Transfer-Encoding', 'chunked');
 
