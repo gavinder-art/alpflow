@@ -3,7 +3,7 @@ import axios from 'axios';
 import { Modal, Spinner, Alert } from 'react-bootstrap';
 import * as XLSX from 'xlsx';
 import Pagination from './Pagination';
-import { formatExcelDate, formatExportEntityValue } from '../utils/date';
+import { formatExcelDate } from '../utils/date';
 import { CAMPAIGN_STATUS } from '../config/constants';
 
 function CampaignContacts({ campaignId, campaignName, campaignStatus, showUploadModal, setShowUploadModal, onUploadSuccess, initialGoalFilter, onClearGoalFilter }) {
@@ -553,7 +553,7 @@ function CampaignContacts({ campaignId, campaignName, campaignStatus, showUpload
         const dynamicEntityValues = entityKeys.map(key => {
           const val = ent?.[key];
           if (val === undefined || val === null) return '""';
-          const formatted = formatExportEntityValue(key, val);
+          const formatted = (typeof val === 'object') ? JSON.stringify(val) : String(val);
           return `"${formatted.replace(/"/g, '""')}"`;
         });
 

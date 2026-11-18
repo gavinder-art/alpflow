@@ -4,7 +4,6 @@ const { CAMPAIGN_STATUS, CALL_STATUS } = require('../config/constants');
 const Responder = require('../utils/responder');
 const { triggerCampaignSummaryEmail, triggerCampaignStartedEmail } = require('../services/emailSummary.service');
 const { triggerCampaignStartedWhatsApp } = require('../services/whatsappNotification.service');
-const { formatExportEntityValue } = require('../utils/dateHelper');
 const XLSX = require('xlsx');
 
 const checkWalletForCampaign = async (userId) => {
@@ -2437,12 +2436,12 @@ const exportWorkflowCampaignExcel = async (req, res) => {
           for (let i = nodeCalls.length - 1; i >= 0; i--) {
             const ent = nodeCalls[i].extracted_entities;
             if (ent && ent[key] !== undefined && ent[key] !== null) {
-              val = formatExportEntityValue(key, ent[key]);
+              val = typeof ent[key] === 'object' ? JSON.stringify(ent[key]) : String(ent[key]);
               break;
             }
           }
           if (!val && contact.additional_context && contact.additional_context[key] !== undefined && contact.additional_context[key] !== null) {
-            val = formatExportEntityValue(key, contact.additional_context[key]);
+            val = String(contact.additional_context[key]);
           }
           return val !== '' ? val : '-';
         });
