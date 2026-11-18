@@ -6,6 +6,18 @@ const { triggerCampaignSummaryEmail, triggerCampaignStartedEmail } = require('..
 const { triggerCampaignStartedWhatsApp } = require('../services/whatsappNotification.service');
 const XLSX = require('xlsx');
 
+// Lightweight Agent projection for Campaign APIs (omits large system_instruction / deliverables blobs)
+const AGENT_SUMMARY_SELECT = {
+  id: true,
+  agent_name: true,
+  user_id: true,
+  goal_key: true,
+  goal_value: true,
+  parameters: true,
+  oem: true,
+  use_case: true
+};
+
 const checkWalletForCampaign = async (userId) => {
   const user = await prisma.user.findUnique({
     where: { id: userId },
@@ -173,7 +185,7 @@ const createCampaign = async (req, res) => {
         agent_locked: true
       },
       include: {
-        agent: true,
+        agent: { select: AGENT_SUMMARY_SELECT },
         workflow: true
       }
     });
@@ -229,7 +241,7 @@ const getCampaigns = async (req, res) => {
         prisma.campaign.findMany({
           where,
           include: {
-            agent: true,
+            agent: { select: AGENT_SUMMARY_SELECT },
             user: {
               select: {
                 id: true,
@@ -342,7 +354,7 @@ const getCampaigns = async (req, res) => {
       const campaigns = await prisma.campaign.findMany({
         where: whereClause,
         include: {
-          agent: true,
+          agent: { select: AGENT_SUMMARY_SELECT },
           user: {
             select: {
               id: true,
@@ -448,7 +460,7 @@ const getCampaignById = async (req, res) => {
     let campaign = await prisma.campaign.findFirst({
       where: campaignWhere,
       include: {
-        agent: true,
+        agent: { select: AGENT_SUMMARY_SELECT },
         workflow: {
           select: {
             id: true,
@@ -488,7 +500,7 @@ const getCampaignById = async (req, res) => {
         where: { id: campaign.id },
         data: { status: CAMPAIGN_STATUS.RUNNING },
         include: {
-          agent: true,
+          agent: { select: AGENT_SUMMARY_SELECT },
           workflow: {
             select: {
               id: true,
@@ -734,7 +746,7 @@ const applyCampaignStatusUpdate = async (campaign, newStatus, user) => {
     where: { id: campaign.id },
     data: { status: newStatus },
     include: {
-      agent: true,
+      agent: { select: AGENT_SUMMARY_SELECT },
       user: {
         select: {
           id: true,
@@ -964,7 +976,7 @@ const updateCampaign = async (req, res) => {
       where: { id },
       data: updateData,
       include: {
-        agent: true,
+        agent: { select: AGENT_SUMMARY_SELECT },
         user: {
           select: {
             id: true,
@@ -1084,7 +1096,7 @@ const getCampaignAnalytics = async (req, res) => {
     const campaign = await prisma.campaign.findFirst({
       where: campaignWhere,
       include: {
-        agent: true
+        agent: { select: AGENT_SUMMARY_SELECT }
       }
     });
 
@@ -1189,11 +1201,26 @@ const getCampaignAnalytics = async (req, res) => {
       }
     }
 
-    // 3. Fetch call histories sorted chronologically
+    // 3. Fetch call histories sorted chronologically (lean select to prevent OOM & excessive DB egress)
     const callHistories = await prisma.callHistory.findMany({
       where,
-      include: {
-        agent: true
+      select: {
+        id: true,
+        call_id: true,
+        agent_id: true,
+        contact_id: true,
+        contact_number: true,
+        status: true,
+        duration: true,
+        meaningful_conversation: true,
+        extracted_entities: true,
+        created_date: true,
+        agent: {
+          select: {
+            id: true,
+            agent_name: true
+          }
+        }
       },
       orderBy: {
         created_date: 'asc'
@@ -1364,6 +1391,13 @@ const getCampaignAnalytics = async (req, res) => {
       });
     }
 
+    const callDurationByCallId = new Map();
+    filteredCallHistories.forEach(ch => {
+      if (ch.call_id) {
+        callDurationByCallId.set(ch.call_id, (callDurationByCallId.get(ch.call_id) || 0) + (ch.duration || 0));
+      }
+    });
+
     let totalCampaignCost = 0;
     const processedCallIds = new Set();
     filteredCallHistories.forEach(c => {
@@ -1374,8 +1408,7 @@ const getCampaignAnalytics = async (req, res) => {
         if (walletTxMap.has(c.call_id)) {
           totalCampaignCost += walletTxMap.get(c.call_id);
         } else {
-          const sameCallHistories = filteredCallHistories.filter(ch => ch.call_id === c.call_id);
-          const totalDuration = sameCallHistories.reduce((sum, ch) => sum + (ch.duration || 0), 0);
+          const totalDuration = callDurationByCallId.get(c.call_id) || 0;
           const chargedMinutes = Math.ceil(totalDuration / 60);
           totalCampaignCost += chargedMinutes * ratePerMinute;
         }

@@ -29,14 +29,31 @@ function formatEmailDate(dateInput) {
 async function calculateCampaignSummary(campaignId) {
   const campaign = await prisma.campaign.findUnique({
     where: { id: campaignId },
-    include: { agent: true }
+    include: {
+      agent: {
+        select: {
+          id: true,
+          agent_name: true,
+          goal_key: true,
+          goal_value: true,
+          parameters: true
+        }
+      }
+    }
   });
 
   if (!campaign) return null;
 
   const callHistories = await prisma.callHistory.findMany({
     where: { campaign_id: campaignId },
-    include: { agent: true },
+    select: {
+      call_id: true,
+      status: true,
+      duration: true,
+      meaningful_conversation: true,
+      extracted_entities: true,
+      created_date: true
+    },
     orderBy: { created_date: 'asc' }
   });
 

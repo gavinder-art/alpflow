@@ -338,7 +338,7 @@ const getCallLogs = async (req, res) => {
         prisma.callHistory.findMany({
           where,
           ...(includeTranscript
-            ? { include: { agent: true } }
+            ? { include: { agent: { select: { id: true, agent_name: true } } } }
             : { select: callListSelect }),
           orderBy: {
             created_date: 'desc'
@@ -371,7 +371,7 @@ const getCallLogs = async (req, res) => {
       const calls = await prisma.callHistory.findMany({
         where,
         ...(includeTranscript
-          ? { include: { agent: true } }
+          ? { include: { agent: { select: { id: true, agent_name: true } } } }
           : { select: callListSelect }),
         orderBy: {
           created_date: 'desc'
@@ -1260,7 +1260,12 @@ const getCallById = async (req, res) => {
     const call = await prisma.callHistory.findFirst({
       where,
       include: {
-        agent: true
+        agent: {
+          select: {
+            id: true,
+            agent_name: true
+          }
+        }
       }
     });
 
@@ -1269,7 +1274,14 @@ const getCallById = async (req, res) => {
         where: { id: req.params.id, is_deleted: false },
         include: {
           campaign: {
-            include: { agent: true }
+            include: {
+              agent: {
+                select: {
+                  id: true,
+                  agent_name: true
+                }
+              }
+            }
           }
         }
       });
@@ -1337,7 +1349,7 @@ const syncCallWithProvider = async (req, res) => {
     }
     const call = await prisma.callHistory.findFirst({
       where,
-      include: { agent: true }
+      include: { agent: { select: { id: true, agent_name: true } } }
     });
 
     if (!call) {
@@ -1414,7 +1426,7 @@ const syncCallWithProvider = async (req, res) => {
           ...(vData.answers || {})
         }
       },
-      include: { agent: true }
+      include: { agent: { select: { id: true, agent_name: true } } }
     });
 
     console.log(`[Call Sync] Successfully synced call ${call.id} with Vistara AI. Status: ${targetStatus}, Duration: ${durationVal}s`);
