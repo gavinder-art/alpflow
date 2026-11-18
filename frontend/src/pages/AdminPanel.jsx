@@ -511,7 +511,7 @@ function AdminPanel({ tab }) {
     if (activeTab === 'orgs' && selectedOrgId) {
       pollInterval = setInterval(() => {
         fetchOrgs(selectedOrgId);
-      }, 5000);
+      }, 30000);
     }
 
     return () => {

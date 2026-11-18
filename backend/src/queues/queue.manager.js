@@ -130,9 +130,35 @@ async function runDispatchCycle() {
         is_deleted: false,
         is_api: false
       },
-      include: {
-        agent: { include: { user: true } },
-        user: { include: { org: true } }
+      select: {
+        id: true,
+        org_id: true,
+        agent_id: true,
+        agent: {
+          select: {
+            id: true,
+            parameters: true,
+            user: {
+              select: {
+                proxy_api_key: true
+              }
+            }
+          }
+        },
+        user: {
+          select: {
+            role: true,
+            proxy_api_key: true,
+            org: {
+              select: {
+                expiryDate: true,
+                ratePerMinute: true,
+                walletBalance: true,
+                priority: true
+              }
+            }
+          }
+        }
       },
       orderBy: { created_date: 'asc' }
     });

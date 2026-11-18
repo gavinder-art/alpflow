@@ -104,15 +104,16 @@ async function pollAndQueueRetries() {
           { campaign: { retry_enabled: true } }
         ]
       },
-      include: {
+      select: {
+        id: true,
+        status: true,
+        attempts: true,
         campaign: {
-          include: {
-            agent: {
-              include: {
-                user: true
-              }
-            },
-            user: true
+          select: {
+            id: true,
+            retry_enabled: true,
+            retry_max: true,
+            retry_on_non_meaningful: true
           }
         }
       }
