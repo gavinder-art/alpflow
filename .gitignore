@@ -6,4 +6,7 @@ webhook-log.jsonl
 .agents/
 scratch
 migrate-org.*
+export-org-report.*
+exports/
+*.xlsx
 

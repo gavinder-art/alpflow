@@ -109,6 +109,7 @@ model CallAgent {
   system_instruction String?
   first_message      String?
   language           String?       @default("Hindi")
+  additional_languages Json?       @default("[]")
   voice              String?       @default("meera")
   calling_method     String?       @default("traditional")
   tts_pace           Float?        @default(1.05)

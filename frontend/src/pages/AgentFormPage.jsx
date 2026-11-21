@@ -43,6 +43,20 @@ const LANGUAGE_OPTIONS = [
   { id: 'Tamil', label: 'Tamil', flag: '🇮🇳' },
   { id: 'Telugu', label: 'Telugu', flag: '🇮🇳' },
   { id: 'Kannada', label: 'Kannada', flag: '🇮🇳' },
+  { id: 'Malayalam', label: 'Malayalam', flag: '🇮🇳' },
+  { id: 'Punjabi', label: 'Punjabi', flag: '🇮🇳' }
+];
+
+const ADDITIONAL_LANGUAGE_OPTIONS = [
+  { id: 'Hindi', label: 'Hindi', flag: '🇮🇳' },
+  { id: 'English', label: 'English', flag: '🇬🇧' },
+  { id: 'Malayalam', label: 'Malayalam', flag: '🇮🇳' },
+  { id: 'Bengali', label: 'Bengali', flag: '🇮🇳' },
+  { id: 'Marathi', label: 'Marathi', flag: '🇮🇳' },
+  { id: 'Gujarati', label: 'Gujarati', flag: '🇮🇳' },
+  { id: 'Tamil', label: 'Tamil', flag: '🇮🇳' },
+  { id: 'Telugu', label: 'Telugu', flag: '🇮🇳' },
+  { id: 'Kannada', label: 'Kannada', flag: '🇮🇳' },
   { id: 'Punjabi', label: 'Punjabi', flag: '🇮🇳' }
 ];
 
@@ -108,6 +122,7 @@ export default function AgentFormPage() {
     system_instruction: '',
     first_message: '',
     language: 'Hindi',
+    additional_languages: [],
     voice: 'meera',
     calling_method: 'traditional',
     tts_pace: 1.05,
@@ -236,6 +251,17 @@ export default function AgentFormPage() {
             }
           }
 
+          let parsedAdditionalLangs = [];
+          if (agent.additional_languages) {
+            if (Array.isArray(agent.additional_languages)) {
+              parsedAdditionalLangs = agent.additional_languages;
+            } else if (typeof agent.additional_languages === 'string') {
+              try {
+                parsedAdditionalLangs = JSON.parse(agent.additional_languages);
+              } catch (e) {}
+            }
+          }
+
           setAgentForm({
             id: agent.id || '',
             agent_name: agent.agent_name || '',
@@ -247,6 +273,7 @@ export default function AgentFormPage() {
             system_instruction: agent.system_instruction || '',
             first_message: agent.first_message || '',
             language: agent.language || 'Hindi',
+            additional_languages: parsedAdditionalLangs,
             voice: agent.voice || 'meera',
             calling_method: agent.calling_method || 'traditional',
             tts_pace: agent.tts_pace !== undefined && agent.tts_pace !== null ? Number(agent.tts_pace) : 1.05,
@@ -316,6 +343,7 @@ export default function AgentFormPage() {
         system_instruction: agent.system_instruction || '',
         first_message: agent.first_message || '',
         language: agent.language || 'Hindi',
+        additional_languages: Array.isArray(agent.additional_languages) ? [...agent.additional_languages] : [],
         voice: agent.voice || 'meera',
         calling_method: agent.calling_method || 'traditional',
         tts_pace: agent.tts_pace !== undefined && agent.tts_pace !== null ? Number(agent.tts_pace) : 1.05,
@@ -1355,7 +1383,11 @@ export default function AgentFormPage() {
                                     key={lang.id}
                                     className="dropdown-item py-2 px-3 rounded-1 d-flex justify-content-between align-items-center text-dark"
                                     onClick={() => {
-                                      setAgentForm({ ...agentForm, language: lang.id });
+                                      const newLang = lang.id;
+                                      const filteredAdditional = (agentForm.additional_languages || []).filter(
+                                        l => l.toLowerCase() !== newLang.toLowerCase() && !(newLang.toLowerCase() === 'hindi' && l.toLowerCase() === 'hinglish')
+                                      );
+                                      setAgentForm({ ...agentForm, language: newLang, additional_languages: filteredAdditional });
                                       setLangDropdownOpen(false);
                                     }}
                                     style={{
@@ -1375,6 +1407,87 @@ export default function AgentFormPage() {
                         </>
                       );
                     })()}
+                  </div>
+
+                  {/* Additional Languages Multi-Selection Checkboxes */}
+                  <div className="col-12">
+                    <div className="d-flex justify-content-between align-items-center mb-2">
+                      <label className="form-label small text-dark d-flex align-items-center gap-2 mb-0" style={{ fontWeight: 700 }}>
+                        <Globe size={16} className="text-primary flex-shrink-0" style={{ overflow: 'visible' }} />
+                        <span>Additional Languages (Multi-Language Auto-Switching)</span>
+                      </label>
+                      <span className="text-secondary small" style={{ fontSize: '0.78rem' }}>
+                        {(agentForm.additional_languages || []).length > 0
+                          ? `${(agentForm.additional_languages || []).length} additional language(s) selected`
+                          : 'None selected (agent will speak only primary language)'}
+                      </span>
+                    </div>
+                    <p className="text-secondary small mb-2" style={{ fontSize: '0.78rem', lineHeight: '1.4' }}>
+                      Select additional languages via checkboxes. The AI agent will automatically detect caller's spoken language during the conversation and switch smoothly in real-time:
+                    </p>
+                    <div 
+                      className="p-3 rounded-3 border" 
+                      style={{ backgroundColor: '#ffffff', borderColor: '#e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}
+                    >
+                      <div className="row g-2">
+                        {ADDITIONAL_LANGUAGE_OPTIONS.map(opt => {
+                          const isPrimary = (agentForm.language || 'Hindi').toLowerCase() === opt.id.toLowerCase() ||
+                            (opt.id === 'Hindi' && (agentForm.language || '').toLowerCase() === 'hinglish');
+                          const isChecked = isPrimary || (agentForm.additional_languages || []).some(l => l.toLowerCase() === opt.id.toLowerCase());
+                          
+                          return (
+                            <div key={opt.id} className="col-6 col-sm-4 col-md-3">
+                              <label
+                                className={`d-flex align-items-center gap-2 p-2 rounded-2 border w-100 mb-0 user-select-none`}
+                                style={{
+                                  cursor: isPrimary ? 'not-allowed' : 'pointer',
+                                  borderColor: isChecked && !isPrimary ? '#FF6B00' : (isPrimary ? '#cbd5e1' : '#e2e8f0'),
+                                  backgroundColor: isChecked && !isPrimary ? '#FFF7ED' : (isPrimary ? '#F8FAFC' : '#FFFFFF'),
+                                  fontSize: '0.84rem',
+                                  fontWeight: isChecked ? 600 : 400
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  className="form-check-input mt-0 flex-shrink-0"
+                                  style={{
+                                    cursor: isPrimary ? 'not-allowed' : 'pointer',
+                                    borderColor: isChecked ? '#FF6B00' : '#cbd5e1',
+                                    backgroundColor: isChecked ? '#FF6B00' : '#fff'
+                                  }}
+                                  disabled={isPrimary}
+                                  checked={isChecked}
+                                  onChange={(e) => {
+                                    if (isPrimary) return;
+                                    const checked = e.target.checked;
+                                    const currentList = Array.isArray(agentForm.additional_languages) ? [...agentForm.additional_languages] : [];
+                                    let updatedList;
+                                    if (checked) {
+                                      if (!currentList.some(l => l.toLowerCase() === opt.id.toLowerCase())) {
+                                        updatedList = [...currentList, opt.id];
+                                      } else {
+                                        updatedList = currentList;
+                                      }
+                                    } else {
+                                      updatedList = currentList.filter(l => l.toLowerCase() !== opt.id.toLowerCase());
+                                    }
+                                    setAgentForm(prev => ({ ...prev, additional_languages: updatedList }));
+                                  }}
+                                />
+                                <span className="text-truncate flex-grow-1" style={{ color: isPrimary ? '#64748b' : '#1e293b' }}>
+                                  {opt.label}
+                                </span>
+                                {isPrimary ? (
+                                  <span className="badge bg-secondary-subtle text-secondary" style={{ fontSize: '0.62rem', padding: '3px 6px' }}>Primary</span>
+                                ) : (
+                                  isChecked && <span className="badge text-white" style={{ fontSize: '0.62rem', backgroundColor: '#FF6B00', padding: '3px 6px' }}>Added</span>
+                                )}
+                              </label>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
 
                   {/* TTS Pace Configuration */}

@@ -443,6 +443,7 @@ const createAgent = async (req, res) => {
       system_instruction,
       first_message,
       language,
+      additional_languages,
       voice,
       calling_method,
       tts_pace,
@@ -496,6 +497,22 @@ const createAgent = async (req, res) => {
       }
       if (!Array.isArray(parsedDeliverables)) {
         return Responder.badRequest(res, 'Deliverables must be an array.');
+      }
+    }
+
+    let parsedAdditionalLangs = [];
+    if (additional_languages !== undefined) {
+      if (Array.isArray(additional_languages)) {
+        parsedAdditionalLangs = additional_languages;
+      } else if (typeof additional_languages === 'string') {
+        try {
+          parsedAdditionalLangs = JSON.parse(additional_languages);
+        } catch (e) {
+          parsedAdditionalLangs = [];
+        }
+      }
+      if (!Array.isArray(parsedAdditionalLangs)) {
+        parsedAdditionalLangs = [];
       }
     }
 
@@ -535,6 +552,7 @@ const createAgent = async (req, res) => {
           system_instruction: system_instruction || `You are an AI assistant representing ${agent_name.trim()}. Keep replies warm, concise, and professional.`,
           first_message: first_message || `नमस्ते.. मैं ${agent_name.trim()} से बात कर रही हूँ।`,
           language: language || 'Hindi',
+          additional_languages: parsedAdditionalLangs,
           voice: voice || 'meera',
           calling_method: calling_method || 'traditional',
           tts_pace: tts_pace !== undefined ? Number(tts_pace) : 1.05,
@@ -552,6 +570,7 @@ const createAgent = async (req, res) => {
           ...(first_message ? { first_message } : {}),
           ...(voice ? { voice } : {}),
           ...(language ? { language } : {}),
+          additional_languages: parsedAdditionalLangs,
           ...(calling_method ? { calling_method } : {}),
           ...(tts_pace !== undefined ? { tts_pace: Number(tts_pace) } : {}),
           deliverables: formatDeliverablesForProvider(finalDeliverables),
@@ -580,6 +599,7 @@ const createAgent = async (req, res) => {
             system_instruction: system_instruction !== undefined ? system_instruction : existing.system_instruction,
             first_message: first_message !== undefined ? first_message : existing.first_message,
             language: language !== undefined ? language : existing.language,
+            additional_languages: additional_languages !== undefined ? parsedAdditionalLangs : existing.additional_languages,
             voice: voice !== undefined ? voice : existing.voice,
             calling_method: calling_method !== undefined ? calling_method : existing.calling_method,
             tts_pace: tts_pace !== undefined ? Number(tts_pace) : existing.tts_pace,
@@ -610,6 +630,7 @@ const createAgent = async (req, res) => {
         system_instruction: system_instruction || null,
         first_message: first_message || null,
         language: language || 'Hindi',
+        additional_languages: parsedAdditionalLangs,
         voice: voice || 'meera',
         calling_method: calling_method || 'traditional',
         tts_pace: tts_pace !== undefined ? Number(tts_pace) : 1.05,
@@ -643,6 +664,7 @@ const updateAgent = async (req, res) => {
       system_instruction,
       first_message,
       language,
+      additional_languages,
       voice,
       calling_method,
       tts_pace,
@@ -696,6 +718,22 @@ const updateAgent = async (req, res) => {
       }
       if (!Array.isArray(parsedDeliverables)) {
         return Responder.badRequest(res, 'Deliverables must be an array.');
+      }
+    }
+
+    let parsedAdditionalLangs = [];
+    if (additional_languages !== undefined) {
+      if (Array.isArray(additional_languages)) {
+        parsedAdditionalLangs = additional_languages;
+      } else if (typeof additional_languages === 'string') {
+        try {
+          parsedAdditionalLangs = JSON.parse(additional_languages);
+        } catch (e) {
+          parsedAdditionalLangs = [];
+        }
+      }
+      if (!Array.isArray(parsedAdditionalLangs)) {
+        parsedAdditionalLangs = [];
       }
     }
 
@@ -752,6 +790,7 @@ const updateAgent = async (req, res) => {
       system_instruction: system_instruction !== undefined ? system_instruction : undefined,
       first_message: first_message !== undefined ? first_message : undefined,
       language: language !== undefined ? language : undefined,
+      additional_languages: parsedAdditionalLangs !== undefined ? parsedAdditionalLangs : undefined,
       voice: voice !== undefined ? voice : undefined,
       calling_method: calling_method !== undefined ? calling_method : undefined,
       tts_pace: tts_pace !== undefined ? Number(tts_pace) : undefined,
@@ -792,6 +831,9 @@ const updateAgent = async (req, res) => {
       }
       if (updated.voice) vistaraUpdateFields.voice = updated.voice;
       if (updated.language) vistaraUpdateFields.language = updated.language;
+      if (parsedAdditionalLangs !== undefined) {
+        vistaraUpdateFields.additional_languages = parsedAdditionalLangs;
+      }
       if (updated.calling_method) vistaraUpdateFields.calling_method = updated.calling_method;
       if (updated.tts_pace !== null && updated.tts_pace !== undefined) {
         vistaraUpdateFields.tts_pace = Number(updated.tts_pace);
