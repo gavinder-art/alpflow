@@ -129,6 +129,16 @@ function Layout() {
                   </span>
                   <span className="sidebar__link-text">Call History</span>
                 </Link>
+                <Link to="/report" className={`sidebar__link ${location.pathname === '/report' ? 'sidebar__link--active' : ''}`}>
+                  <span className="sidebar__link-icon">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="18" y1="20" x2="18" y2="10"></line>
+                      <line x1="12" y1="20" x2="12" y2="4"></line>
+                      <line x1="6" y1="20" x2="6" y2="14"></line>
+                    </svg>
+                  </span>
+                  <span className="sidebar__link-text">Reports</span>
+                </Link>
                 {user?.role !== 'SUPERADMIN' && (
                   <Link to="/admin/users" className={`sidebar__link ${location.pathname === '/admin/users' ? 'sidebar__link--active' : ''}`}>
                     <span className="sidebar__link-icon">

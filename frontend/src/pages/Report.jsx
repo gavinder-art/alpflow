@@ -18,6 +18,7 @@ import {
 import { Line, Doughnut } from 'react-chartjs-2';
 import SearchableDropdown from '../components/SearchableDropdown';
 import CustomDropdown from '../components/CustomDropdown';
+import MultiSelectDropdown from '../components/MultiSelectDropdown';
 
 // Register necessary ChartJS components
 ChartJS.register(
@@ -34,11 +35,13 @@ ChartJS.register(
 function Report() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const isAdmin = user?.role === 'ADMIN' || user?.role === 'SUPERADMIN';
 
   const handleCardClick = (statusFilter) => {
     navigate('/call-history', {
       state: {
-        campaign_id: selectedCampaign,
+        campaign_id: selectedCampaigns.length > 0 ? selectedCampaigns.join(',') : 'All',
+        user_id: selectedUser,
         agent: selectedAgent,
         dateRange: dateRange,
         startDate: customStartDate,
@@ -51,18 +54,21 @@ function Report() {
   // Data States
   const [campaigns, setCampaigns] = useState([]);
   const [agents, setAgents] = useState([]);
+  const [users, setUsers] = useState([]);
   const [analytics, setAnalytics] = useState(null);
   const [denialReasons, setDenialReasons] = useState([]);
   const [callEndReasons, setCallEndReasons] = useState([]);
 
   // UI States
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(null); // 'goal_achieved' | 'all_results' | null
   const [error, setError] = useState(null);
   const [lastUpdated, setLastUpdated] = useState('');
 
   // Filter States
-  const [selectedCampaign, setSelectedCampaign] = useState('All');
+  const [selectedCampaigns, setSelectedCampaigns] = useState([]);
   const [selectedAgent, setSelectedAgent] = useState('All');
+  const [selectedUser, setSelectedUser] = useState('All');
   const [dateRange, setDateRange] = useState('Today'); // 'Today', 'Last7Days', 'Last30Days', 'ThisMonth', 'Custom'
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
@@ -72,19 +78,29 @@ function Report() {
     setLoading(true);
     setError(null);
     try {
-      const [campaignsRes, agentsRes, analyticsRes, denialReasonsRes, callEndReasonsRes] = await Promise.all([
+      const promises = [
         axios.get('/api/campaign'),
         axios.get('/api/agent'),
         axios.get('/api/report/analytics', { params: { dateRange: 'Today' } }),
         axios.get('/api/report/denial-reasons', { params: { dateRange: 'Today' } }),
         axios.get('/api/report/call-end-reasons', { params: { dateRange: 'Today' } })
-      ]);
+      ];
+
+      if (user?.role === 'ADMIN' || user?.role === 'SUPERADMIN') {
+        promises.push(axios.get('/api/users').catch(() => ({ data: [] })));
+      }
+
+      const results = await Promise.all(promises);
+      const [campaignsRes, agentsRes, analyticsRes, denialReasonsRes, callEndReasonsRes, usersRes] = results;
 
       setCampaigns(Array.isArray(campaignsRes.data) ? campaignsRes.data : []);
       setAgents(Array.isArray(agentsRes.data) ? agentsRes.data : []);
       setAnalytics(analyticsRes.data || null);
       setDenialReasons(Array.isArray(denialReasonsRes.data) ? denialReasonsRes.data : []);
       setCallEndReasons(Array.isArray(callEndReasonsRes.data) ? callEndReasonsRes.data : []);
+      if (usersRes && Array.isArray(usersRes.data)) {
+        setUsers(usersRes.data);
+      }
 
       // Format current timestamp for "Last updated: DD MMM, HH:MM am/pm"
       const now = new Date();
@@ -107,7 +123,7 @@ function Report() {
 
   useEffect(() => {
     fetchData();
-  }, []);
+  }, [user]);
 
   // Function to fetch filtered calls from backend
   const fetchFilteredCalls = async (filters = {}) => {
@@ -116,6 +132,7 @@ function Report() {
     try {
       const params = {};
       if (filters.campaign_id && filters.campaign_id !== 'All') params.campaign_id = filters.campaign_id;
+      if (filters.user_id && filters.user_id !== 'All') params.user_id = filters.user_id;
       if (filters.agent && filters.agent !== 'All') params.agent = filters.agent;
       if (filters.dateRange && filters.dateRange !== 'All') {
         params.dateRange = filters.dateRange;
@@ -150,6 +167,49 @@ function Report() {
       setError('Failed to retrieve campaign data and call histories. Please check server connection.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Export report to Excel
+  const handleExportExcel = async (type) => {
+    try {
+      setExporting(type);
+      const params = { type };
+      if (selectedCampaigns.length > 0) {
+        params.campaign_id = selectedCampaigns.join(',');
+      }
+      if (selectedAgent && selectedAgent !== 'All') params.agent = selectedAgent;
+      if (selectedUser && selectedUser !== 'All') params.user_id = selectedUser;
+      if (dateRange && dateRange !== 'All') {
+        params.dateRange = dateRange;
+        if (dateRange === 'Custom') {
+          if (customStartDate) params.startDate = customStartDate;
+          if (customEndDate) params.endDate = customEndDate;
+        }
+      }
+
+      const response = await axios.get('/api/report/export-excel', {
+        params,
+        responseType: 'blob'
+      });
+
+      const blob = new Blob([response.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      const typeLabel = type === 'goal_achieved' ? 'Goal_Achieved' : 'All_Results';
+      link.setAttribute('download', `Report_${typeLabel}_${new Date().toISOString().split('T')[0]}.xlsx`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('Failed to export report excel:', err);
+      setError('Failed to export Excel report. Please try again.');
+    } finally {
+      setExporting(null);
     }
   };
 
@@ -198,8 +258,9 @@ function Report() {
 
   // Reset filters back to initial values
   const handleResetFilters = () => {
-    setSelectedCampaign('All');
+    setSelectedCampaigns([]);
     setSelectedAgent('All');
+    setSelectedUser('All');
     setDateRange('Today');
     setCustomStartDate('');
     setCustomEndDate('');
@@ -208,8 +269,9 @@ function Report() {
 
   const handleApplyFilters = () => {
     fetchFilteredCalls({
-      campaign_id: selectedCampaign,
+      campaign_id: selectedCampaigns.length > 0 ? selectedCampaigns.join(',') : 'All',
       agent: selectedAgent,
+      user_id: selectedUser,
       dateRange: dateRange,
       startDate: customStartDate,
       endDate: customEndDate
@@ -352,8 +414,50 @@ function Report() {
 
   return (
     <div className="report-page-container">
-      <div className="d-flex justify-content-between align-items-center mb-3">
-        <span className="page-subtitle text-uppercase font-weight-bold" style={{ letterSpacing: '0.5px' }}>Performance Analytics Overview</span>
+      <div className="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+        <span className="page-subtitle text-uppercase font-weight-bold" style={{ letterSpacing: '0.5px' }}>
+          Performance Analytics Overview
+        </span>
+
+        {/* Download Buttons: only appear when campaign(s) are selected */}
+        {selectedCampaigns && selectedCampaigns.length > 0 && (
+          <div className="export-actions-header d-flex align-items-center gap-2">
+            <button
+              type="button"
+              className="btn-export-goal"
+              onClick={() => handleExportExcel('goal_achieved')}
+              disabled={exporting !== null}
+              title="Download Goal Achieved calls in Excel"
+            >
+              {exporting === 'goal_achieved' ? (
+                <div className="spinner-border spinner-border-sm" role="status" style={{ width: '11px', height: '11px' }}></div>
+              ) : (
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                </svg>
+              )}
+              <span>Download Goal Achieved</span>
+            </button>
+            <button
+              type="button"
+              className="btn-export-all"
+              onClick={() => handleExportExcel('all_results')}
+              disabled={exporting !== null}
+              title="Download All call logs in Excel"
+            >
+              {exporting === 'all_results' ? (
+                <div className="spinner-border spinner-border-sm" role="status" style={{ width: '11px', height: '11px' }}></div>
+              ) : (
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+              )}
+              <span>Download All Results</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {error && (
@@ -371,15 +475,30 @@ function Report() {
       <section className="filters-panel">
         {/* Campaign Select */}
         <div className="filter-item">
-          <label htmlFor="campaign-filter">Campaign</label>
-          <SearchableDropdown
+          <label htmlFor="campaign-filter">Campaign(s)</label>
+          <MultiSelectDropdown
             id="campaign-filter"
-            value={selectedCampaign}
-            onChange={(val) => setSelectedCampaign(val)}
-            options={[{ id: 'All', name: 'All Campaigns' }, ...campaigns]}
+            value={selectedCampaigns}
+            onChange={(val) => setSelectedCampaigns(val)}
+            options={campaigns}
             placeholder="Search campaigns..."
+            allLabel="All Campaigns"
           />
         </div>
+
+        {/* User Account Select (Only for Admin & Super Admin) */}
+        {isAdmin && (
+          <div className="filter-item">
+            <label htmlFor="user-filter">User Account</label>
+            <SearchableDropdown
+              id="user-filter"
+              value={selectedUser}
+              onChange={(val) => setSelectedUser(val)}
+              options={[{ id: 'All', name: 'All Users' }, ...users.map(u => ({ id: u.id, name: u.name || u.email }))]}
+              placeholder="Search user..."
+            />
+          </div>
+        )}
 
         {/* Assistant (Agent) Select */}
         <div className="filter-item">

@@ -2,19 +2,37 @@ const { Prisma } = require('@prisma/client');
 const prisma = require('../config/prisma');
 const { CALL_STATUS } = require('../config/constants');
 const Responder = require('../utils/responder');
+const xlsx = require('xlsx');
 
-const validateCampaignOwnership = async (campaignId, user) => {
+const validateCampaignOwnership = async (campaignIds, user) => {
   if (!user || user.role === 'SUPERADMIN') return true;
+  if (!campaignIds || campaignIds === 'All') return true;
+
+  let ids = [];
+  if (Array.isArray(campaignIds)) {
+    ids = campaignIds;
+  } else if (typeof campaignIds === 'string' && campaignIds.includes(',')) {
+    ids = campaignIds.split(',').map(s => s.trim()).filter(Boolean);
+  } else if (typeof campaignIds === 'string') {
+    ids = [campaignIds.trim()];
+  }
+
+  const cleanIds = ids.filter(id => id !== 'All' && id !== 'test-calls' && id !== 'test_calls' && id !== 'TestCall');
+  if (cleanIds.length === 0) return true;
+
   const where = {
-    id: campaignId,
+    id: { in: cleanIds },
     org_id: user.org_id,
     is_deleted: false
   };
   if (user.role !== 'ADMIN' && user.role !== 'SUPERADMIN') {
     where.user_id = user.id;
   }
-  const campaign = await prisma.campaign.findFirst({ where });
-  return !!campaign;
+  const campaigns = await prisma.campaign.findMany({
+    where,
+    select: { id: true }
+  });
+  return campaigns.length === cleanIds.length;
 };
 
 // Helper to resolve Dealer Agent call scope (agent user_id or campaign user_id)
@@ -54,7 +72,11 @@ const buildCallLogsWhere = async (query, orgId, user) => {
     }
   } else if (user_id && user_id !== 'All') {
     const selectedUserCampaigns = await prisma.campaign.findMany({
-      where: { user_id: user_id, is_deleted: false },
+      where: {
+        user_id: user_id,
+        ...(user && user.role !== 'SUPERADMIN' ? { org_id: orgId } : {}),
+        is_deleted: false
+      },
       select: { id: true }
     });
     const selectedUserCampaignIds = selectedUserCampaigns.map(c => c.id);
@@ -68,13 +90,28 @@ const buildCallLogsWhere = async (query, orgId, user) => {
     where.OR = userFilterOr;
   }
 
-  // 1.2 Campaign Filter
+  // 1.2 Campaign Filter (supports single ID, comma-separated IDs, or array)
   if (campaign_id && campaign_id !== 'All') {
-    if (campaign_id === 'test-calls' || campaign_id === 'test_calls' || campaign_id === 'TestCall') {
+    let rawIds = [];
+    if (Array.isArray(campaign_id)) {
+      rawIds = campaign_id;
+    } else if (typeof campaign_id === 'string' && campaign_id.includes(',')) {
+      rawIds = campaign_id.split(',').map(s => s.trim()).filter(Boolean);
+    } else if (typeof campaign_id === 'string') {
+      rawIds = [campaign_id.trim()];
+    }
+
+    const testCallIdx = rawIds.findIndex(id => id === 'test-calls' || id === 'test_calls' || id === 'TestCall');
+    if (testCallIdx !== -1 && rawIds.length === 1) {
       where.campaign_id = null;
       where.extracted_entities = { path: ['is_test_call'], equals: true };
     } else {
-      where.campaign_id = campaign_id;
+      const validCampaignIds = rawIds.filter(id => id !== 'All' && id !== 'test-calls' && id !== 'test_calls' && id !== 'TestCall');
+      if (validCampaignIds.length === 1) {
+        where.campaign_id = validCampaignIds[0];
+      } else if (validCampaignIds.length > 1) {
+        where.campaign_id = { in: validCampaignIds };
+      }
     }
   }
 
@@ -701,7 +738,13 @@ const getCallAnalytics = async (req, res) => {
       try {
         const sqlConditions = [];
         if (where.org_id) sqlConditions.push(Prisma.sql`ch.org_id = ${where.org_id}`);
-        if (where.campaign_id) sqlConditions.push(Prisma.sql`ch.campaign_id = ${where.campaign_id}`);
+        if (where.campaign_id) {
+          if (typeof where.campaign_id === 'string') {
+            sqlConditions.push(Prisma.sql`ch.campaign_id = ${where.campaign_id}`);
+          } else if (where.campaign_id?.in && Array.isArray(where.campaign_id.in) && where.campaign_id.in.length > 0) {
+            sqlConditions.push(Prisma.sql`ch.campaign_id IN (${Prisma.join(where.campaign_id.in)})`);
+          }
+        }
         if (where.agent_id) sqlConditions.push(Prisma.sql`ch.agent_id = ${where.agent_id}`);
         if (where.contact_number) sqlConditions.push(Prisma.sql`ch.contact_number = ${where.contact_number}`);
         if (where.created_date?.gte) sqlConditions.push(Prisma.sql`ch.created_date >= ${where.created_date.gte}`);
@@ -994,106 +1037,14 @@ const exportCallLogsCsv = async (req, res) => {
 // GET /api/report/denial-reasons - Get service denial reasons group-by report
 const getDenialReasons = async (req, res) => {
   try {
-    const { campaign_id, agent, dateRange, startDate, endDate } = req.query;
-
-    if (campaign_id && campaign_id !== 'All') {
-      const isOwner = await validateCampaignOwnership(campaign_id, req.user);
+    if (req.query.campaign_id && req.query.campaign_id !== 'All') {
+      const isOwner = await validateCampaignOwnership(req.query.campaign_id, req.user);
       if (!isOwner) {
         return Responder.notFound(res, 'Campaign not found.');
       }
     }
 
-    const where = {};
-    if (req.user.role !== 'SUPERADMIN') {
-      where.org_id = req.user.org_id;
-    }
-
-    if (req.user.role !== 'ADMIN' && req.user.role !== 'SUPERADMIN') {
-      const userScope = await getUserCallScope(req.user);
-      if (userScope) where.OR = userScope;
-    }
-
-    // 1. Campaign Filter
-    if (campaign_id && campaign_id !== 'All') {
-      if (campaign_id === 'test-calls' || campaign_id === 'test_calls' || campaign_id === 'TestCall') {
-        where.campaign_id = null;
-        where.extracted_entities = { path: ['is_test_call'], equals: true };
-      } else {
-        where.campaign_id = campaign_id;
-      }
-    }
-
-    // 2. Agent Filter
-    if (agent && agent !== 'All') {
-      where.agent_id = agent;
-    }
-
-    // 3. Date Range Filter
-    if (dateRange && dateRange !== 'All') {
-      const now = new Date();
-      let start, end;
-
-      if (dateRange === 'Today') {
-        start = new Date();
-        start.setHours(0, 0, 0, 0);
-
-        end = new Date();
-        end.setHours(23, 59, 59, 999);
-        where.created_date = { gte: start, lte: end };
-      } else if (dateRange === 'Yesterday') {
-        const yesterday = new Date();
-        yesterday.setDate(yesterday.getDate() - 1);
-        start = new Date(yesterday);
-        start.setHours(0, 0, 0, 0);
-
-        end = new Date(yesterday);
-        end.setHours(23, 59, 59, 999);
-        where.created_date = { gte: start, lte: end };
-      } else if (dateRange === 'Last7Days') {
-        start = new Date();
-        start.setDate(start.getDate() - 7);
-        start.setHours(0, 0, 0, 0);
-
-        end = new Date();
-        end.setHours(23, 59, 59, 999);
-        where.created_date = { gte: start, lte: end };
-      } else if (dateRange === 'Last30Days') {
-        start = new Date();
-        start.setDate(start.getDate() - 30);
-        start.setHours(0, 0, 0, 0);
-
-        end = new Date();
-        end.setHours(23, 59, 59, 999);
-        where.created_date = { gte: start, lte: end };
-      } else if (dateRange === 'ThisMonth') {
-        start = new Date();
-        start.setDate(1);
-        start.setHours(0, 0, 0, 0);
-
-        end = new Date();
-        end.setHours(23, 59, 59, 999);
-        where.created_date = { gte: start, lte: end };
-      } else if (dateRange === 'Custom') {
-        const customConditions = {};
-        if (startDate) {
-          const s = new Date(startDate);
-          if (!isNaN(s.getTime())) {
-            s.setHours(0, 0, 0, 0);
-            customConditions.gte = s;
-          }
-        }
-        if (endDate) {
-          const e = new Date(endDate);
-          if (!isNaN(e.getTime())) {
-            e.setHours(23, 59, 59, 999);
-            customConditions.lte = e;
-          }
-        }
-        if (Object.keys(customConditions).length > 0) {
-          where.created_date = customConditions;
-        }
-      }
-    }
+    const where = await buildCallLogsWhere(req.query, req.user.org_id, req.user);
 
     const calls = await prisma.callHistory.findMany({
       where,
@@ -1112,7 +1063,7 @@ const getDenialReasons = async (req, res) => {
       const isBooked = apptStatus === 'Yes' || apptStatus === 'yes' || apptStatus === true || apptStatus === 'true';
 
       if (!isBooked) {
-        const reason = entities.service_not_booked_reason;
+        const reason = entities.service_not_booked_reason || entities.denial_reason;
         if (reason && typeof reason === 'string' && reason.trim() !== '') {
           const trimmed = reason.trim();
           counts[trimmed] = (counts[trimmed] || 0) + 1;
@@ -1135,112 +1086,183 @@ const getDenialReasons = async (req, res) => {
 // GET /api/report/call-end-reasons - Get call end reasons group-by report
 const getCallEndReasons = async (req, res) => {
   try {
-    const { campaign_id, agent, dateRange, startDate, endDate } = req.query;
-
-    if (campaign_id && campaign_id !== 'All') {
-      const isOwner = await validateCampaignOwnership(campaign_id, req.user);
+    if (req.query.campaign_id && req.query.campaign_id !== 'All') {
+      const isOwner = await validateCampaignOwnership(req.query.campaign_id, req.user);
       if (!isOwner) {
         return Responder.notFound(res, 'Campaign not found.');
       }
     }
 
-    const where = {};
-    if (req.user.role !== 'SUPERADMIN') {
-      where.org_id = req.user.org_id;
-    }
-
-    if (req.user.role !== 'ADMIN' && req.user.role !== 'SUPERADMIN') {
-      const userScope = await getUserCallScope(req.user);
-      if (userScope) where.OR = userScope;
-    }
-
-    // 1. Campaign Filter
-    if (campaign_id && campaign_id !== 'All') {
-      if (campaign_id === 'test-calls' || campaign_id === 'test_calls' || campaign_id === 'TestCall') {
-        where.campaign_id = null;
-        where.extracted_entities = { path: ['is_test_call'], equals: true };
-      } else {
-        where.campaign_id = campaign_id;
-      }
-    }
-
-    // 2. Agent Filter
-    if (agent && agent !== 'All') {
-      where.agent_id = agent;
-    }
-
-    // 3. Date Range Filter
-    if (dateRange && dateRange !== 'All') {
-      const now = new Date();
-      let start, end;
-
-      if (dateRange === 'Today') {
-        start = new Date();
-        start.setHours(0, 0, 0, 0);
-
-        end = new Date();
-        end.setHours(23, 59, 59, 999);
-        where.created_date = { gte: start, lte: end };
-      } else if (dateRange === 'Yesterday') {
-        const yesterday = new Date();
-        yesterday.setDate(yesterday.getDate() - 1);
-        start = new Date(yesterday);
-        start.setHours(0, 0, 0, 0);
-
-        end = new Date(yesterday);
-        end.setHours(23, 59, 59, 999);
-        where.created_date = { gte: start, lte: end };
-      } else if (dateRange === 'Last7Days') {
-        start = new Date();
-        start.setDate(start.getDate() - 7);
-        start.setHours(0, 0, 0, 0);
-
-        end = new Date();
-        end.setHours(23, 59, 59, 999);
-        where.created_date = { gte: start, lte: end };
-      } else if (dateRange === 'Last30Days') {
-        start = new Date();
-        start.setDate(start.getDate() - 30);
-        start.setHours(0, 0, 0, 0);
-
-        end = new Date();
-        end.setHours(23, 59, 59, 999);
-        where.created_date = { gte: start, lte: end };
-      } else if (dateRange === 'ThisMonth') {
-        start = new Date();
-        start.setDate(1);
-        start.setHours(0, 0, 0, 0);
-
-        end = new Date();
-        end.setHours(23, 59, 59, 999);
-        where.created_date = { gte: start, lte: end };
-      } else if (dateRange === 'Custom') {
-        const customConditions = {};
-        if (startDate) {
-          const s = new Date(startDate);
-          if (!isNaN(s.getTime())) {
-            s.setHours(0, 0, 0, 0);
-            customConditions.gte = s;
-          }
-        }
-        if (endDate) {
-          const e = new Date(endDate);
-          if (!isNaN(e.getTime())) {
-            e.setHours(23, 59, 59, 999);
-            customConditions.lte = e;
-          }
-        }
-        if (Object.keys(customConditions).length > 0) {
-          where.created_date = customConditions;
-        }
-      }
-    }
+    const where = await buildCallLogsWhere(req.query, req.user.org_id, req.user);
 
     // call_end_reason is no longer tracked by the provider
     return Responder.success(res, []);
   } catch (error) {
     console.error('Error fetching call end reasons report:', error.message);
     return Responder.error(res, 'Failed to retrieve call end reasons.');
+  }
+};
+
+// GET /api/report/export-excel - Export call logs as Excel (.xlsx)
+const exportReportExcel = async (req, res) => {
+  try {
+    const type = req.query.type || 'all_results'; // 'goal_achieved' or 'all_results'
+
+    if (req.query.campaign_id && req.query.campaign_id !== 'All') {
+      const isOwner = await validateCampaignOwnership(req.query.campaign_id, req.user);
+      if (!isOwner) {
+        return Responder.notFound(res, 'Campaign not found.');
+      }
+    }
+
+    const where = await buildCallLogsWhere(req.query, req.user.org_id, req.user);
+
+    // Fetch campaigns for mapping names and agent goal configuration
+    const campaigns = await prisma.campaign.findMany({
+      where: req.user.role === 'SUPERADMIN' ? { is_deleted: false } : { org_id: req.user.org_id, is_deleted: false },
+      include: {
+        agent: {
+          select: {
+            id: true,
+            agent_name: true,
+            goal_key: true,
+            goal_value: true
+          }
+        }
+      }
+    });
+    const campaignMap = new Map(campaigns.map(c => [c.id, c]));
+
+    const calls = await prisma.callHistory.findMany({
+      where,
+      include: {
+        agent: {
+          select: {
+            id: true,
+            agent_name: true,
+            goal_key: true,
+            goal_value: true
+          }
+        }
+      },
+      orderBy: { created_date: 'desc' },
+      take: 10000
+    });
+
+    const isGoalAchieved = (val, targetGoalValue) => {
+      if (val === undefined || val === null) return false;
+      if (typeof val === 'boolean') {
+        if (targetGoalValue !== undefined && targetGoalValue !== null && targetGoalValue !== '') {
+          return String(val).toLowerCase().trim() === String(targetGoalValue).toLowerCase().trim();
+        }
+        return val === true;
+      }
+      const str = String(val).toLowerCase().trim();
+      if (targetGoalValue !== undefined && targetGoalValue !== null && targetGoalValue !== '') {
+        return str === String(targetGoalValue).toLowerCase().trim();
+      }
+      return str === 'yes' || str === 'true' || str === 'booked' || str === 'confirmed' || str === 'interested';
+    };
+
+    const formatIstDate = (dateVal) => {
+      if (!dateVal) return '';
+      const d = new Date(dateVal);
+      if (isNaN(d.getTime())) return '';
+      const ist = new Date(d.getTime() + (5.5 * 60 * 60 * 1000));
+      return ist.toISOString().replace('T', ' ').substring(0, 19);
+    };
+
+    const rows = [];
+    let sNo = 1;
+
+    for (const c of calls) {
+      const camp = c.campaign_id ? campaignMap.get(c.campaign_id) : null;
+      const campName = camp ? camp.name : (c.campaign_id ? 'Unknown Campaign' : 'Direct/Test Call');
+      const agent = c.agent || camp?.agent;
+      const goalKey = agent?.goal_key || 'appointment_status';
+      const goalValue = agent?.goal_value;
+      const entities = (c.extracted_entities && typeof c.extracted_entities === 'object') ? c.extracted_entities : {};
+
+      let achieved = false;
+      let goalDetail = '';
+
+      if (entities[goalKey] !== undefined) {
+        achieved = isGoalAchieved(entities[goalKey], goalValue);
+        goalDetail = String(entities[goalKey]);
+      } else {
+        const fallbackVal = entities.appointment_booked ?? entities.appointment_status ?? entities.interested ?? entities.service_slot_booked_at;
+        if (fallbackVal !== undefined) {
+          achieved = isGoalAchieved(fallbackVal, goalValue);
+          goalDetail = String(fallbackVal);
+        } else if (c.meaningful_conversation === true) {
+          achieved = true;
+          goalDetail = 'Meaningful Conversation';
+        }
+      }
+
+      if (type === 'goal_achieved' && !achieved) {
+        continue;
+      }
+
+      const durSec = c.duration || 0;
+
+      rows.push({
+        'S.No': sNo++,
+        'Call ID': c.call_id || '',
+        'Campaign Name': campName,
+        'Customer Phone': c.contact_number,
+        'Call Status': c.status || 'UNKNOWN',
+        'Call Duration (Sec)': durSec,
+        'Call Duration': formatExportDuration(durSec),
+        'Meaningful Conversation': c.meaningful_conversation ? 'Yes' : 'No',
+        'Tone': c.conversation_tone || 'Neutral',
+        'Goal Achieved': achieved ? 'Yes' : 'No',
+        'Goal Details': goalDetail || (achieved ? 'Achieved' : 'Not Achieved'),
+        'Service Denial Reason': entities.service_not_booked_reason || entities.denial_reason || '',
+        'Call End Reason': entities.call_end_reason || entities.disconnection_reason || '',
+        'Date & Time (IST)': formatIstDate(c.created_date),
+        'Recording URL': c.recording_url || '',
+        'Summary': c.voice_call_summary_default || ''
+      });
+    }
+
+    const wb = xlsx.utils.book_new();
+    const sheetData = rows.length > 0 ? rows : [{
+      'Message': 'No call records found for the selected criteria'
+    }];
+    const ws = xlsx.utils.json_to_sheet(sheetData);
+
+    ws['!cols'] = [
+      { wch: 6 },   // S.No
+      { wch: 28 },  // Call ID
+      { wch: 26 },  // Campaign Name
+      { wch: 16 },  // Customer Phone
+      { wch: 14 },  // Call Status
+      { wch: 18 },  // Duration (Sec)
+      { wch: 16 },  // Duration
+      { wch: 22 },  // Meaningful
+      { wch: 14 },  // Tone
+      { wch: 14 },  // Goal Achieved
+      { wch: 24 },  // Goal Details
+      { wch: 26 },  // Service Denial Reason
+      { wch: 22 },  // Call End Reason
+      { wch: 20 },  // Date & Time (IST)
+      { wch: 30 },  // Recording URL
+      { wch: 40 }   // Summary
+    ];
+
+    const sheetTitle = type === 'goal_achieved' ? 'Goal Achieved' : 'All Results';
+    xlsx.utils.book_append_sheet(wb, ws, sheetTitle);
+    const buffer = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
+
+    const filename = `Report_${type === 'goal_achieved' ? 'Goal_Achieved' : 'All_Results'}_${new Date().toISOString().split('T')[0]}.xlsx`;
+
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(buffer);
+  } catch (error) {
+    console.error('Error exporting report excel:', error);
+    return Responder.error(res, 'Failed to export report excel.');
   }
 };
 
@@ -1451,5 +1473,6 @@ module.exports = {
   getCallEndReasons,
   getCallById,
   syncCallWithProvider,
-  exportCallLogsCsv
+  exportCallLogsCsv,
+  exportReportExcel
 };
