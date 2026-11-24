@@ -191,8 +191,10 @@ const createCampaign = async (req, res) => {
       }
     });
 
-    // Trigger Campaign Started notifications asynchronously only if contacts are already present
-    if (campaign.total_contacts > 0) {
+    // Trigger Campaign Started notifications asynchronously:
+    // - For standard campaigns: only if contacts are already present
+    // - For API campaigns: immediately upon creation since contacts arrive on demand via API
+    if (campaign.total_contacts > 0 || campaign.is_api) {
       triggerCampaignStartedEmail(campaign).catch(err => console.error('[Campaign Controller] Started Email Error:', err.message));
       triggerCampaignStartedWhatsApp(campaign).catch(err => console.error('[Campaign Controller] Started WhatsApp Error:', err.message));
     }
@@ -771,7 +773,7 @@ const applyCampaignStatusUpdate = async (campaign, newStatus, user) => {
     }
   });
 
-  if (updated.status === CAMPAIGN_STATUS.COMPLETED) {
+  if (updated.status === CAMPAIGN_STATUS.COMPLETED && !updated.is_api) {
     triggerCampaignSummaryEmail(updated.id);
   } else if (updated.status === CAMPAIGN_STATUS.RUNNING && campaign.status !== CAMPAIGN_STATUS.RUNNING) {
     // If resuming a non-API campaign, re-queue any uncalled contacts that were left behind when paused/stopped
@@ -1001,7 +1003,7 @@ const updateCampaign = async (req, res) => {
       }
     });
 
-    if (updated.status === CAMPAIGN_STATUS.COMPLETED) {
+    if (updated.status === CAMPAIGN_STATUS.COMPLETED && !updated.is_api) {
       triggerCampaignSummaryEmail(updated.id);
     } else if (updated.status === CAMPAIGN_STATUS.RUNNING && existing.status !== CAMPAIGN_STATUS.RUNNING) {
       if (!existing.is_api) {

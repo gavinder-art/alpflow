@@ -162,8 +162,10 @@ async function processContactUploadJob(job) {
           return;
         }
 
-        triggerCampaignStartedEmail(campaign_id).catch(err => console.error('[Contact Worker] Started Email Error:', err.message));
-        triggerCampaignStartedWhatsApp(campaign_id).catch(err => console.error('[Contact Worker] Started WhatsApp Error:', err.message));
+        if (!campaign?.is_api) {
+          triggerCampaignStartedEmail(campaign_id).catch(err => console.error('[Contact Worker] Started Email Error:', err.message));
+          triggerCampaignStartedWhatsApp(campaign_id).catch(err => console.error('[Contact Worker] Started WhatsApp Error:', err.message));
+        }
 
         const apiKey = campaign?.agent?.user?.proxy_api_key || campaign?.user?.proxy_api_key || undefined;
         const workflowId = campaign?.agent?.id || undefined;
@@ -304,10 +306,6 @@ async function processContactUploadJob(job) {
         });
         console.log(`[Contact Worker] Database insert complete. Inserted: ${result.count} contacts.`);
 
-        // Trigger Campaign Started notifications (if not already triggered) now that contacts exist
-        triggerCampaignStartedEmail(campaign_id).catch(err => console.error('[Contact Worker] Started Email Error:', err.message));
-        triggerCampaignStartedWhatsApp(campaign_id).catch(err => console.error('[Contact Worker] Started WhatsApp Error:', err.message));
-
         // Initiate Alpever Service Reminder Call for each contact in the campaign
         const campaign = await prisma.campaign.findUnique({
           where: { id: campaign_id },
@@ -321,6 +319,12 @@ async function processContactUploadJob(job) {
             workflow: true
           }
         });
+
+        // Trigger Campaign Started notifications (if not already triggered) now that contacts exist (skip API campaigns)
+        if (!campaign?.is_api) {
+          triggerCampaignStartedEmail(campaign_id).catch(err => console.error('[Contact Worker] Started Email Error:', err.message));
+          triggerCampaignStartedWhatsApp(campaign_id).catch(err => console.error('[Contact Worker] Started WhatsApp Error:', err.message));
+        }
         const apiKey = campaign?.agent?.user?.proxy_api_key || campaign?.user?.proxy_api_key || undefined;
         const workflowId = campaign?.agent?.id || undefined;
         const callApi = process.env.AGENT_CALL_API_URL;

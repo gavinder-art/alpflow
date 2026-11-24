@@ -244,7 +244,7 @@ async function triggerCampaignStartedEmail(campaignInput) {
 
     const totalContacts = Math.max(campaign.total_contacts || 0, contactCount);
 
-    if (totalContacts === 0) {
+    if (totalContacts === 0 && !campaign.is_api) {
       console.log(`[Email Service] Campaign ${campaignId} has 0 contacts. Deferring Started Email notification.`);
       return;
     }
@@ -314,7 +314,7 @@ async function triggerCampaignStartedEmail(campaignInput) {
               </tr>
               <tr style="border-bottom: 1px solid #f1f5f9;">
                 <td style="padding: 10px 0; color: #64748b; font-weight: 600;">Total Contacts:</td>
-                <td style="padding: 10px 0; color: #0f172a; font-weight: 700;">${totalContacts}</td>
+                <td style="padding: 10px 0; color: #0f172a; font-weight: 700;">${campaign.is_api ? (totalContacts > 0 ? totalContacts : 'Dynamic (API)') : totalContacts}</td>
               </tr>
             </tbody>
           </table>
@@ -325,8 +325,10 @@ async function triggerCampaignStartedEmail(campaignInput) {
           </div>
 
           <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px 20px; margin-bottom: 24px;">
-            <p style="margin: 0 0 10px 0; color: #475569; font-size: 13px; line-height: 1.6;">The campaign is now actively being processed. Calls will be initiated and processed according to the campaign configuration.</p>
-            <p style="margin: 0; color: #475569; font-size: 13px; line-height: 1.6;">Once the campaign is completed, you will automatically receive a campaign completion report containing the overall performance summary.</p>
+            ${campaign.is_api 
+              ? '<p style="margin: 0; color: #475569; font-size: 13px; line-height: 1.6;">This is an API Campaign. Calls are initiated dynamically on demand as contacts are received via your configured integration.</p>'
+              : '<p style="margin: 0 0 10px 0; color: #475569; font-size: 13px; line-height: 1.6;">The campaign is now actively being processed. Calls will be initiated and processed according to the campaign configuration.</p><p style="margin: 0; color: #475569; font-size: 13px; line-height: 1.6;">Once the campaign is completed, you will automatically receive a campaign completion report containing the overall performance summary.</p>'
+            }
           </div>
 
           <!-- Footer Text -->
@@ -376,10 +378,21 @@ async function triggerCampaignSummaryEmail(campaignId) {
   try {
     if (!campaignId) return;
 
+    // API campaigns never complete or send summary emails
+    const existingCampaign = await prisma.campaign.findUnique({
+      where: { id: campaignId },
+      select: { is_api: true }
+    });
+    if (existingCampaign?.is_api) {
+      console.log(`[Email Summary Service] Campaign ${campaignId} is an API campaign. Skipping summary email.`);
+      return;
+    }
+
     // Atomic claim via updateMany
     const updateResult = await prisma.campaign.updateMany({
       where: {
         id: campaignId,
+        is_api: false,
         summary_email_sent: false,
         status: { in: ['Completed', 'Ended', 'COMPLETED'] }
       },

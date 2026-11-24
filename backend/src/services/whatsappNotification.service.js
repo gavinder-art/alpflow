@@ -48,7 +48,7 @@ async function triggerCampaignStartedWhatsApp(campaignInput) {
 
     const totalContacts = Math.max(campaign.total_contacts || 0, contactCount);
 
-    if (totalContacts === 0) {
+    if (totalContacts === 0 && !campaign.is_api) {
       console.log(`[WhatsApp Service] Campaign ${campaignId} has 0 contacts. Deferring Started WhatsApp notification.`);
       return;
     }
@@ -97,6 +97,16 @@ async function triggerCampaignStartedWhatsApp(campaignInput) {
 async function triggerCampaignSummaryWhatsApp(campaignId) {
   try {
     if (!campaignId) return;
+
+    // API campaigns never complete or send summary notifications
+    const existingCampaign = await prisma.campaign.findUnique({
+      where: { id: campaignId },
+      select: { is_api: true }
+    });
+    if (existingCampaign?.is_api) {
+      console.log(`[WhatsApp Service] Campaign ${campaignId} is an API campaign. Skipping summary WhatsApp.`);
+      return;
+    }
 
     if (completedWhatsAppLock.has(campaignId)) {
       console.log(`[WhatsApp Service] Campaign ${campaignId} completed WhatsApp notification already triggered (lock hit).`);

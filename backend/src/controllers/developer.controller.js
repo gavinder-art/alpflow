@@ -4,8 +4,6 @@ const Responder = require('../utils/responder');
 const { callQueue } = require('../queues/_queue');
 const { CAMPAIGN_STATUS } = require('../config/constants');
 const axios = require('axios');
-const { triggerCampaignStartedEmail } = require('../services/emailSummary.service');
-const { triggerCampaignStartedWhatsApp } = require('../services/whatsappNotification.service');
 const { isWithinCallingWindow, getNextCallingWindowStart } = require('../utils/callingWindow');
 
 function formatDueDate(dateVal) {
@@ -377,9 +375,6 @@ const initiateCallApi = async (req, res) => {
         total_contacts: { increment: 1 }
       }
     });
-
-    triggerCampaignStartedEmail(campaign_id).catch(err => console.error('[Developer Controller] Started Email Error:', err.message));
-    triggerCampaignStartedWhatsApp(campaign_id).catch(err => console.error('[Developer Controller] Started WhatsApp Error:', err.message));
 
     if (!withinCallingWindow) {
       return res.status(202).json({
