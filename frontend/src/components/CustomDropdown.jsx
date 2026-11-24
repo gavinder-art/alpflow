@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 
-function CustomDropdown({ options = [], value, onChange, id, disabled }) {
+function CustomDropdown({ options = [], value, onChange, id, disabled, displayValue }) {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef(null);
 
@@ -32,7 +32,7 @@ function CustomDropdown({ options = [], value, onChange, id, disabled }) {
   }, [isOpen]);
 
   const selectedOption = options.find(opt => opt.id === value);
-  const selectedName = selectedOption ? selectedOption.name : (options[0] ? options[0].name : '');
+  const selectedName = displayValue !== undefined && displayValue !== null ? displayValue : (selectedOption ? selectedOption.name : (options[0] ? options[0].name : ''));
 
   const handleOptionSelect = (optionId) => {
     onChange(optionId);

@@ -4,6 +4,9 @@ const walletController = require('../controllers/wallet.controller');
 // GET /api/wallet/balance - Retrieve wallet info and effective rate
 router.get('/balance', walletController.getWalletBalance);
 
+// GET /api/wallet/transactions/export - Export transaction logs as CSV
+router.get('/transactions/export', walletController.exportTransactionsCsv);
+
 // GET /api/wallet/transactions - Retrieve transaction logs
 router.get('/transactions', walletController.getTransactionHistory);
 

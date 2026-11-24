@@ -1,6 +1,50 @@
 import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import axios from 'axios';
+import CustomDropdown from '../components/CustomDropdown';
+
+const TIME_INTERVAL_OPTIONS = [
+  { id: 'Today', name: 'Today' },
+  { id: 'Yesterday', name: 'Yesterday' },
+  { id: 'Last7Days', name: 'Last 7 Days' },
+  { id: 'Last30Days', name: 'Last 30 Days' },
+  { id: 'ThisMonth', name: 'This Month' },
+  { id: 'Custom', name: 'Custom Range' }
+];
+
+const getTodayStr = () => {
+  const d = new Date();
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const getMaxEndDate = (startStr) => {
+  if (!startStr) return getTodayStr();
+  const s = new Date(startStr);
+  s.setDate(s.getDate() + 89); // 90 days inclusive
+  const sStr = s.toISOString().split('T')[0];
+  const today = getTodayStr();
+  return sStr < today ? sStr : today;
+};
+
+const getMinStartDate = (endStr) => {
+  if (!endStr) return undefined;
+  const e = new Date(endStr);
+  e.setDate(e.getDate() - 89); // 90 days inclusive
+  return e.toISOString().split('T')[0];
+};
+
+const getDaysDifference = (startStr, endStr) => {
+  if (!startStr || !endStr) return 0;
+  const s = new Date(startStr);
+  const e = new Date(endStr);
+  if (isNaN(s.getTime()) || isNaN(e.getTime())) return 0;
+  const utc1 = Date.UTC(s.getFullYear(), s.getMonth(), s.getDate());
+  const utc2 = Date.UTC(e.getFullYear(), e.getMonth(), e.getDate());
+  return Math.floor((utc2 - utc1) / (1000 * 60 * 60 * 24)) + 1;
+};
 
 function Wallet() {
   const { user } = useAuth();
@@ -17,9 +61,13 @@ function Wallet() {
   // Transaction Filters
   const [txType, setTxType] = useState('All');
   const [txDealerName, setTxDealerName] = useState('');
+  const [txDateRange, setTxDateRange] = useState('Today');
   const [txStartDate, setTxStartDate] = useState('');
   const [txEndDate, setTxEndDate] = useState('');
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
   const [dateFilterDropdownOpen, setDateFilterDropdownOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [txPage, setTxPage] = useState(1);
@@ -130,11 +178,12 @@ function Wallet() {
       if (txDealerName && txDealerName.trim() !== '') {
         txUrl += `&dealerName=${encodeURIComponent(txDealerName.trim())}`;
       }
-      if (txStartDate) {
-        txUrl += `&startDate=${txStartDate}`;
-      }
-      if (txEndDate) {
-        txUrl += `&endDate=${txEndDate}`;
+      if (txDateRange && txDateRange !== 'All') {
+        txUrl += `&dateRange=${txDateRange}`;
+        if (txDateRange === 'Custom') {
+          if (txStartDate) txUrl += `&startDate=${txStartDate}`;
+          if (txEndDate) txUrl += `&endDate=${txEndDate}`;
+        }
       }
       const txRes = await axios.get(txUrl);
       if (txRes.data) {
@@ -144,6 +193,94 @@ function Wallet() {
     } catch (err) {
       console.error('Error fetching wallet details:', err);
       setError('Failed to fetch wallet information.');
+    }
+  };
+
+  const handleDateRangeChange = (val) => {
+    setTxDateRange(val);
+    setTxPage(1);
+    if (val === 'Custom') {
+      setCustomStartDate(txStartDate);
+      setCustomEndDate(txEndDate);
+      setDateFilterDropdownOpen(true);
+    } else {
+      setDateFilterDropdownOpen(false);
+      setCustomStartDate('');
+      setCustomEndDate('');
+      setTxStartDate('');
+      setTxEndDate('');
+    }
+  };
+
+  const handleExportCSV = async () => {
+    if (txDateRange === 'Custom') {
+      if (!txStartDate || !txEndDate) {
+        setError('Please select both Start Date and End Date for custom date range before exporting.');
+        return;
+      }
+      const days = getDaysDifference(txStartDate, txEndDate);
+      if (days > 90) {
+        setError(`Custom date range cannot exceed 90 days. Currently selected: ${days} days.`);
+        return;
+      }
+      if (days <= 0) {
+        setError('Start date cannot be after end date.');
+        return;
+      }
+    }
+
+    setExporting(true);
+    setError(null);
+    try {
+      const params = {};
+      if (user?.role === 'SUPERADMIN' && txOrgId) {
+        params.orgId = txOrgId;
+      }
+      if (txType && txType !== 'All') {
+        params.type = txType;
+      }
+      if (txDealerName && txDealerName.trim() !== '') {
+        params.dealerName = txDealerName.trim();
+      }
+      if (txDateRange && txDateRange !== 'All') {
+        params.dateRange = txDateRange;
+        if (txDateRange === 'Custom') {
+          if (txStartDate) params.startDate = txStartDate;
+          if (txEndDate) params.endDate = txEndDate;
+        }
+      }
+
+      const response = await axios.get('/api/wallet/transactions/export', {
+        params,
+        responseType: 'blob'
+      });
+
+      // Trigger download
+      const blob = new Blob([response.data], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      const todayStr = getTodayStr();
+      link.setAttribute('download', `wallet_transactions_${todayStr}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('Failed to export wallet transactions CSV:', err);
+      if (err.response?.data instanceof Blob) {
+        try {
+          const text = await err.response.data.text();
+          const json = JSON.parse(text);
+          setError(json.message || 'Failed to export wallet transactions.');
+        } catch {
+          setError('Failed to export wallet transactions.');
+        }
+      } else {
+        setError(err.response?.data?.message || 'Failed to generate export file. Please try again.');
+      }
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -184,7 +321,7 @@ function Wallet() {
 
   useEffect(() => {
     fetchWalletDetails();
-  }, [user, txPage, txOrgId, txType, txDealerName, txStartDate, txEndDate]);
+  }, [user, txPage, txOrgId, txType, txDealerName, txDateRange, txStartDate, txEndDate]);
 
   useEffect(() => {
     fetchSubordinates();
@@ -652,9 +789,34 @@ function Wallet() {
         {/* Right column: Transaction History (Takes full width for Super Admin, Admin, and User) */}
         <div className="col-12 col-lg-12">
           <div className="glass-panel p-4 h-100" style={{ borderRadius: '12px' }}>
-            <h5 className="panel-title mb-3" style={{ fontWeight: '700' }}>
-              Transaction Log
-            </h5>
+            <div className="d-flex justify-content-between align-items-center mb-3">
+              <h5 className="panel-title mb-0" style={{ fontWeight: '700' }}>
+                Transaction Log
+              </h5>
+              <button
+                type="button"
+                className="btn-primary btn-sm d-inline-flex align-items-center justify-content-center gap-1.5"
+                onClick={handleExportCSV}
+                disabled={exporting}
+                style={{ height: '32px', fontSize: '0.78rem', minWidth: '105px', borderRadius: '8px' }}
+              >
+                {exporting ? (
+                  <>
+                    <div className="spinner-border spinner-border-sm" role="status" style={{ width: '12px', height: '12px' }}></div>
+                    <span>Exporting...</span>
+                  </>
+                ) : (
+                  <>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                      <polyline points="7 10 12 15 17 10"></polyline>
+                      <line x1="12" y1="15" x2="12" y2="3"></line>
+                    </svg>
+                    <span>Export CSV</span>
+                  </>
+                )}
+              </button>
+            </div>
 
             {(user?.role === 'SUPERADMIN' || user?.role === 'ADMIN') && (
               <div className="d-flex flex-wrap align-items-end gap-3 mb-4 p-3 bg-light rounded" style={{ fontSize: '0.85rem' }}>
@@ -715,29 +877,17 @@ function Wallet() {
                   </div>
                 )}
 
-                <div className="filter-group m-0 position-relative" style={{ minWidth: '200px', flex: '1 1 200px' }}>
-                  <label className="form-label small text-secondary mb-1" style={{ fontWeight: 700, fontSize: '0.7rem' }}>Date Range</label>
-                  <div
-                    className="form-select text-start d-flex justify-content-between align-items-center"
-                    onClick={() => !configureModalOpen && setDateFilterDropdownOpen(!dateFilterDropdownOpen)}
-                    style={{
-                      height: '34px',
-                      borderRadius: '8px',
-                      fontSize: '0.78rem',
-                      cursor: configureModalOpen ? 'not-allowed' : 'pointer',
-                      backgroundColor: configureModalOpen ? '#e9ecef' : '#fff',
-                      border: '1px solid #ced4da',
-                      pointerEvents: configureModalOpen ? 'none' : 'auto'
-                    }}
-                  >
-                    <span className={(txStartDate || txEndDate) ? 'text-dark' : 'text-muted'}>
-                      {(txStartDate || txEndDate)
-                        ? `${txStartDate || '...'} → ${txEndDate || '...'}`
-                        : 'Choose Dates...'}
-                    </span>
-                  </div>
+                <div className="filter-group m-0 position-relative" style={{ minWidth: (txDateRange === 'Custom' && txStartDate && txEndDate) ? '210px' : '160px', flex: (txDateRange === 'Custom' && txStartDate && txEndDate) ? '1 1 210px' : '1 1 160px' }}>
+                  <label className="form-label small text-secondary mb-1" style={{ fontWeight: 700, fontSize: '0.7rem' }}>TIME INTERVAL</label>
+                  <CustomDropdown
+                    value={txDateRange}
+                    onChange={handleDateRangeChange}
+                    options={TIME_INTERVAL_OPTIONS}
+                    disabled={configureModalOpen}
+                    displayValue={txDateRange === 'Custom' && txStartDate && txEndDate ? `${txStartDate} → ${txEndDate}` : undefined}
+                  />
 
-                  {dateFilterDropdownOpen && (
+                  {dateFilterDropdownOpen && txDateRange === 'Custom' && (
                     <>
                       <div
                         style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 999 }}
@@ -745,42 +895,83 @@ function Wallet() {
                       />
                       <div
                         className="card border shadow-lg mt-1 p-3 position-absolute"
-                        style={{ zIndex: 1000, borderRadius: '12px', minWidth: '270px', backgroundColor: '#fff', right: 0, top: '100%' }}
+                        style={{ zIndex: 1000, borderRadius: '12px', minWidth: '280px', backgroundColor: '#fff', right: 0, top: '100%' }}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <label className="form-label small text-secondary mb-1" style={{ fontWeight: 700, fontSize: '0.68rem' }}>From</label>
+                        <label className="form-label small text-secondary mb-1" style={{ fontWeight: 700, fontSize: '0.68rem', textTransform: 'uppercase' }}>From</label>
                         <input
                           type="date"
                           className="form-control mb-2"
-                          value={txStartDate}
-                          max={txEndDate || undefined}
+                          value={customStartDate}
+                          max={customEndDate || getTodayStr()}
+                          min={customEndDate ? getMinStartDate(customEndDate) : undefined}
                           onChange={(e) => {
-                            setTxStartDate(e.target.value);
-                            setTxPage(1);
+                            const newStart = e.target.value;
+                            setCustomStartDate(newStart);
+                            if (customEndDate && newStart) {
+                              const diff = getDaysDifference(newStart, customEndDate);
+                              if (diff > 90) {
+                                setCustomEndDate(getMaxEndDate(newStart));
+                              }
+                            }
                           }}
                           style={{ height: '34px', borderRadius: '8px', fontSize: '0.78rem' }}
                         />
-                        <label className="form-label small text-secondary mb-1" style={{ fontWeight: 700, fontSize: '0.68rem' }}>To</label>
+                        <label className="form-label small text-secondary mb-1" style={{ fontWeight: 700, fontSize: '0.68rem', textTransform: 'uppercase' }}>To</label>
                         <input
                           type="date"
                           className="form-control mb-2"
-                          value={txEndDate}
-                          min={txStartDate || undefined}
+                          value={customEndDate}
+                          min={customStartDate || undefined}
+                          max={customStartDate ? getMaxEndDate(customStartDate) : getTodayStr()}
                           onChange={(e) => {
-                            setTxEndDate(e.target.value);
-                            setTxPage(1);
+                            const newEnd = e.target.value;
+                            setCustomEndDate(newEnd);
+                            if (customStartDate && newEnd) {
+                              const diff = getDaysDifference(customStartDate, newEnd);
+                              if (diff > 90) {
+                                setCustomStartDate(getMinStartDate(newEnd));
+                              }
+                            }
                           }}
                           style={{ height: '34px', borderRadius: '8px', fontSize: '0.78rem' }}
                         />
 
-                        <div className="d-flex justify-content-between mt-2 pt-2 border-top">
+                        {/* 90-day range validation message */}
+                        {customStartDate && customEndDate && (() => {
+                          const diffDays = getDaysDifference(customStartDate, customEndDate);
+                          if (diffDays <= 0) {
+                            return (
+                              <div className="text-danger small mb-2" style={{ fontSize: '0.72rem', fontWeight: 600 }}>
+                                Start date cannot be after end date.
+                              </div>
+                            );
+                          }
+                          if (diffDays > 90) {
+                            return (
+                              <div className="text-danger small mb-2" style={{ fontSize: '0.72rem', fontWeight: 600 }}>
+                                Selected: {diffDays} days. Maximum allowed range is 90 days.
+                              </div>
+                            );
+                          }
+                          return (
+                            <div className="text-success small mb-2" style={{ fontSize: '0.72rem', fontWeight: 600 }}>
+                              Selected: {diffDays} day{diffDays > 1 ? 's' : ''} (Max 90 days)
+                            </div>
+                          );
+                        })()}
+
+                        <div className="d-flex justify-content-between mt-1 pt-2 border-top">
                           <button
                             type="button"
                             className="btn btn-sm btn-outline-secondary"
                             onClick={() => {
+                              setCustomStartDate('');
+                              setCustomEndDate('');
                               setTxStartDate('');
                               setTxEndDate('');
-                              setTxPage(1);
+                              setTxDateRange('Today');
+                              setDateFilterDropdownOpen(false);
                             }}
                             style={{ borderRadius: '6px', fontSize: '0.75rem' }}
                           >
@@ -789,8 +980,27 @@ function Wallet() {
                           <button
                             type="button"
                             className="btn btn-sm btn-primary"
-                            onClick={() => setDateFilterDropdownOpen(false)}
-                            style={{ borderRadius: '6px', fontSize: '0.75rem', padding: '4px 12px', backgroundColor: '#FF6B00', borderColor: '#FF6B00' }}
+                            disabled={!customStartDate || !customEndDate || getDaysDifference(customStartDate, customEndDate) > 90 || getDaysDifference(customStartDate, customEndDate) <= 0}
+                            onClick={() => {
+                              const diff = getDaysDifference(customStartDate, customEndDate);
+                              if (diff > 90) {
+                                setError('Date range cannot exceed 90 days.');
+                                return;
+                              }
+                              setTxStartDate(customStartDate);
+                              setTxEndDate(customEndDate);
+                              setDateFilterDropdownOpen(false);
+                              setTxPage(1);
+                            }}
+                            style={{
+                              borderRadius: '6px',
+                              fontSize: '0.75rem',
+                              padding: '4px 14px',
+                              backgroundColor: '#FF6B00',
+                              borderColor: '#FF6B00',
+                              opacity: (!customStartDate || !customEndDate || getDaysDifference(customStartDate, customEndDate) > 90 || getDaysDifference(customStartDate, customEndDate) <= 0) ? 0.5 : 1,
+                              cursor: (!customStartDate || !customEndDate || getDaysDifference(customStartDate, customEndDate) > 90 || getDaysDifference(customStartDate, customEndDate) <= 0) ? 'not-allowed' : 'pointer'
+                            }}
                           >
                             Apply
                           </button>
@@ -800,13 +1010,16 @@ function Wallet() {
                   )}
                 </div>
 
-                {(txDealerName || txType !== 'All' || txStartDate || txEndDate || txOrgId) && (
+                {(txDealerName || txType !== 'All' || txDateRange !== 'Today' || txStartDate || txEndDate || txOrgId) && (
                   <button
                     type="button"
                     className="btn btn-sm btn-outline-danger"
                     onClick={() => {
                       setTxDealerName('');
                       setTxType('All');
+                      setTxDateRange('Today');
+                      setCustomStartDate('');
+                      setCustomEndDate('');
                       setTxStartDate('');
                       setTxEndDate('');
                       setTxOrgId('');
