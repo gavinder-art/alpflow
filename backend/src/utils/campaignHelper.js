@@ -161,6 +161,10 @@ async function resolveStaleInitiatedContacts() {
         where: {
           contact_id: contact.id
         },
+        select: {
+          id: true,
+          status: true
+        },
         orderBy: {
           created_date: 'desc'
         }
@@ -362,6 +366,9 @@ async function resolveStaleWorkflowStates() {
           contact_id: wfState.contact_id,
           status: 'INITIATED',
           created_date: { gte: inFlightThreshold }
+        },
+        select: {
+          id: true
         }
       });
 

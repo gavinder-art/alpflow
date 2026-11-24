@@ -241,6 +241,17 @@ const getTransactionHistory = async (req, res) => {
               { contact_id: { in: chunk } }
             ]
           },
+          select: {
+            id: true,
+            call_id: true,
+            contact_id: true,
+            campaign_id: true,
+            duration: true,
+            contact_number: true,
+            created_date: true,
+            status: true,
+            extracted_entities: true
+          },
           orderBy: [
             { duration: 'desc' },
             { created_date: 'desc' }

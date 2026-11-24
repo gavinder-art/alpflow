@@ -1050,7 +1050,8 @@ const getDenialReasons = async (req, res) => {
       where,
       select: {
         extracted_entities: true
-      }
+      },
+      take: 10000
     });
 
     const counts = {};
@@ -1135,7 +1136,19 @@ const exportReportExcel = async (req, res) => {
 
     const calls = await prisma.callHistory.findMany({
       where,
-      include: {
+      select: {
+        id: true,
+        call_id: true,
+        campaign_id: true,
+        contact_number: true,
+        status: true,
+        duration: true,
+        meaningful_conversation: true,
+        conversation_tone: true,
+        created_date: true,
+        recording_url: true,
+        voice_call_summary_default: true,
+        extracted_entities: true,
         agent: {
           select: {
             id: true,

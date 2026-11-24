@@ -214,6 +214,10 @@ async function processCallTriggerJob(job) {
             ],
             status: 'INITIATED',
             created_date: { gte: inFlightCutoff }
+          },
+          select: {
+            id: true,
+            call_id: true
           }
         });
 

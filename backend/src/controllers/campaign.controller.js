@@ -637,7 +637,20 @@ const getCampaignById = async (req, res) => {
           }
         }),
         prisma.callHistory.findMany({
-          where: historyWhere
+          where: historyWhere,
+          select: {
+            id: true,
+            contact_id: true,
+            contact_number: true,
+            campaign_id: true,
+            status: true,
+            duration: true,
+            meaningful_conversation: true,
+            conversation_tone: true,
+            extracted_entities: true,
+            recording_url: true,
+            created_date: true
+          }
         })
       ]);
       totalContactsCount = contacts.length;
@@ -1923,6 +1936,13 @@ const exportWorkflowCampaignCSV = async (req, res) => {
       }),
       prisma.callHistory.findMany({
         where: { campaign_id: id },
+        select: {
+          id: true,
+          contact_id: true,
+          contact_number: true,
+          status: true,
+          created_date: true
+        },
         orderBy: { created_date: 'desc' }
       })
     ]);
@@ -2124,6 +2144,17 @@ const exportWorkflowCampaignExcel = async (req, res) => {
       }),
       prisma.callHistory.findMany({
         where: { campaign_id: id },
+        select: {
+          id: true,
+          agent_id: true,
+          contact_id: true,
+          contact_number: true,
+          status: true,
+          created_date: true,
+          recording_url: true,
+          duration: true,
+          extracted_entities: true
+        },
         orderBy: { created_date: 'asc' } // chronological order for call logs and attempt sequencing
       })
     ]);

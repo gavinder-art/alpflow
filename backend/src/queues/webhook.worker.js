@@ -280,6 +280,9 @@ async function processWebhookJob(jobData, jobId = null) {
             ...(data?.app_call_id ? [{ call_id: data.app_call_id }] : [])
           ]
         },
+        select: {
+          org_id: true
+        },
         orderBy: { created_date: 'desc' }
       });
       if (existingCall) {
@@ -326,6 +329,17 @@ async function processWebhookJob(jobData, jobId = null) {
             ...(data?.app_call_id ? [{ call_id: data.app_call_id }] : [])
           ]
         },
+        select: {
+          id: true,
+          call_id: true,
+          campaign_id: true,
+          org_id: true,
+          status: true,
+          duration: true,
+          contact_id: true,
+          agent_id: true,
+          extracted_entities: true
+        },
         orderBy: { created_date: 'desc' }
       });
     }
@@ -342,6 +356,17 @@ async function processWebhookJob(jobData, jobId = null) {
           ...(data?.org_id ? { org_id: data.org_id } : {}),
           contact_number: contactNumber,
           status: CALL_STATUS.INITIATED
+        },
+        select: {
+          id: true,
+          call_id: true,
+          campaign_id: true,
+          org_id: true,
+          status: true,
+          duration: true,
+          contact_id: true,
+          agent_id: true,
+          extracted_entities: true
         },
         orderBy: { created_date: 'desc' }
       });
@@ -639,6 +664,17 @@ async function processWebhookJob(jobData, jobId = null) {
             ...(data.app_call_id ? [{ call_id: data.app_call_id }] : [])
           ]
         },
+        select: {
+          id: true,
+          call_id: true,
+          campaign_id: true,
+          org_id: true,
+          status: true,
+          duration: true,
+          contact_id: true,
+          agent_id: true,
+          extracted_entities: true
+        },
         orderBy: { created_date: 'desc' }
       });
     }
@@ -652,6 +688,17 @@ async function processWebhookJob(jobData, jobId = null) {
           ...(data.org_id ? { org_id: data.org_id } : {}),
           contact_number: contactNumberForFallback,
           status: CALL_STATUS.INITIATED
+        },
+        select: {
+          id: true,
+          call_id: true,
+          campaign_id: true,
+          org_id: true,
+          status: true,
+          duration: true,
+          contact_id: true,
+          agent_id: true,
+          extracted_entities: true
         },
         orderBy: { created_date: 'desc' }
       });
