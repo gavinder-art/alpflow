@@ -1852,15 +1852,6 @@ export default function AgentFormPage() {
                         <span className="badge bg-light text-secondary border font-monospace" style={{ fontSize: '0.75rem', fontWeight: 600 }}>
                           {(agentForm.deliverables || []).length} / 20 Deliverables
                         </span>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-primary d-flex align-items-center gap-1.5 shadow-sm"
-                          onClick={handleAddDeliverable}
-                          style={{ borderRadius: '8px', fontSize: '0.82rem', fontWeight: 600, padding: '7px 14px' }}
-                        >
-                          <Plus size={15} />
-                          Add Deliverable
-                        </button>
                       </div>
                     </div>
 
@@ -1874,8 +1865,9 @@ export default function AgentFormPage() {
                         </button>
                       </div>
                     ) : (
-                      <div className="row g-3">
-                        {agentForm.deliverables.map((item, idx) => (
+                      <>
+                        <div className="row g-3">
+                          {agentForm.deliverables.map((item, idx) => (
                           <div className="col-12" key={item.id || idx}>
                             <div 
                               className="card border shadow-sm" 
@@ -1987,7 +1979,19 @@ export default function AgentFormPage() {
                           </div>
                         ))}
                       </div>
-                    )}
+                      <div className="d-flex justify-content-end mt-3">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary d-flex align-items-center gap-1.5 shadow-sm"
+                          onClick={handleAddDeliverable}
+                          style={{ borderRadius: '8px', fontSize: '0.82rem', fontWeight: 600, padding: '7px 14px' }}
+                        >
+                          <Plus size={15} />
+                          Add Deliverable
+                        </button>
+                      </div>
+                    </>
+                  )}
                   </div>
 
                   {/* Goal Definition Card - Only visible when at least one fixed deliverable exists */}
