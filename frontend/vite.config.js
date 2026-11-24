@@ -15,7 +15,7 @@ export default defineConfig({
     }
   },
   build: {
-    outDir: '../backend/public',
+    outDir: 'dist',
     emptyOutDir: true,
     sourcemap: false,
     reportCompressedSize: false,

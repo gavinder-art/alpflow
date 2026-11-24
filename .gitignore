@@ -1,6 +1,9 @@
 */node_modules
 frontend/dist
 backend/public/
+backend/public_new/
+backend/public_old/
+*.tar.gz
 .env
 webhook-log.jsonl
 .agents/
