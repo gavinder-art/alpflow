@@ -62,5 +62,6 @@ jobs:
             echo "🧹 Resetting local changes in Alpflow repository..."
             git checkout -f main
             git reset --hard origin/main
+            sed -i 's/\r$//' ./deploy.sh
             echo "🚀 Starting Alpflow deployment script..."
             bash ./deploy.sh
