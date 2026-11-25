@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 jobs:
   build-and-deploy:
@@ -37,7 +38,7 @@ jobs:
           key: ${{ secrets.EC2_SSH_KEY }}
           port: 22
           source: "frontend-dist.tar.gz"
-          target: "/home/ubuntu/codebase/alpflow/"
+          target: "/var/www/alpflow/"
 
       - name: 🚀 Deploy to EC2 & Reload
         uses: appleboy/ssh-action@v1.0.3
@@ -51,9 +52,9 @@ jobs:
             echo "========================================="
             echo "🚀 Starting Alpflow Production Deployment"
             echo "========================================="
-            cd /home/ubuntu/codebase/alpflow
-            if [ "$(pwd)" != "/home/ubuntu/codebase/alpflow" ]; then
-              echo "❌ SAFETY ERROR: Not in /home/ubuntu/codebase/alpflow directory! Aborting."
+            cd /var/www/alpflow
+            if [ "$(pwd)" != "/var/www/alpflow" ]; then
+              echo "❌ SAFETY ERROR: Not in /var/www/alpflow directory! Aborting."
               exit 1
             fi
             echo "📥 Fetching latest code from origin/main..."
