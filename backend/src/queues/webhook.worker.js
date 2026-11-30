@@ -816,23 +816,47 @@ async function processWebhookJob(jobData, jobId = null) {
         } else {
           const contact = await prisma.contact.findUnique({
             where: { id: existing.contact_id },
-            include: { campaign: true }
+            include: { campaign: { include: { agent: true } } }
           });
 
           if (contact) {
             const campaign = contact.campaign;
+            const agent = campaign?.agent;
+            const goalKey = agent?.goal_key || 'appointment_status';
+            const goalValue = agent?.goal_value;
+
+            const isGoalAchieved = (val, targetVal) => {
+              if (val === null || val === undefined) return false;
+              if (typeof val === 'boolean') {
+                if (targetVal !== undefined && targetVal !== null && targetVal !== '') {
+                  return String(val).toLowerCase().trim() === String(targetVal).toLowerCase().trim();
+                }
+                return val === true;
+              }
+              const str = String(val).toLowerCase().trim();
+              if (targetVal !== undefined && targetVal !== null && targetVal !== '') {
+                return str === String(targetVal).toLowerCase().trim();
+              }
+              return str === 'yes' || str === 'true' || str === 'success' || str === 'booked' || str === 'completed';
+            };
+
+            const rawGoalVal = data[goalKey] !== undefined ? data[goalKey] : (extractedEntities[goalKey] ?? data.appointment_booked ?? data.appointment_status);
+            const isGoalMet = isGoalAchieved(rawGoalVal, goalValue);
 
             const contactContextUpdate = {
               ...(contact.additional_context || {}),
-              appointment_booked: appointmentBooked,
+              appointment_booked: isGoalMet ? true : appointmentBooked,
               service_slot_booked_at: parsedSlot,
               vehicle_kilometers: parsedVk,
               callback_date: parsedCallback,
               service_not_booked_reason: data.service_not_booked_reason || null
             };
+            if (goalKey && rawGoalVal !== undefined && rawGoalVal !== null) {
+              contactContextUpdate[goalKey] = rawGoalVal;
+            }
 
             if (isCallConnected) {
-              if (isScheduledCallback) {
+              if (isScheduledCallback && !isGoalMet) {
                 await prisma.contact.update({
                   where: { id: contact.id },
                   data: {
@@ -844,8 +868,11 @@ async function processWebhookJob(jobData, jobId = null) {
                 });
                 console.log(`[Webhook Worker] Contact ${contact.id} successfully marked as CALLBACK_SCHEDULED for ${nextCallbackAttempt.toISOString()}.`);
               } else {
+                if (isGoalMet) {
+                  console.log(`[Webhook Worker] Contact ${contact.id} achieved campaign goal (${goalKey}: ${rawGoalVal}). Marking as CONNECTED without scheduling further callback or retry.`);
+                }
                 const isNonMeaningful = (dbFields.meaningful_conversation === false);
-                const shouldRetryNonMeaningful = Boolean(campaign.retry_on_non_meaningful) && isNonMeaningful && (contact.attempts <= campaign.retry_max);
+                const shouldRetryNonMeaningful = !isGoalMet && Boolean(campaign.retry_on_non_meaningful) && isNonMeaningful && (contact.attempts <= campaign.retry_max);
 
                 if (shouldRetryNonMeaningful) {
                   const intervalObj = Array.isArray(campaign.retry_intervals) ? campaign.retry_intervals[contact.attempts - 1] : null;

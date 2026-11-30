@@ -1323,7 +1323,9 @@ const getCampaignAnalytics = async (req, res) => {
       const ent = c.extracted_entities;
       const appt = ent && typeof ent === 'object' ? ent[goalKey] : null;
       if (isGoalAchieved(appt)) {
-        stats.appointmentsBooked++;
+        if (!stats.bookedContactsSet) stats.bookedContactsSet = new Set();
+        stats.bookedContactsSet.add(c.contact_id || c.contact_number);
+        stats.appointmentsBooked = stats.bookedContactsSet.size;
       }
 
       const meaningful = c.meaningful_conversation !== undefined && c.meaningful_conversation !== null ? c.meaningful_conversation : (ent && typeof ent === 'object' ? ent.meaningful_conversation : null);
@@ -1356,11 +1358,15 @@ const getCampaignAnalytics = async (req, res) => {
       c => ['FAILED', 'FAILED_DND', 'BUSY', 'NO_ANSWER', 'CANCELED'].includes(c.status)
     ).length;
 
-    const totalAppointmentsBooked = filteredCallHistories.filter(c => {
+    const bookedContactIds = new Set();
+    filteredCallHistories.forEach(c => {
       const ent = c.extracted_entities;
-      if (!ent || typeof ent !== 'object') return false;
-      return isGoalAchieved(ent[goalKey]);
-    }).length;
+      if (!ent || typeof ent !== 'object') return;
+      if (isGoalAchieved(ent[goalKey])) {
+        bookedContactIds.add(c.contact_id || c.contact_number);
+      }
+    });
+    const totalAppointmentsBooked = bookedContactIds.size;
 
     const totalMeaningfulConversations = filteredCallHistories.filter(c => {
       const ent = c.extracted_entities;

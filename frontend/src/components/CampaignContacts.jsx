@@ -428,14 +428,32 @@ function CampaignContacts({ campaignId, campaignName, campaignStatus, showUpload
       };
 
       const histories = fullDetails.histories || [];
-      const latestCallMap = {};
+      const contactHistoriesMap = {};
       histories.forEach(h => {
         if (!h.contact_id) return;
-        const currentLatest = latestCallMap[h.contact_id];
-        if (!currentLatest || new Date(h.created_date) > new Date(currentLatest.created_date)) {
-          latestCallMap[h.contact_id] = h;
-        }
+        if (!contactHistoriesMap[h.contact_id]) contactHistoriesMap[h.contact_id] = [];
+        contactHistoriesMap[h.contact_id].push(h);
       });
+      Object.values(contactHistoriesMap).forEach(calls => {
+        calls.sort((a, b) => new Date(b.created_date) - new Date(a.created_date));
+      });
+
+      const goalKey = campaign?.agent?.goal_key || 'appointment_status';
+      const goalValue = campaign?.agent?.goal_value;
+      const isGoalAchieved = (val) => {
+        if (val === null || val === undefined) return false;
+        if (typeof val === 'boolean') {
+          if (goalValue !== undefined && goalValue !== null && goalValue !== '') {
+            return String(val).toLowerCase().trim() === String(goalValue).toLowerCase().trim();
+          }
+          return val === true;
+        }
+        const str = String(val).toLowerCase().trim();
+        if (goalValue !== undefined && goalValue !== null && goalValue !== '') {
+          return str === String(goalValue).toLowerCase().trim();
+        }
+        return str === 'yes' || str === 'true' || str === 'success' || str === 'booked' || str === 'completed';
+      };
 
       const isExcludedExportEntity = (key) => {
         if (!key) return true;
@@ -508,8 +526,26 @@ function CampaignContacts({ campaignId, campaignName, campaignStatus, showUpload
       const headers = [...contactHeaders, ...outcomeHeaders];
 
       const rows = fullDetails.contacts.map(c => {
-        const latestCall = latestCallMap[c.id] || null;
-        const ent = latestCall ? latestCall.extracted_entities : null;
+        const contactCalls = contactHistoriesMap[c.id] || [];
+        const latestCall = contactCalls[0] || null;
+        const goalAchievedCall = contactCalls.find(call => {
+          const e = call.extracted_entities;
+          return e && typeof e === 'object' && isGoalAchieved(e[goalKey]);
+        });
+
+        const primaryCall = goalAchievedCall || latestCall;
+
+        const mergedEntities = {};
+        for (let i = contactCalls.length - 1; i >= 0; i--) {
+          const callEnt = contactCalls[i].extracted_entities;
+          if (callEnt && typeof callEnt === 'object') {
+            Object.assign(mergedEntities, callEnt);
+          }
+        }
+        if (goalAchievedCall && goalAchievedCall.extracted_entities) {
+          Object.assign(mergedEntities, goalAchievedCall.extracted_entities);
+        }
+        const ent = Object.keys(mergedEntities).length > 0 ? mergedEntities : (primaryCall ? primaryCall.extracted_entities : null);
 
         const contactValues = activeParams.map(p => {
           let val = '';
@@ -523,28 +559,33 @@ function CampaignContacts({ campaignId, campaignName, campaignStatus, showUpload
           return `"${String(val).replace(/"/g, '""')}"`;
         });
 
-        const toneVal = latestCall
-          ? (latestCall.conversation_tone || ent?.conversation_tone || '')
+        const toneVal = primaryCall
+          ? (primaryCall.conversation_tone || ent?.conversation_tone || '')
           : '';
-        const meaningfulVal = latestCall
-          ? (latestCall.meaningful_conversation !== undefined && latestCall.meaningful_conversation !== null
-            ? latestCall.meaningful_conversation
-            : (ent?.meaningful_conversation !== undefined && ent?.meaningful_conversation !== null ? ent.meaningful_conversation : ''))
+        const meaningfulVal = primaryCall
+          ? (goalAchievedCall ? true : (primaryCall.meaningful_conversation !== undefined && primaryCall.meaningful_conversation !== null
+            ? primaryCall.meaningful_conversation
+            : (ent?.meaningful_conversation !== undefined && ent?.meaningful_conversation !== null ? ent.meaningful_conversation : '')))
           : '';
-        const summaryVal = latestCall
-          ? (latestCall.voice_call_summary_default || ent?.voice_call_summary_default || ent?.conversation_summary || '')
+        const summaryVal = primaryCall
+          ? (primaryCall.voice_call_summary_default || ent?.voice_call_summary_default || ent?.conversation_summary || '')
           : '';
 
         let meaningfulText = '';
         if (meaningfulVal === true || meaningfulVal === 'true' || String(meaningfulVal).toLowerCase() === 'yes') meaningfulText = 'Yes';
         else if (meaningfulVal === false || meaningfulVal === 'false' || String(meaningfulVal).toLowerCase() === 'no') meaningfulText = 'No';
 
+        const displayStatus = goalAchievedCall ? 'CONNECTED' : (latestCall && latestCall.status ? latestCall.status.replace('_', ' ') : 'Not Called');
+        const displayDuration = primaryCall && primaryCall.duration ? formatDuration(primaryCall.duration) : '0s';
+        const displayCallDate = primaryCall && primaryCall.created_date ? new Date(primaryCall.created_date).toLocaleString() : '';
+        const displayRecording = primaryCall && primaryCall.recording_url ? primaryCall.recording_url : (latestCall && latestCall.recording_url ? latestCall.recording_url : '');
+
         const outcomeValues = [
           `"${new Date(c.created_date).toLocaleString()}"`,
-          `"${latestCall && latestCall.status ? latestCall.status.replace('_', ' ') : 'Not Called'}"`,
-          `"${latestCall && latestCall.duration ? formatDuration(latestCall.duration) : '0s'}"`,
-          `"${latestCall && latestCall.created_date ? new Date(latestCall.created_date).toLocaleString() : ''}"`,
-          `"${latestCall && latestCall.recording_url ? latestCall.recording_url : ''}"`,
+          `"${displayStatus}"`,
+          `"${displayDuration}"`,
+          `"${displayCallDate}"`,
+          `"${displayRecording}"`,
           `"${String(toneVal).replace(/"/g, '""')}"`,
           `"${meaningfulText}"`,
           `"${String(summaryVal).replace(/"/g, '""')}"`
