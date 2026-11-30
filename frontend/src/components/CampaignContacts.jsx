@@ -711,15 +711,15 @@ function CampaignContacts({ campaignId, campaignName, campaignStatus, showUpload
               </div>
 
               <div className="table-responsive" style={{ maxHeight: '450px', overflowY: 'auto' }}>
-                <table className="table border align-middle small" style={{ margin: 0 }}>
+                <table className="table border align-middle small text-nowrap" style={{ margin: 0 }}>
                   <thead className="bg-light sticky-top">
                     <tr>
                       {activeParams.map(p => (
-                        <th key={p.key} className="py-2.5 text-secondary px-3 text-uppercase">
+                        <th key={p.key} className="py-2.5 text-secondary px-3 text-uppercase" style={{ whiteSpace: 'nowrap' }}>
                           {p.label}
                         </th>
                       ))}
-                      <th className="py-2.5 text-secondary px-3 text-end text-uppercase">DATE IMPORTED</th>
+                      <th className="py-2.5 text-secondary px-3 text-end text-uppercase" style={{ whiteSpace: 'nowrap' }}>DATE IMPORTED</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -735,14 +735,14 @@ function CampaignContacts({ campaignId, campaignName, campaignStatus, showUpload
                           {activeParams.map(p => {
                             if (p.db_field === 'name') {
                               return (
-                                <td key={p.key} className="py-2.5 px-3 font-weight-bold">
+                                <td key={p.key} className="py-2.5 px-3 font-weight-bold" style={{ whiteSpace: 'nowrap' }}>
                                   {contact.name}
                                 </td>
                               );
                             }
                             if (p.db_field === 'number') {
                               return (
-                                <td key={p.key} className="py-2.5 px-3 font-monospace">
+                                <td key={p.key} className="py-2.5 px-3 font-monospace" style={{ whiteSpace: 'nowrap' }}>
                                   {contact.number}
                                 </td>
                               );
@@ -759,7 +759,7 @@ function CampaignContacts({ campaignId, campaignName, campaignStatus, showUpload
                                   const month = String(d.getUTCMonth() + 1).padStart(2, '0');
                                   const day = String(d.getUTCDate()).padStart(2, '0');
                                   return (
-                                    <td key={p.key} className="py-2.5 px-3">
+                                    <td key={p.key} className="py-2.5 px-3" style={{ whiteSpace: 'nowrap' }}>
                                       {`${year}-${month}-${day}`}
                                     </td>
                                   );
@@ -767,13 +767,21 @@ function CampaignContacts({ campaignId, campaignName, campaignStatus, showUpload
                               } catch (e) { }
                             }
 
+                            const displayVal = val !== undefined && val !== null ? String(val) : 'N/A';
+
                             return (
-                              <td key={p.key} className="py-2.5 px-3">
-                                {val !== undefined && val !== null ? String(val) : 'N/A'}
+                              <td key={p.key} className="py-2.5 px-3" style={{ maxWidth: '280px' }}>
+                                <div
+                                  className="text-truncate"
+                                  style={{ maxWidth: '280px' }}
+                                  title={displayVal !== 'N/A' ? displayVal : undefined}
+                                >
+                                  {displayVal}
+                                </div>
                               </td>
                             );
                           })}
-                          <td className="py-2.5 px-3 text-end text-secondary">
+                          <td className="py-2.5 px-3 text-end text-secondary" style={{ whiteSpace: 'nowrap' }}>
                             {new Date(contact.created_date).toLocaleString('en-IN', {
                               day: '2-digit',
                               month: '2-digit',
