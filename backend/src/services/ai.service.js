@@ -67,12 +67,13 @@ async function startCall({
   callingNumber = null
 }) {
   const headers = test ? { 'x-call-type': 'test' } : { 'x-call-type': 'general' };
-  if (callingNumberType === 'dedicated' && callingNumber) {
+  const cleanCallingNumber = callingNumber ? String(callingNumber).trim() : '';
+  if (callingNumberType === 'dedicated' && cleanCallingNumber) {
     headers['x-calling-number-type'] = 'dedicated';
-    headers['x-calling-number'] = String(callingNumber).trim();
-  } else {
-    headers['x-calling-number-type'] = 'general';
+    headers['x-calling-number'] = cleanCallingNumber;
   }
+
+  console.log(`[Vistara Service] Initiating call for agent ${agentId} with headers:`, JSON.stringify(headers));
   const payload = {
     phone,
     agentId,
