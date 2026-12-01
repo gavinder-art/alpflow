@@ -55,7 +55,13 @@ const prisma = new PrismaClient();
     await prisma.$executeRawUnsafe(`
       CREATE INDEX IF NOT EXISTS "NotificationRecipients_user_id_idx" ON "NotificationRecipients"("user_id");
     `);
-    console.log('[Prisma Config] Ensured NotificationRecipients database table exists.');
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE "CallAgents" ADD COLUMN IF NOT EXISTS "calling_number_type" TEXT DEFAULT 'general';
+    `);
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE "CallAgents" ADD COLUMN IF NOT EXISTS "calling_number" TEXT;
+    `);
+    console.log('[Prisma Config] Ensured NotificationRecipients database table and CallAgents columns exist.');
   } catch (err) {
     console.error('[Prisma Config] Table verification error (non-fatal):', err.message);
   }
