@@ -1589,16 +1589,30 @@ export default function AgentFormPage() {
                       </div>
                     </div>
                     {agentForm.calling_number_type === 'dedicated' && (
-                      <input
-                        type="text"
-                        className="form-control"
-                        placeholder="e.g. +918064341257"
-                        value={agentForm.calling_number || ''}
-                        onChange={(e) =>
-                          setAgentForm({ ...agentForm, calling_number: e.target.value })
-                        }
-                        style={{ borderRadius: '10px', fontSize: '0.9rem' }}
-                      />
+                      <div className="input-group">
+                        <span
+                          className="input-group-text bg-light fw-semibold text-dark"
+                          style={{ borderRadius: '10px 0 0 10px', fontSize: '0.9rem' }}
+                        >
+                          +91
+                        </span>
+                        <input
+                          type="tel"
+                          inputMode="numeric"
+                          maxLength={10}
+                          className="form-control"
+                          placeholder="e.g. 8064341257 (10 digits)"
+                          value={(agentForm.calling_number || '').replace(/^\+91/, '')}
+                          onChange={(e) => {
+                            const digits = e.target.value.replace(/\D/g, '').slice(0, 10);
+                            setAgentForm({
+                              ...agentForm,
+                              calling_number: digits ? `+91${digits}` : ''
+                            });
+                          }}
+                          style={{ borderRadius: '0 10px 10px 0', fontSize: '0.9rem' }}
+                        />
+                      </div>
                     )}
                     <div className="form-text text-muted" style={{ fontSize: '0.75rem' }}>
                       {agentForm.calling_number_type === 'dedicated'

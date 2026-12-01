@@ -13,6 +13,7 @@ const developerRoutes = require('./developer.routes');
 const profileRoutes = require('./profile.routes');
 const walletRoutes = require('./wallet.routes');
 const workflowRoutes = require('./workflow.routes');
+const settingsRoutes = require('./settings.routes');
 
 const { authMiddleware, csrfMiddleware } = require('../middleware/auth.middleware');
 
@@ -30,6 +31,7 @@ router.use('/orgs', authMiddleware, csrfMiddleware, orgRoutes);
 router.use('/organizations', authMiddleware, csrfMiddleware, organizationRoutes);
 router.use('/profile', authMiddleware, csrfMiddleware, profileRoutes);
 router.use('/wallet', authMiddleware, csrfMiddleware, walletRoutes);
+router.use('/admin/settings', authMiddleware, csrfMiddleware, settingsRoutes);
 
 // Developer portal routes
 router.use('/developer', developerRoutes);

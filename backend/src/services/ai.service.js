@@ -67,7 +67,10 @@ async function startCall({
   callingNumber = null
 }) {
   const headers = test ? { 'x-call-type': 'test' } : { 'x-call-type': 'general' };
-  const cleanCallingNumber = callingNumber ? String(callingNumber).trim() : '';
+  let cleanCallingNumber = callingNumber ? String(callingNumber).replace(/[\s\-()]/g, '') : '';
+  if (/^\d{10}$/.test(cleanCallingNumber)) {
+    cleanCallingNumber = `+91${cleanCallingNumber}`;
+  }
   if (callingNumberType === 'dedicated' && cleanCallingNumber) {
     headers['x-calling-number-type'] = 'dedicated';
     headers['x-calling-number'] = cleanCallingNumber;

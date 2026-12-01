@@ -281,3 +281,11 @@ model ContactWorkflowState {
   @@map("ContactWorkflowStates")
 }
 
+model SystemSetting {
+  key        String   @id
+  value      String?
+  updated_at DateTime @default(now()) @updatedAt
+
+  @@map("SystemSettings")
+}
+

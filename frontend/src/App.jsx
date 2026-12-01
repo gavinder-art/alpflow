@@ -11,6 +11,7 @@ import CampaignDetail from './pages/CampaignDetail';
 import Report from './pages/Report';
 import AdminPanel from './pages/AdminPanel';
 import AdminCallHistory from './pages/AdminCallHistory';
+import AdminSettingsPage from './pages/AdminSettingsPage';
 import AgentFormPage from './pages/AgentFormPage';
 import DeveloperPage from './pages/DeveloperPage';
 import Wallet from './pages/Wallet';
@@ -160,6 +161,11 @@ function App() {
             <Route path="/admin/call-history" element={
               <AdminOnlyRoute>
                 <AdminCallHistory />
+              </AdminOnlyRoute>
+            } />
+            <Route path="/admin/settings" element={
+              <AdminOnlyRoute>
+                <AdminSettingsPage />
               </AdminOnlyRoute>
             } />
           </Route>

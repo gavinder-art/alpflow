@@ -296,6 +296,19 @@ async function processCallTriggerJob(job) {
         }
       }
 
+      if (agentCallingNumberType !== 'dedicated' || !agentCallingNumber) {
+        const defaultSetting = await prisma.systemSetting.findUnique({
+          where: { key: 'default_calling_number' }
+        });
+        if (defaultSetting?.value && String(defaultSetting.value).trim()) {
+          agentCallingNumberType = 'dedicated';
+          agentCallingNumber = String(defaultSetting.value).trim();
+        } else {
+          agentCallingNumberType = 'general';
+          agentCallingNumber = null;
+        }
+      }
+
       if (finalWorkflowId) {
         bodyPayload.workflow_id = finalWorkflowId;
       }

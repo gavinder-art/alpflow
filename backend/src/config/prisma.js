@@ -61,6 +61,14 @@ const prisma = new PrismaClient();
     await prisma.$executeRawUnsafe(`
       ALTER TABLE "CallAgents" ADD COLUMN IF NOT EXISTS "calling_number" TEXT;
     `);
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "SystemSettings" (
+          "key" TEXT NOT NULL,
+          "value" TEXT,
+          "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          CONSTRAINT "SystemSettings_pkey" PRIMARY KEY ("key")
+      );
+    `);
     console.log('[Prisma Config] Ensured NotificationRecipients database table and CallAgents columns exist.');
   } catch (err) {
     console.error('[Prisma Config] Table verification error (non-fatal):', err.message);
