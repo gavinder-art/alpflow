@@ -258,6 +258,9 @@ async function processCallTriggerJob(job) {
       const bodyPayload = { ...payload };
 
       let finalWorkflowId = workflowId || bodyPayload.workflow_id;
+      let agentCallingNumberType = 'general';
+      let agentCallingNumber = null;
+
       if (!finalWorkflowId && campaign_agent_id) {
         finalWorkflowId = campaign_agent_id;
       }
@@ -267,10 +270,30 @@ async function processCallTriggerJob(job) {
           include: { agent: true }
         });
         finalWorkflowId = dbCampaign?.agent?.id;
+        if (dbCampaign?.agent) {
+          agentCallingNumberType = dbCampaign.agent.calling_number_type || 'general';
+          agentCallingNumber = dbCampaign.agent.calling_number || null;
+        }
       }
       if (!finalWorkflowId) {
-        const fallbackAgent = await prisma.callAgent.findFirst({ where: { is_deleted: false }, select: { id: true } });
-        if (fallbackAgent) finalWorkflowId = fallbackAgent.id;
+        const fallbackAgent = await prisma.callAgent.findFirst({
+          where: { is_deleted: false },
+          select: { id: true, calling_number_type: true, calling_number: true }
+        });
+        if (fallbackAgent) {
+          finalWorkflowId = fallbackAgent.id;
+          agentCallingNumberType = fallbackAgent.calling_number_type || 'general';
+          agentCallingNumber = fallbackAgent.calling_number || null;
+        }
+      } else if (!agentCallingNumber) {
+        const agentConfig = await prisma.callAgent.findUnique({
+          where: { id: finalWorkflowId },
+          select: { calling_number_type: true, calling_number: true }
+        });
+        if (agentConfig) {
+          agentCallingNumberType = agentConfig.calling_number_type || 'general';
+          agentCallingNumber = agentConfig.calling_number || null;
+        }
       }
 
       if (finalWorkflowId) {
@@ -299,7 +322,9 @@ async function processCallTriggerJob(job) {
           user_email: user_email || null,
           is_test_call: is_test_call === true
         },
-        test: is_test_call === true
+        test: is_test_call === true,
+        callingNumberType: agentCallingNumberType,
+        callingNumber: agentCallingNumber
       });
 
       console.log(`[Call Worker] Vistara AI initiate response:`, JSON.stringify(vistaraRes, null, 2));

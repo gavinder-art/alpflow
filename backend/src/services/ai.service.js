@@ -57,8 +57,22 @@ async function requestVistara(path, { method = 'GET', body, headers = {}, idempo
 /**
  * Initiates an outbound AI call via Vistara AI
  */
-async function startCall({ phone, agentId, name = 'Customer', metadata = {}, test = false }) {
+async function startCall({
+  phone,
+  agentId,
+  name = 'Customer',
+  metadata = {},
+  test = false,
+  callingNumberType = 'general',
+  callingNumber = null
+}) {
   const headers = test ? { 'x-call-type': 'test' } : { 'x-call-type': 'general' };
+  if (callingNumberType === 'dedicated' && callingNumber) {
+    headers['x-calling-number-type'] = 'dedicated';
+    headers['x-calling-number'] = String(callingNumber).trim();
+  } else {
+    headers['x-calling-number-type'] = 'general';
+  }
   const payload = {
     phone,
     agentId,

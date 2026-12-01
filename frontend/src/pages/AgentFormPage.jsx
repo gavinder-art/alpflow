@@ -125,6 +125,8 @@ export default function AgentFormPage() {
     additional_languages: [],
     voice: 'meera',
     calling_method: 'traditional',
+    calling_number_type: 'general',
+    calling_number: '',
     tts_pace: 1.05,
     deliverables: [],
     webhook_url: '',
@@ -276,6 +278,8 @@ export default function AgentFormPage() {
             additional_languages: parsedAdditionalLangs,
             voice: agent.voice || 'meera',
             calling_method: agent.calling_method || 'traditional',
+            calling_number_type: agent.calling_number_type || 'general',
+            calling_number: agent.calling_number || '',
             tts_pace: agent.tts_pace !== undefined && agent.tts_pace !== null ? Number(agent.tts_pace) : 1.05,
             deliverables: parsedDeliverables,
             webhook_url: agent.webhook_url || '',
@@ -346,6 +350,8 @@ export default function AgentFormPage() {
         additional_languages: Array.isArray(agent.additional_languages) ? [...agent.additional_languages] : [],
         voice: agent.voice || 'meera',
         calling_method: agent.calling_method || 'traditional',
+        calling_number_type: agent.calling_number_type || 'general',
+        calling_number: agent.calling_number || '',
         tts_pace: agent.tts_pace !== undefined && agent.tts_pace !== null ? Number(agent.tts_pace) : 1.05,
         deliverables: parsedDeliverables,
         oem: agent.oem || '',
@@ -1544,6 +1550,60 @@ export default function AgentFormPage() {
                         />
                         <span style={{ fontWeight: 700, fontSize: '0.85rem' }}>x</span>
                       </div>
+                    </div>
+                  </div>
+
+                  <div className="col-md-6">
+                    <div className="d-flex align-items-center justify-content-between mb-2">
+                      <label
+                        className="form-label small text-dark mb-0"
+                        htmlFor="dedicatedNumberSwitch"
+                        style={{ fontWeight: 700 }}
+                      >
+                        Use Dedicated Caller ID
+                      </label>
+                      <div className="form-check form-switch mb-0">
+                        <input
+                          className="form-check-input"
+                          type="checkbox"
+                          role="switch"
+                          id="dedicatedNumberSwitch"
+                          checked={agentForm.calling_number_type === 'dedicated'}
+                          onChange={(e) => {
+                            const isDedicated = e.target.checked;
+                            setAgentForm({
+                              ...agentForm,
+                              calling_number_type: isDedicated ? 'dedicated' : 'general',
+                              calling_number: isDedicated ? (agentForm.calling_number || '') : ''
+                            });
+                          }}
+                          style={{
+                            cursor: 'pointer',
+                            width: '2.5em',
+                            height: '1.25em',
+                            ...(agentForm.calling_number_type === 'dedicated'
+                              ? { backgroundColor: '#EE5C06', borderColor: '#EE5C06' }
+                              : {})
+                          }}
+                        />
+                      </div>
+                    </div>
+                    {agentForm.calling_number_type === 'dedicated' && (
+                      <input
+                        type="text"
+                        className="form-control"
+                        placeholder="e.g. +918064341257"
+                        value={agentForm.calling_number || ''}
+                        onChange={(e) =>
+                          setAgentForm({ ...agentForm, calling_number: e.target.value })
+                        }
+                        style={{ borderRadius: '10px', fontSize: '0.9rem' }}
+                      />
+                    )}
+                    <div className="form-text text-muted" style={{ fontSize: '0.75rem' }}>
+                      {agentForm.calling_number_type === 'dedicated'
+                        ? 'Calls will be initiated using this dedicated caller ID.'
+                        : 'Calls will use the default shared/general caller ID.'}
                     </div>
                   </div>
 

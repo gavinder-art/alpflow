@@ -112,6 +112,8 @@ model CallAgent {
   additional_languages Json?       @default("[]")
   voice              String?       @default("meera")
   calling_method     String?       @default("traditional")
+  calling_number_type String?      @default("general")
+  calling_number     String?
   tts_pace           Float?        @default(1.05)
   deliverables       Json?         @default("[]")
   oem                String?
