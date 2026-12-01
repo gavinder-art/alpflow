@@ -51,7 +51,7 @@ function Layout() {
     if (pathname.startsWith('/admin/agents/edit')) return 'Configure Voice Agent';
     if (pathname.startsWith('/admin/agents')) return 'Telephony Agents';
     if (pathname.startsWith('/admin/call-history')) return 'Admin Call History';
-    if (pathname.startsWith('/admin/settings')) return 'Admin Settings';
+    if (pathname.startsWith('/admin/settings')) return 'Settings';
     if (pathname.startsWith('/dashboard')) return 'Dealer console';
     if (pathname.startsWith('/campaign/')) return 'Campaign Details';
     if (pathname.startsWith('/campaign')) return 'Campaigns';
@@ -193,14 +193,18 @@ function Layout() {
                   <span className="sidebar__link-text">Developer</span>
                 </Link>
                 {user?.role === 'SUPERADMIN' && (
-                  <Link to="/admin/settings" className={`sidebar__link ${location.pathname.startsWith('/admin/settings') ? 'sidebar__link--active' : ''}`}>
+                  <Link
+                    to="/admin/settings"
+                    className={`sidebar__link ${location.pathname.startsWith('/admin/settings') ? 'sidebar__link--active' : ''}`}
+                    style={{ marginTop: 'auto' }}
+                  >
                     <span className="sidebar__link-icon">
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                         <circle cx="12" cy="12" r="3"></circle>
                         <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
                       </svg>
                     </span>
-                    <span className="sidebar__link-text">Admin Settings</span>
+                    <span className="sidebar__link-text">Settings</span>
                   </Link>
                 )}
               </>
@@ -263,6 +267,21 @@ function Layout() {
                   </span>
                   <span className="sidebar__link-text">Developer</span>
                 </Link>
+                {user?.role === 'SUPERADMIN' && (
+                  <Link
+                    to="/admin/settings"
+                    className={`sidebar__link ${location.pathname.startsWith('/admin/settings') ? 'sidebar__link--active' : ''}`}
+                    style={{ marginTop: 'auto' }}
+                  >
+                    <span className="sidebar__link-icon">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="12" cy="12" r="3"></circle>
+                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                      </svg>
+                    </span>
+                    <span className="sidebar__link-text">Settings</span>
+                  </Link>
+                )}
               </>
             )}
           </nav>
