@@ -162,6 +162,132 @@ function formatDeliverablesForProvider(deliverables) {
   }));
 }
 
+const KB_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function formatAgentKnowledgeBases(agent) {
+  if (!agent || !Array.isArray(agent.knowledgeBases)) return [];
+  return agent.knowledgeBases.map(link => ({
+    agent_id: link.agent_id,
+    knowledge_base_id: link.knowledge_base_id,
+    enabled: link.enabled,
+    priority: link.priority,
+    usage_hint: link.usage_hint || '',
+    name: link.knowledgeBase?.name || '',
+    description: link.knowledgeBase?.description || null,
+    source_type: link.knowledgeBase?.source_type || 'text',
+    source_url: link.knowledgeBase?.source_url || null,
+    file_name: link.knowledgeBase?.file_name || null,
+    status: link.knowledgeBase?.status || 'ready',
+    error_message: link.knowledgeBase?.error_message || null,
+    chunk_count: link.knowledgeBase?.chunk_count || 0,
+    char_count: link.knowledgeBase?.char_count || 0,
+    auto_refresh_hours: link.knowledgeBase?.auto_refresh_hours || null,
+    last_synced_at: link.knowledgeBase?.last_synced_at || null
+  }));
+}
+
+function stripKnowledgeBasesRelation(agent) {
+  if (!agent) return agent;
+  const { knowledgeBases, ...rest } = agent;
+  return {
+    ...rest,
+    knowledge_bases: formatAgentKnowledgeBases(agent)
+  };
+}
+
+async function parseAndValidateKnowledgeBases(rawInput, req, targetOrgId = null) {
+  if (rawInput === undefined) return { provided: false, items: undefined };
+  let parsed = rawInput;
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch (_) {
+      return { error: 'knowledge_bases must be a valid JSON array.' };
+    }
+  }
+  if (!Array.isArray(parsed)) {
+    return { error: 'knowledge_bases must be an array.' };
+  }
+  if (parsed.length > 5) {
+    return { error: 'An agent can attach at most 5 knowledge bases.' };
+  }
+
+  const seen = new Set();
+  const normalized = [];
+  for (let i = 0; i < parsed.length; i++) {
+    const entry = parsed[i];
+    const kbId = typeof entry === 'string'
+      ? entry.trim()
+      : (typeof entry?.knowledge_base_id === 'string' ? entry.knowledge_base_id.trim() : '');
+    if (!KB_UUID_RE.test(kbId)) {
+      return { error: `Invalid knowledge_base_id at index ${i}.` };
+    }
+    if (seen.has(kbId)) continue;
+    seen.add(kbId);
+    normalized.push({
+      knowledge_base_id: kbId,
+      enabled: typeof entry === 'object' && entry !== null && entry.enabled !== undefined ? Boolean(entry.enabled) : true,
+      priority: typeof entry === 'object' && entry !== null && Number.isFinite(Number(entry.priority))
+        ? Math.max(0, Math.min(100, Math.trunc(Number(entry.priority))))
+        : (parsed.length - i),
+      usage_hint: typeof entry === 'object' && entry !== null && typeof entry.usage_hint === 'string'
+        ? entry.usage_hint.trim().slice(0, 300)
+        : null
+    });
+  }
+
+  if (normalized.length > 0) {
+    const ids = normalized.map(n => n.knowledge_base_id);
+    const kbWhere = { id: { in: ids }, is_deleted: false };
+    if (req.user.role !== 'SUPERADMIN') {
+      const effectiveOrgId = targetOrgId || req.user.org_id;
+      kbWhere.OR = effectiveOrgId
+        ? [{ org_id: effectiveOrgId }, { user_id: req.user.id }]
+        : [{ user_id: req.user.id }];
+    }
+    const found = await prisma.knowledgeBase.findMany({ where: kbWhere, select: { id: true } });
+    if (found.length !== ids.length) {
+      return { error: 'One or more selected knowledge bases do not exist or are not accessible.' };
+    }
+  }
+
+  return { provided: true, items: normalized };
+}
+
+async function syncAgentKnowledgeBasesLocal(agentId, items) {
+  if (!agentId || !Array.isArray(items)) return [];
+  await prisma.$transaction([
+    prisma.agentKnowledgeBase.deleteMany({ where: { agent_id: agentId } }),
+    ...items.map(item =>
+      prisma.agentKnowledgeBase.create({
+        data: {
+          agent_id: agentId,
+          knowledge_base_id: item.knowledge_base_id,
+          enabled: item.enabled,
+          priority: item.priority,
+          usage_hint: item.usage_hint
+        }
+      })
+    )
+  ]);
+  const updatedLinks = await prisma.agentKnowledgeBase.findMany({
+    where: { agent_id: agentId },
+    include: { knowledgeBase: true },
+    orderBy: [{ priority: 'desc' }, { created_at: 'asc' }]
+  });
+  return formatAgentKnowledgeBases({ knowledgeBases: updatedLinks });
+}
+
+function toProviderKnowledgePayload(items) {
+  if (!Array.isArray(items)) return undefined;
+  return items.map(item => ({
+    knowledge_base_id: item.knowledge_base_id,
+    enabled: Boolean(item.enabled),
+    priority: Number.isFinite(Number(item.priority)) ? Number(item.priority) : 0,
+    ...(item.usage_hint ? { usage_hint: item.usage_hint } : {})
+  }));
+}
+
 // GET /api/agent - List all active call agents (supports optional pagination and server-side filtering)
 const getAgents = async (req, res) => {
   try {
@@ -247,6 +373,10 @@ const getAgents = async (req, res) => {
                 id: true,
                 email: true
               }
+            },
+            knowledgeBases: {
+              include: { knowledgeBase: true },
+              orderBy: [{ priority: 'desc' }, { created_at: 'asc' }]
             }
           },
           orderBy: {
@@ -261,7 +391,7 @@ const getAgents = async (req, res) => {
       ]);
 
       const sanitizedAgents = agents.map(a => ({
-        ...a,
+        ...stripKnowledgeBasesRelation(a),
         deliverables: filterOutSystemDeliverables(a.deliverables)
       }));
 
@@ -284,6 +414,10 @@ const getAgents = async (req, res) => {
             id: true,
             email: true
           }
+        },
+        knowledgeBases: {
+          include: { knowledgeBase: true },
+          orderBy: [{ priority: 'desc' }, { created_at: 'asc' }]
         }
       },
       orderBy: {
@@ -292,7 +426,7 @@ const getAgents = async (req, res) => {
     });
 
     const sanitizedAgents = agents.map(a => ({
-      ...a,
+      ...stripKnowledgeBasesRelation(a),
       deliverables: filterOutSystemDeliverables(a.deliverables)
     }));
     return Responder.success(res, sanitizedAgents);
@@ -330,6 +464,10 @@ const getAgentById = async (req, res) => {
             id: true,
             email: true
           }
+        },
+        knowledgeBases: {
+          include: { knowledgeBase: true },
+          orderBy: [{ priority: 'desc' }, { created_at: 'asc' }]
         }
       }
     });
@@ -338,8 +476,49 @@ const getAgentById = async (req, res) => {
       return Responder.notFound(res, 'Agent not found.');
     }
 
+    let formatted = stripKnowledgeBasesRelation(agent);
+    if (formatted.knowledge_bases.length === 0) {
+      try {
+        const upstream = await vistaraService.getAgentKnowledgeBases(id);
+        const remoteKbs = Array.isArray(upstream?.knowledgeBases) ? upstream.knowledgeBases : [];
+        if (remoteKbs.length > 0) {
+          for (const rk of remoteKbs) {
+            await prisma.knowledgeBase.upsert({
+              where: { id: rk.knowledge_base_id },
+              create: {
+                id: rk.knowledge_base_id,
+                org_id: agent.org_id || null,
+                user_id: agent.user_id || req.user.id,
+                name: rk.name || 'Knowledge Source',
+                description: rk.description ?? null,
+                source_type: rk.source_type || 'text',
+                source_url: rk.source_url ?? null,
+                file_name: rk.file_name ?? null,
+                status: rk.status || 'ready',
+                error_message: rk.error_message ?? null,
+                auto_refresh_hours: rk.auto_refresh_hours ?? null,
+                chunk_count: Number(rk.chunk_count || 0),
+                char_count: Number(rk.char_count || 0),
+                last_synced_at: rk.last_synced_at ? new Date(rk.last_synced_at) : null,
+                is_deleted: false
+              },
+              update: {
+                name: rk.name || 'Knowledge Source',
+                status: rk.status || 'ready',
+                chunk_count: Number(rk.chunk_count || 0),
+                char_count: Number(rk.char_count || 0),
+                error_message: rk.error_message ?? null,
+                last_synced_at: rk.last_synced_at ? new Date(rk.last_synced_at) : null
+              }
+            });
+          }
+          formatted.knowledge_bases = await syncAgentKnowledgeBasesLocal(id, remoteKbs);
+        }
+      } catch (_) {}
+    }
+
     return Responder.success(res, {
-      ...agent,
+      ...formatted,
       deliverables: filterOutSystemDeliverables(agent.deliverables),
       webhook_url: vistaraService.getWebhookUrl()
     });
@@ -545,6 +724,13 @@ const createAgent = async (req, res) => {
     // Ensure system deliverables (Callback Date Time) are always present
     const finalDeliverables = ensureSystemDeliverables(parsedDeliverables || []);
 
+    const rawKbInput = req.body.knowledge_bases !== undefined ? req.body.knowledge_bases : req.body.knowledge_base_ids;
+    const kbValidation = await parseAndValidateKnowledgeBases(rawKbInput, req, targetOrgId);
+    if (kbValidation.error) {
+      return Responder.badRequest(res, kbValidation.error);
+    }
+    const providerKbPayload = kbValidation.provided ? toProviderKnowledgePayload(kbValidation.items) : undefined;
+
     // Synchronize / Create at Vistara AI Voice Provider
     try {
       if (!targetAgentId) {
@@ -559,6 +745,7 @@ const createAgent = async (req, res) => {
           calling_method: calling_method || 'traditional',
           tts_pace: tts_pace !== undefined ? Number(tts_pace) : 1.05,
           deliverables: formatDeliverablesForProvider(finalDeliverables),
+          ...(providerKbPayload !== undefined ? { knowledge_bases: providerKbPayload } : {}),
           status: 'active',
           webhook_url: vistaraService.getWebhookUrl()
         });
@@ -576,6 +763,7 @@ const createAgent = async (req, res) => {
           ...(calling_method ? { calling_method } : {}),
           ...(tts_pace !== undefined ? { tts_pace: Number(tts_pace) } : {}),
           deliverables: formatDeliverablesForProvider(finalDeliverables),
+          ...(providerKbPayload !== undefined ? { knowledge_bases: providerKbPayload } : {}),
           status: 'active',
           webhook_url: vistaraService.getWebhookUrl()
         }).catch(err => console.warn(`[Agent Controller] Provider sync notice for ${targetAgentId}:`, err.message));
@@ -613,9 +801,13 @@ const createAgent = async (req, res) => {
             is_deleted: false
           }
         });
+        const attachedKbs = kbValidation.provided
+          ? await syncAgentKnowledgeBasesLocal(reactivated.id, kbValidation.items)
+          : [];
         return Responder.success(res, {
           ...reactivated,
-          deliverables: filterOutSystemDeliverables(reactivated.deliverables)
+          deliverables: filterOutSystemDeliverables(reactivated.deliverables),
+          knowledge_bases: attachedKbs
         });
       }
       return Responder.badRequest(res, `An agent with name '${agent_name}' already exists.`);
@@ -646,9 +838,14 @@ const createAgent = async (req, res) => {
       }
     });
 
+    const attachedKbs = kbValidation.provided
+      ? await syncAgentKnowledgeBasesLocal(agent.id, kbValidation.items)
+      : [];
+
     return Responder.created(res, {
       ...agent,
-      deliverables: filterOutSystemDeliverables(agent.deliverables)
+      deliverables: filterOutSystemDeliverables(agent.deliverables),
+      knowledge_bases: attachedKbs
     });
   } catch (error) {
     console.error('Error creating call agent:', error.message);
@@ -788,6 +985,13 @@ const updateAgent = async (req, res) => {
     const targetDeliverables = parsedDeliverables !== undefined ? parsedDeliverables : (existing.deliverables || []);
     const finalDeliverables = ensureSystemDeliverables(targetDeliverables);
 
+    const rawKbInput = req.body.knowledge_bases !== undefined ? req.body.knowledge_bases : req.body.knowledge_base_ids;
+    const kbValidation = await parseAndValidateKnowledgeBases(rawKbInput, req, existing.org_id);
+    if (kbValidation.error) {
+      return Responder.badRequest(res, kbValidation.error);
+    }
+    const providerKbPayload = kbValidation.provided ? toProviderKnowledgePayload(kbValidation.items) : undefined;
+
     const updateData = {
       agent_name: agent_name.trim(),
       description: description !== undefined ? (description ? description.trim() : null) : undefined,
@@ -824,8 +1028,18 @@ const updateAgent = async (req, res) => {
 
     const updated = await prisma.callAgent.update({
       where: { id },
-      data: updateData
+      data: updateData,
+      include: {
+        knowledgeBases: {
+          include: { knowledgeBase: true },
+          orderBy: [{ priority: 'desc' }, { created_at: 'asc' }]
+        }
+      }
     });
+
+    const attachedKbs = kbValidation.provided
+      ? await syncAgentKnowledgeBasesLocal(id, kbValidation.items)
+      : formatAgentKnowledgeBases(updated);
 
     // Bidirectional sync: update the agent on Vistara AI provider
     try {
@@ -851,6 +1065,9 @@ const updateAgent = async (req, res) => {
         vistaraUpdateFields.tts_pace = Number(updated.tts_pace);
       }
       vistaraUpdateFields.deliverables = formatDeliverablesForProvider(updated.deliverables);
+      if (providerKbPayload !== undefined) {
+        vistaraUpdateFields.knowledge_bases = providerKbPayload;
+      }
 
       await vistaraService.updateAgent(id, vistaraUpdateFields);
       console.log(`[Agent Controller] Successfully synced update to Vistara AI agent ${id}`);
@@ -858,9 +1075,11 @@ const updateAgent = async (req, res) => {
       console.error(`[Agent Controller] Failed to update agent at Vistara AI provider:`, vistaraErr.message);
     }
 
+    const { knowledgeBases, ...updatedClean } = updated;
     return Responder.success(res, {
-      ...updated,
-      deliverables: filterOutSystemDeliverables(updated.deliverables)
+      ...updatedClean,
+      deliverables: filterOutSystemDeliverables(updated.deliverables),
+      knowledge_bases: attachedKbs
     });
   } catch (error) {
     console.error('Error updating call agent:', error.message);

@@ -7,16 +7,17 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /**
  * Execute request to Vistara AI API with rate limiting and retry handling
  */
-async function requestVistara(path, { method = 'GET', body, headers = {}, idempotent = method === 'GET' } = {}) {
+async function requestVistara(path, { method = 'GET', body, headers = {}, idempotent = method === 'GET', timeoutMs = 15000 } = {}) {
   const apiKey = process.env.VISTARA_API_KEY;
   if (!apiKey) {
     throw new Error('VISTARA_API_KEY is not configured in environment variables');
   }
 
   const url = `${BASE_URL}${path}`;
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
   const reqHeaders = {
     'x-api-key': apiKey,
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...headers
   };
 
@@ -27,7 +28,7 @@ async function requestVistara(path, { method = 'GET', body, headers = {}, idempo
         method,
         headers: reqHeaders,
         data: body,
-        timeout: 15000
+        timeout: timeoutMs
       });
       return response.data;
     } catch (err) {
@@ -153,6 +154,108 @@ async function pauseAgent(agentId) {
 }
 
 /**
+ * Knowledge Base CRUD, sync, search & agent attachment via Vistara /api/v1
+ */
+async function listKnowledgeBases() {
+  return requestVistara('/api/v1/knowledge-bases', { method: 'GET', idempotent: true });
+}
+
+async function getKnowledgeBase(kbId) {
+  return requestVistara(`/api/v1/knowledge-bases/${encodeURIComponent(kbId)}`, {
+    method: 'GET',
+    idempotent: true
+  });
+}
+
+async function createPdfKnowledgeBase({ buffer, fileName, mimeType = 'application/pdf', name, description }) {
+  const form = new FormData();
+  const blob = new Blob([buffer], { type: mimeType || 'application/pdf' });
+  form.append('file', blob, fileName || 'document.pdf');
+  if (name) form.append('name', String(name));
+  if (description) form.append('description', String(description));
+
+  return requestVistara('/api/v1/knowledge-bases/pdf', {
+    method: 'POST',
+    body: form,
+    idempotent: false,
+    timeoutMs: 30000
+  });
+}
+
+async function createUrlKnowledgeBase({ name, description, url, auto_refresh_hours }) {
+  return requestVistara('/api/v1/knowledge-bases/url', {
+    method: 'POST',
+    body: {
+      ...(name ? { name } : {}),
+      ...(description ? { description } : {}),
+      url,
+      ...(auto_refresh_hours !== undefined ? { auto_refresh_hours } : {})
+    },
+    idempotent: false
+  });
+}
+
+async function createTextKnowledgeBase({ name, description, source_type = 'text', text, faqs }) {
+  return requestVistara('/api/v1/knowledge-bases/text', {
+    method: 'POST',
+    body: {
+      name,
+      ...(description !== undefined ? { description } : {}),
+      source_type,
+      ...(text !== undefined ? { text } : {}),
+      ...(faqs !== undefined ? { faqs } : {})
+    },
+    idempotent: false
+  });
+}
+
+async function updateKnowledgeBase(kbId, fields) {
+  return requestVistara(`/api/v1/knowledge-bases/${encodeURIComponent(kbId)}`, {
+    method: 'PUT',
+    body: fields,
+    idempotent: true
+  });
+}
+
+async function syncKnowledgeBase(kbId) {
+  return requestVistara(`/api/v1/knowledge-bases/${encodeURIComponent(kbId)}/sync`, {
+    method: 'POST',
+    idempotent: false,
+    timeoutMs: 25000
+  });
+}
+
+async function deleteKnowledgeBase(kbId) {
+  return requestVistara(`/api/v1/knowledge-bases/${encodeURIComponent(kbId)}`, {
+    method: 'DELETE',
+    idempotent: true
+  });
+}
+
+async function searchKnowledgeBases(payload) {
+  return requestVistara('/api/v1/knowledge-bases/search-test', {
+    method: 'POST',
+    body: payload,
+    idempotent: false
+  });
+}
+
+async function getAgentKnowledgeBases(agentId) {
+  return requestVistara(`/api/v1/agents/${encodeURIComponent(agentId)}/knowledge-bases`, {
+    method: 'GET',
+    idempotent: true
+  });
+}
+
+async function setAgentKnowledgeBases(agentId, knowledgeBases) {
+  return requestVistara(`/api/v1/agents/${encodeURIComponent(agentId)}/knowledge-bases`, {
+    method: 'PUT',
+    body: { knowledge_bases: knowledgeBases },
+    idempotent: true
+  });
+}
+
+/**
  * Get project webhook endpoint URL to register on Vistara AI agents
  */
 function getWebhookUrl() {
@@ -174,5 +277,16 @@ module.exports = {
   createAgent,
   updateAgent,
   pauseAgent,
+  listKnowledgeBases,
+  getKnowledgeBase,
+  createPdfKnowledgeBase,
+  createUrlKnowledgeBase,
+  createTextKnowledgeBase,
+  updateKnowledgeBase,
+  syncKnowledgeBase,
+  deleteKnowledgeBase,
+  searchKnowledgeBases,
+  getAgentKnowledgeBases,
+  setAgentKnowledgeBases,
   getWebhookUrl
 };

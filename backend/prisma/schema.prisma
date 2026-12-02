@@ -124,8 +124,53 @@ model CallAgent {
   user               User?         @relation(fields: [user_id], references: [id])
   callHistories      CallHistory[]
   campaigns          Campaign[]
+  knowledgeBases     AgentKnowledgeBase[]
 
   @@map("CallAgents")
+}
+
+model KnowledgeBase {
+  id                 String               @id
+  org_id             String?
+  user_id            String?
+  name               String
+  description        String?
+  source_type        String
+  source_url         String?
+  file_name          String?
+  file_size_bytes    Int?
+  status             String               @default("processing")
+  error_message      String?
+  auto_refresh_hours Int?
+  chunk_count        Int                  @default(0)
+  char_count         Int                  @default(0)
+  raw_text           String?
+  faqs               Json?
+  last_synced_at     DateTime?
+  created_at         DateTime             @default(now())
+  updated_at         DateTime             @updatedAt
+  is_deleted         Boolean              @default(false)
+  agents             AgentKnowledgeBase[]
+
+  @@index([org_id, is_deleted])
+  @@index([user_id])
+  @@map("KnowledgeBases")
+}
+
+model AgentKnowledgeBase {
+  agent_id          String
+  knowledge_base_id String
+  enabled           Boolean       @default(true)
+  priority          Int           @default(0)
+  usage_hint        String?
+  created_at        DateTime      @default(now())
+  updated_at        DateTime      @updatedAt
+  agent             CallAgent     @relation(fields: [agent_id], references: [id], onDelete: Cascade)
+  knowledgeBase     KnowledgeBase @relation(fields: [knowledge_base_id], references: [id], onDelete: Cascade)
+
+  @@id([agent_id, knowledge_base_id])
+  @@index([knowledge_base_id])
+  @@map("AgentKnowledgeBases")
 }
 
 model Contact {

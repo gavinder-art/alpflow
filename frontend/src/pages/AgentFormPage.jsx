@@ -20,10 +20,12 @@ import {
   Layers,
   Target,
   ArrowRight,
-  Gauge
+  Gauge,
+  Database
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { AGENT_USE_CASES, AGENT_OEMS } from '../config/constants';
+import AgentKnowledgeTab from '../components/AgentKnowledgeTab';
 
 const VOICE_OPTIONS = [
   { id: 'meera', name: 'Meera', description: 'Female Hindi · Natural & Warm', gender: 'Female' },
@@ -129,6 +131,7 @@ export default function AgentFormPage() {
     calling_number: '',
     tts_pace: 1.05,
     deliverables: [],
+    knowledge_bases: [],
     webhook_url: '',
     oem: '',
     use_case: ''
@@ -282,6 +285,7 @@ export default function AgentFormPage() {
             calling_number: agent.calling_number || '',
             tts_pace: agent.tts_pace !== undefined && agent.tts_pace !== null ? Number(agent.tts_pace) : 1.05,
             deliverables: parsedDeliverables,
+            knowledge_bases: Array.isArray(agent.knowledge_bases) ? agent.knowledge_bases : [],
             webhook_url: agent.webhook_url || '',
             oem: agent.oem || '',
             use_case: agent.use_case || ''
@@ -354,6 +358,7 @@ export default function AgentFormPage() {
         calling_number: agent.calling_number || '',
         tts_pace: agent.tts_pace !== undefined && agent.tts_pace !== null ? Number(agent.tts_pace) : 1.05,
         deliverables: parsedDeliverables,
+        knowledge_bases: Array.isArray(agent.knowledge_bases) ? [...agent.knowledge_bases] : [],
         oem: agent.oem || '',
         use_case: agent.use_case || ''
       });
@@ -993,6 +998,34 @@ export default function AgentFormPage() {
               >
                 <Layers size={15} />
                 3. Settings
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm d-flex align-items-center gap-2 ${activeTab === 'knowledge' ? 'btn-primary' : 'btn-light'}`}
+                onClick={() => {
+                  if (!agentForm.agent_name.trim()) {
+                    showToast('Agent display name is required.', 'danger');
+                    return;
+                  }
+                  if (!agentForm.oem || !agentForm.oem.trim()) {
+                    showToast('OEM (Manufacturer) is required.', 'danger');
+                    return;
+                  }
+                  if (!agentForm.use_case || !agentForm.use_case.trim()) {
+                    showToast('Use Case is required.', 'danger');
+                    return;
+                  }
+                  setActiveTab('knowledge');
+                }}
+                style={{ borderRadius: '8px', fontWeight: 700, fontSize: '0.85rem', padding: '8px 16px' }}
+              >
+                <Database size={15} />
+                4. Knowledge Base
+                {Array.isArray(agentForm.knowledge_bases) && agentForm.knowledge_bases.length > 0 && (
+                  <span className="badge rounded-pill bg-dark-subtle text-dark ms-1" style={{ fontSize: '0.7rem' }}>
+                    {agentForm.knowledge_bases.length}
+                  </span>
+                )}
               </button>
             </div>
 
@@ -2271,6 +2304,16 @@ export default function AgentFormPage() {
                     </div>
                   )}
                 </div>
+              )}
+
+              {/* TAB 4: KNOWLEDGE BASE */}
+              {activeTab === 'knowledge' && (
+                <AgentKnowledgeTab
+                  agentForm={agentForm}
+                  setAgentForm={setAgentForm}
+                  agentId={isEditMode ? id : agentForm.id}
+                  showToast={showToast}
+                />
               )}
             </div>
 
