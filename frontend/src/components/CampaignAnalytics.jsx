@@ -391,11 +391,6 @@ function CampaignAnalytics({ campaignId, campaignName, onGoalClick }) {
               <div className="w-100">
                 <h3 className="mb-0 text-dark d-flex align-items-center" style={{ fontWeight: 800, fontSize: '1.25rem' }}>
                   {analyticsData?.summary?.totalCallsConnected || 0}
-                  {(analyticsData?.summary?.totalContacts > 0 || analyticsData?.summary?.totalCallsInitiated > 0) && (
-                    <span className="kpi-trend-badge trend-up">
-                      {Math.round((analyticsData.summary.totalCallsConnected / (analyticsData.summary.totalContacts || analyticsData.summary.totalCallsInitiated)) * 100)}%
-                    </span>
-                  )}
                 </h3>
                 <span className="text-secondary small" style={{ fontSize: '0.725rem', fontWeight: 600 }}>Connections</span>
               </div>
@@ -413,11 +408,6 @@ function CampaignAnalytics({ campaignId, campaignName, onGoalClick }) {
               <div className="w-100">
                 <h3 className="mb-0 text-dark d-flex align-items-center" style={{ fontWeight: 800, fontSize: '1.25rem' }}>
                   {analyticsData?.summary?.totalMeaningfulConversations || 0}
-                  {analyticsData?.summary?.totalCallsConnected > 0 && (
-                    <span className="kpi-trend-badge trend-neutral" style={{ backgroundColor: 'rgba(245, 158, 11, 0.08)', color: '#f59e0b' }}>
-                      {Math.round((analyticsData.summary.totalMeaningfulConversations / analyticsData.summary.totalCallsConnected) * 100)}%
-                    </span>
-                  )}
                 </h3>
                 <span className="text-secondary small" style={{ fontSize: '0.725rem', fontWeight: 600 }}>Conversations</span>
               </div>
@@ -449,11 +439,6 @@ function CampaignAnalytics({ campaignId, campaignName, onGoalClick }) {
               <div className="w-100">
                 <h3 className="mb-0 text-dark d-flex align-items-center" style={{ fontWeight: 800, fontSize: '1.25rem' }}>
                   {analyticsData?.summary?.totalGoalsAchieved !== undefined ? analyticsData.summary.totalGoalsAchieved : (analyticsData?.summary?.totalAppointmentsBooked || 0)}
-                  {analyticsData?.summary?.totalCallsConnected > 0 && (
-                    <span className="kpi-trend-badge trend-up" style={{ backgroundColor: 'rgba(139, 92, 246, 0.08)', color: '#8b5cf6' }}>
-                      {Math.round(((analyticsData?.summary?.totalGoalsAchieved || 0) / analyticsData.summary.totalCallsConnected) * 100)}%
-                    </span>
-                  )}
                 </h3>
                 <span className="text-secondary small" style={{ fontSize: '0.725rem', fontWeight: 600 }}>
                   {analyticsData?.summary?.goalLabel || 'Goal Achieved'}
