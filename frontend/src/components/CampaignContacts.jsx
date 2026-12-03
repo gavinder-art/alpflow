@@ -380,7 +380,8 @@ function CampaignContacts({ campaignId, campaignName, campaignStatus, showUpload
       const isWorkflow = !!campaign?.workflow_enabled;
       const res = await axios.get(`/api/campaign/${campaignId}`, {
         params: {
-          export: isWorkflow ? 'excel' : 'csv'
+          export: isWorkflow ? 'excel' : 'csv',
+          ...(isGoalFiltered ? { goalFilter: 'true' } : {})
         },
         responseType: 'blob'
       });
