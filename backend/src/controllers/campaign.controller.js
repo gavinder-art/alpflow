@@ -1351,9 +1351,13 @@ const getCampaignAnalytics = async (req, res) => {
       : callHistories;
 
     const totalCallsInitiated = filteredCallHistories.length;
-    const totalCallsConnected = filteredCallHistories.filter(
-      c => c.status === 'CONNECTED' || c.status === 'COMPLETED'
-    ).length;
+    const connectedContactIds = new Set();
+    filteredCallHistories.forEach(c => {
+      if (c.status === 'CONNECTED' || c.status === 'COMPLETED') {
+        connectedContactIds.add(c.contact_id || c.contact_number);
+      }
+    });
+    const totalCallsConnected = connectedContactIds.size;
     const totalCallsFailed = filteredCallHistories.filter(
       c => ['FAILED', 'FAILED_DND', 'BUSY', 'NO_ANSWER', 'CANCELED'].includes(c.status)
     ).length;
