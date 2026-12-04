@@ -863,7 +863,12 @@ function Campaign() {
     return (Array.isArray(campaigns) ? campaigns : []).filter(c => {
       // 1. Status Filter
       if (filterStatus && filterStatus !== 'All') {
-        if ((c.status || '').toLowerCase() !== filterStatus.toLowerCase()) {
+        const statusLower = (c.status || '').toLowerCase();
+        if (filterStatus === 'Live') {
+          if (!c.is_api || statusLower !== 'running') return false;
+        } else if (filterStatus === 'Running') {
+          if (c.is_api || statusLower !== 'running') return false;
+        } else if (statusLower !== filterStatus.toLowerCase()) {
           return false;
         }
       }
@@ -1084,6 +1089,7 @@ function Campaign() {
                 options={[
                   { id: 'All', name: 'All Statuses' },
                   { id: 'Running', name: 'Running' },
+                  { id: 'Live', name: 'Live' },
                   { id: 'Paused', name: 'Paused' },
                   { id: 'Stopped', name: 'Stopped' },
                   { id: 'Completed', name: 'Completed' }
@@ -1297,18 +1303,22 @@ function Campaign() {
                               fontSize: '0.7rem',
                               fontWeight: 700,
                               background:
-                                (item.status || CAMPAIGN_STATUS.RUNNING).toLowerCase() === CAMPAIGN_STATUS.COMPLETED.toLowerCase() ? 'rgba(59, 130, 246, 0.08)' :
-                                  (item.status || CAMPAIGN_STATUS.RUNNING).toLowerCase() === CAMPAIGN_STATUS.RUNNING.toLowerCase() ? 'rgba(16, 185, 129, 0.08)' :
-                                    (item.status || CAMPAIGN_STATUS.RUNNING).toLowerCase() === CAMPAIGN_STATUS.STOPPED?.toLowerCase() ? 'rgba(239, 68, 68, 0.08)' :
-                                      'rgba(245, 158, 11, 0.08)',
+                                (item.is_api && (item.status || CAMPAIGN_STATUS.RUNNING).toLowerCase() === CAMPAIGN_STATUS.RUNNING.toLowerCase()) ? 'rgba(239, 68, 68, 0.08)' :
+                                  (item.status || CAMPAIGN_STATUS.RUNNING).toLowerCase() === CAMPAIGN_STATUS.COMPLETED.toLowerCase() ? 'rgba(59, 130, 246, 0.08)' :
+                                    (item.status || CAMPAIGN_STATUS.RUNNING).toLowerCase() === CAMPAIGN_STATUS.RUNNING.toLowerCase() ? 'rgba(16, 185, 129, 0.08)' :
+                                      (item.status || CAMPAIGN_STATUS.RUNNING).toLowerCase() === CAMPAIGN_STATUS.STOPPED?.toLowerCase() ? 'rgba(239, 68, 68, 0.08)' :
+                                        'rgba(245, 158, 11, 0.08)',
                               color:
-                                (item.status || CAMPAIGN_STATUS.RUNNING).toLowerCase() === CAMPAIGN_STATUS.COMPLETED.toLowerCase() ? '#3b82f6' :
-                                  (item.status || CAMPAIGN_STATUS.RUNNING).toLowerCase() === CAMPAIGN_STATUS.RUNNING.toLowerCase() ? '#10b981' :
-                                    (item.status || CAMPAIGN_STATUS.RUNNING).toLowerCase() === CAMPAIGN_STATUS.STOPPED?.toLowerCase() ? '#ef4444' :
-                                      '#f59e0b'
+                                (item.is_api && (item.status || CAMPAIGN_STATUS.RUNNING).toLowerCase() === CAMPAIGN_STATUS.RUNNING.toLowerCase()) ? '#ef4444' :
+                                  (item.status || CAMPAIGN_STATUS.RUNNING).toLowerCase() === CAMPAIGN_STATUS.COMPLETED.toLowerCase() ? '#3b82f6' :
+                                    (item.status || CAMPAIGN_STATUS.RUNNING).toLowerCase() === CAMPAIGN_STATUS.RUNNING.toLowerCase() ? '#10b981' :
+                                      (item.status || CAMPAIGN_STATUS.RUNNING).toLowerCase() === CAMPAIGN_STATUS.STOPPED?.toLowerCase() ? '#ef4444' :
+                                        '#f59e0b'
                             }}
                           >
-                            {CAMPAIGN_STATUS[item.status?.toUpperCase()] || item.status || CAMPAIGN_STATUS.RUNNING}
+                            {item.is_api && (item.status || CAMPAIGN_STATUS.RUNNING).toLowerCase() === CAMPAIGN_STATUS.RUNNING.toLowerCase()
+                              ? 'Live'
+                              : (CAMPAIGN_STATUS[item.status?.toUpperCase()] || item.status || CAMPAIGN_STATUS.RUNNING)}
                           </span>
                         </td>
                         <td>
