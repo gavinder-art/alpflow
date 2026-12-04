@@ -1,5 +1,5 @@
 const prisma = require('../config/prisma');
-const { sendWhatsAppBatch } = require('./neodove.service');
+const { sendWhatsAppBatch } = require('./wasai.service');
 const { calculateCampaignSummary } = require('./emailSummary.service');
 
 const startedWhatsAppLock = new Set();
@@ -66,7 +66,7 @@ async function triggerCampaignStartedWhatsApp(campaignInput) {
       return;
     }
 
-    const campaignName = process.env.NEODOVE_STARTED_CAMPAIGN || 'Alpever Campaign Started 02';
+    const templateName = process.env.WASAI_STARTED_TEMPLATE || 'alpever_campaign_started_023';
     const startedAt = formatWaDate(campaign.created_date || new Date());
 
     const templateParams = [
@@ -75,16 +75,12 @@ async function triggerCampaignStartedWhatsApp(campaignInput) {
       String(startedAt)
     ];
 
-    const startedMediaUrl = process.env.NEODOVE_STARTED_MEDIA_URL || 'https://lh3.googleusercontent.com/d/1rmUE2C0hbvMWE31JefptCqaHRnStHrrL';
-
     console.log(`[WhatsApp Service] Sending Started WhatsApp notification to ${phones.length} recipient(s)...`);
 
     await sendWhatsAppBatch({
-      campaignName,
+      templateName,
       destinations: phones,
-      userName: 'Valued Customer',
-      media: { url: startedMediaUrl, filename: 'started.jpg' },
-      templateParams
+      parameters: templateParams
     });
   } catch (error) {
     console.error(`[WhatsApp Service] Failed to send Started WhatsApp notification for campaign ${campaign?.id}:`, error.message);
@@ -138,7 +134,7 @@ async function triggerCampaignSummaryWhatsApp(campaignId) {
     }
 
     const completedAt = summaryData.completedAtFormatted || formatWaDate(campaign.updated_date || new Date());
-    const campaignName = process.env.NEODOVE_COMPLETED_CAMPAIGN || 'Alpever Campaign Completed 02';
+    const templateName = process.env.WASAI_COMPLETED_TEMPLATE || 'alpever_campaign_completed_02';
 
     // Dynamic Metric Label (Interested vs Appointments)
     let metricLabel = summaryData.goalLabel || 'Interested';
@@ -151,7 +147,7 @@ async function triggerCampaignSummaryWhatsApp(campaignId) {
     // {{1}} Campaign Name
     // {{2}} Total Contacts
     // {{3}} Connected Count
-    // {{4}} Connected Rate (e.g. 85.5%)
+    // {{4}} Connected Rate in brackets (e.g. (85.5%))
     // {{5}} Dynamic Label (e.g. Interested / Appointments)
     // {{6}} Dynamic Value (e.g. 5)
     // {{7}} Completed At
@@ -159,22 +155,18 @@ async function triggerCampaignSummaryWhatsApp(campaignId) {
       String(campaign.name || 'Campaign'),
       String(summaryData.totalCallsInitiated || 0),
       String(summaryData.totalCallsConnected || 0),
-      String(summaryData.connectedRate || '0.0%'),
+      `(${summaryData.connectedRate || '0.0%'})`,
       String(metricLabel),
       String(metricValue),
       String(completedAt)
     ];
 
-    const completedMediaUrl = process.env.NEODOVE_COMPLETED_MEDIA_URL || 'https://lh3.googleusercontent.com/d/1QklRTesREewOj-CmZJ7Iz1SqH_MXROS0';
-
     console.log(`[WhatsApp Service] Sending Summary WhatsApp notification for campaign ${campaignId} to ${phones.length} recipient(s)...`);
 
     await sendWhatsAppBatch({
-      campaignName,
+      templateName,
       destinations: phones,
-      userName: 'Valued Customer',
-      media: { url: completedMediaUrl, filename: 'completed.jpg' },
-      templateParams
+      parameters: templateParams
     });
   } catch (error) {
     console.error(`[WhatsApp Service] Failed to send Summary WhatsApp notification for campaign ${campaignId}:`, error.message);
