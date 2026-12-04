@@ -579,7 +579,9 @@ const testCall = async (req, res) => {
     const customerName = String(customer_name || 'Test User').trim() || 'Test User';
     const { payload, formattedMobile } = buildTestCallPayload(agent, cleanMobile, customerName, workflowId, req.body);
     const callId = crypto.randomUUID();
-    const orgId = agent.org_id || agent.user?.org_id || req.user.org_id || null;
+    const orgId = req.user.role === 'SUPERADMIN'
+      ? (req.user.org_id || null)
+      : (agent.org_id || agent.user?.org_id || req.user.org_id || null);
     const apiKey = agent.user?.proxy_api_key || undefined;
 
     // Test calls can be initiated at any time 24/7 (calling window limitation bypassed)

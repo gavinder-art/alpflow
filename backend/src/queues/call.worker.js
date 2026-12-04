@@ -69,7 +69,7 @@ async function processCallTriggerJob(job) {
       const cont = await prisma.contact.findUnique({ where: { id: contact_id }, select: { org_id: true } });
       if (cont?.org_id) resolvedOrgId = cont.org_id;
     }
-    if ((!resolvedOrgId || resolvedOrgId === 'default-org') && campaign_agent_id) {
+    if ((!resolvedOrgId || resolvedOrgId === 'default-org') && campaign_agent_id && !isStandaloneTestCall) {
       const ag = await prisma.callAgent.findUnique({ where: { id: campaign_agent_id }, select: { org_id: true, user: { select: { org_id: true } } } });
       if (ag?.org_id || ag?.user?.org_id) resolvedOrgId = ag.org_id || ag.user.org_id;
     }
