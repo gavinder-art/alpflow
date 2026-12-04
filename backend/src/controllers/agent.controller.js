@@ -476,7 +476,64 @@ const getAgentById = async (req, res) => {
       return Responder.notFound(res, 'Agent not found.');
     }
 
-    let formatted = stripKnowledgeBasesRelation(agent);
+    let syncedAgent = agent;
+    try {
+      const remoteRes = await vistaraService.getAgent(id);
+      const remote = remoteRes?.agent || remoteRes?.data || remoteRes;
+      if (remote && typeof remote === 'object') {
+        const syncData = {};
+        if (typeof remote.name === 'string' && remote.name.trim()) {
+          syncData.agent_name = remote.name.trim();
+        }
+        if (remote.system_instruction !== undefined) {
+          syncData.system_instruction = remote.system_instruction;
+        }
+        if (remote.first_message !== undefined) {
+          syncData.first_message = remote.first_message;
+        }
+        if (remote.voice !== undefined) {
+          syncData.voice = remote.voice;
+        }
+        if (remote.language !== undefined) {
+          syncData.language = remote.language;
+        }
+        if (remote.additional_languages !== undefined) {
+          syncData.additional_languages = remote.additional_languages;
+        }
+        if (remote.calling_method !== undefined) {
+          syncData.calling_method = remote.calling_method;
+        }
+        if (remote.tts_pace !== undefined && remote.tts_pace !== null) {
+          syncData.tts_pace = Number(remote.tts_pace);
+        }
+        if (Array.isArray(remote.deliverables)) {
+          syncData.deliverables = remote.deliverables;
+        }
+
+        if (Object.keys(syncData).length > 0) {
+          syncedAgent = await prisma.callAgent.update({
+            where: { id },
+            data: syncData,
+            include: {
+              user: {
+                select: {
+                  id: true,
+                  email: true
+                }
+              },
+              knowledgeBases: {
+                include: { knowledgeBase: true },
+                orderBy: [{ priority: 'desc' }, { created_at: 'asc' }]
+              }
+            }
+          });
+        }
+      }
+    } catch (vistaraErr) {
+      console.warn(`[Agent Controller] Failed to fetch latest agent ${id} from Vistara:`, vistaraErr.message);
+    }
+
+    let formatted = stripKnowledgeBasesRelation(syncedAgent);
     if (formatted.knowledge_bases.length === 0) {
       try {
         const upstream = await vistaraService.getAgentKnowledgeBases(id);
@@ -519,7 +576,7 @@ const getAgentById = async (req, res) => {
 
     return Responder.success(res, {
       ...formatted,
-      deliverables: filterOutSystemDeliverables(agent.deliverables),
+      deliverables: filterOutSystemDeliverables(syncedAgent.deliverables),
       webhook_url: vistaraService.getWebhookUrl()
     });
   } catch (error) {
