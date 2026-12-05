@@ -543,7 +543,7 @@ const getCampaignById = async (req, res) => {
         }
         const str = String(val).toLowerCase().trim();
         if (goalValue !== undefined && goalValue !== null && goalValue !== '') {
-          if (str === String(goalValue).toLowerCase().trim()) return true;
+          return str === String(goalValue).toLowerCase().trim();
         }
         return str === 'yes' || str === 'true' || str === 'success' || str === 'booked' || str === 'completed';
       };
