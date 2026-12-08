@@ -1413,7 +1413,7 @@ const getCampaignAnalytics = async (req, res) => {
       });
       walletTxs.forEach(tx => {
         if (tx.referenceId) {
-          walletTxMap.set(tx.referenceId, Math.abs(tx.amount || 0));
+          walletTxMap.set(tx.referenceId, (walletTxMap.get(tx.referenceId) || 0) + Math.abs(tx.amount || 0));
         }
       });
     }
