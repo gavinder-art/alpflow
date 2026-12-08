@@ -9,6 +9,8 @@ function AudioPlayerModal({ isOpen, onClose, call, campaignName, show, onHide })
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(0.5);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const SPEED_OPTIONS = [1, 1.25, 1.5, 2];
 
   // Reset states when the target call object changes
   useEffect(() => {
@@ -49,6 +51,16 @@ function AudioPlayerModal({ isOpen, onClose, call, campaignName, show, onHide })
   const handleLoadedMetadata = () => {
     if (audioRef.current) {
       setDuration(audioRef.current.duration);
+      audioRef.current.playbackRate = playbackRate;
+    }
+  };
+
+  const handleCycleSpeed = () => {
+    const currentIndex = SPEED_OPTIONS.indexOf(playbackRate);
+    const nextSpeed = SPEED_OPTIONS[(currentIndex + 1) % SPEED_OPTIONS.length];
+    setPlaybackRate(nextSpeed);
+    if (audioRef.current) {
+      audioRef.current.playbackRate = nextSpeed;
     }
   };
 
@@ -195,22 +207,42 @@ function AudioPlayerModal({ isOpen, onClose, call, campaignName, show, onHide })
               )}
             </button>
 
-            {/* Download Button */}
-            <a
-              href={call.recording_url}
-              download={`recording-${call.id}.mp3`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn-download-audio"
-              title="Download recording"
-              style={{ justifySelf: 'end' }}
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                <polyline points="7 10 12 15 17 10"></polyline>
-                <line x1="12" y1="15" x2="12" y2="3"></line>
-              </svg>
-            </a>
+            {/* Speed & Download Buttons */}
+            <div className="d-flex align-items-center gap-2" style={{ justifySelf: 'end' }}>
+              <button
+                type="button"
+                onClick={handleCycleSpeed}
+                title="Change playback speed"
+                style={{
+                  border: `1px solid ${playbackRate !== 1 ? '#FDBA74' : '#e2e8f0'}`,
+                  backgroundColor: playbackRate !== 1 ? '#FFF3E8' : '#f8fafc',
+                  color: playbackRate !== 1 ? '#EE5C06' : '#4b5563',
+                  borderRadius: '8px',
+                  padding: '4px 8px',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  minWidth: '44px',
+                  lineHeight: 1.2
+                }}
+              >
+                {playbackRate}x
+              </button>
+              <a
+                href={call.recording_url}
+                download={`recording-${call.id}.mp3`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-download-audio"
+                title="Download recording"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+              </a>
+            </div>
           </div>
         </div>
       </div>

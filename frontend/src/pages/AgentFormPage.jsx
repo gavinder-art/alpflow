@@ -94,6 +94,12 @@ export default function AgentFormPage() {
   const [goalKeyDropdownOpen, setGoalKeyDropdownOpen] = useState(false);
   const goalKeyDropdownRef = useRef(null);
 
+  const [callingNumbers, setCallingNumbers] = useState([]);
+  const [callerIdDropdownOpen, setCallerIdDropdownOpen] = useState(false);
+  const [callerIdSearch, setCallerIdSearch] = useState('');
+  const [callerIdManualMode, setCallerIdManualMode] = useState(false);
+  const callerIdDropdownRef = useRef(null);
+
   const [goalValueDropdownOpen, setGoalValueDropdownOpen] = useState(false);
   const goalValueDropdownRef = useRef(null);
 
@@ -157,6 +163,21 @@ export default function AgentFormPage() {
     fetchUsers();
   }, []);
 
+  useEffect(() => {
+    const fetchCallingNumbers = async () => {
+      try {
+        const res = await axios.get('/api/admin/settings');
+        const data = res.data?.data || res.data || {};
+        setCallingNumbers(Array.isArray(data.calling_numbers) ? data.calling_numbers : []);
+      } catch (err) {
+        // Non-blocking: manual entry remains available
+      }
+    };
+    if (currentUser?.role === 'SUPERADMIN') {
+      fetchCallingNumbers();
+    }
+  }, [currentUser]);
+
   // Click outside to close custom dropdowns
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -171,6 +192,9 @@ export default function AgentFormPage() {
       }
       if (goalKeyDropdownRef.current && !goalKeyDropdownRef.current.contains(e.target)) {
         setGoalKeyDropdownOpen(false);
+      }
+      if (callerIdDropdownRef.current && !callerIdDropdownRef.current.contains(e.target)) {
+        setCallerIdDropdownOpen(false);
       }
       if (goalValueDropdownRef.current && !goalValueDropdownRef.current.contains(e.target)) {
         setGoalValueDropdownOpen(false);
@@ -1622,30 +1646,203 @@ export default function AgentFormPage() {
                       </div>
                     </div>
                     {agentForm.calling_number_type === 'dedicated' && (
-                      <div className="input-group">
-                        <span
-                          className="input-group-text bg-light fw-semibold text-dark"
-                          style={{ borderRadius: '10px 0 0 10px', fontSize: '0.9rem' }}
-                        >
-                          +91
-                        </span>
-                        <input
-                          type="tel"
-                          inputMode="numeric"
-                          maxLength={10}
-                          className="form-control"
-                          placeholder="e.g. 8064341257 (10 digits)"
-                          value={(agentForm.calling_number || '').replace(/^\+91/, '')}
-                          onChange={(e) => {
-                            const digits = e.target.value.replace(/\D/g, '').slice(0, 10);
-                            setAgentForm({
-                              ...agentForm,
-                              calling_number: digits ? `+91${digits}` : ''
-                            });
-                          }}
-                          style={{ borderRadius: '0 10px 10px 0', fontSize: '0.9rem' }}
-                        />
-                      </div>
+                      callerIdManualMode ? (
+                        <div>
+                          <div className="input-group">
+                            <span
+                              className="input-group-text bg-light fw-semibold text-dark"
+                              style={{ borderRadius: '10px 0 0 10px', fontSize: '0.9rem' }}
+                            >
+                              +91
+                            </span>
+                            <input
+                              type="tel"
+                              inputMode="numeric"
+                              maxLength={10}
+                              className="form-control"
+                              placeholder="e.g. 8064341257 (10 digits)"
+                              value={(agentForm.calling_number || '').replace(/^\+91/, '')}
+                              onChange={(e) => {
+                                const digits = e.target.value.replace(/\D/g, '').slice(0, 10);
+                                setAgentForm({
+                                  ...agentForm,
+                                  calling_number: digits ? `+91${digits}` : ''
+                                });
+                              }}
+                              style={{ borderRadius: '0 10px 10px 0', fontSize: '0.9rem' }}
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-link btn-sm p-0 mt-1 text-decoration-none"
+                            style={{ fontSize: '0.75rem', color: '#EE5C06', fontWeight: 600 }}
+                            onClick={() => {
+                              setCallerIdManualMode(false);
+                              setCallerIdSearch('');
+                              setCallerIdDropdownOpen(true);
+                            }}
+                          >
+                            Search saved numbers instead
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="position-relative" ref={callerIdDropdownRef}>
+                          <div
+                            className="form-control d-flex align-items-center justify-content-between"
+                            onClick={() => {
+                              setCallerIdDropdownOpen((prev) => !prev);
+                              setCallerIdSearch('');
+                            }}
+                            style={{
+                              borderRadius: '10px',
+                              fontSize: '0.9rem',
+                              cursor: 'pointer',
+                              minHeight: '38px'
+                            }}
+                          >
+                            {agentForm.calling_number ? (
+                              <div className="d-flex align-items-center gap-2 text-truncate">
+                                <span className="fw-semibold text-dark">{agentForm.calling_number}</span>
+                                {(() => {
+                                  const matched = callingNumbers.find(
+                                    (item) => item.number === agentForm.calling_number
+                                  );
+                                  return (
+                                    <span
+                                      className="badge"
+                                      style={{
+                                        backgroundColor: matched ? '#FFF3E8' : '#F1F5F9',
+                                        color: matched ? '#EE5C06' : '#475569',
+                                        fontWeight: 600,
+                                        fontSize: '0.72rem'
+                                      }}
+                                    >
+                                      {matched?.label || 'Custom'}
+                                    </span>
+                                  );
+                                })()}
+                              </div>
+                            ) : (
+                              <span className="text-muted">Click to search saved numbers...</span>
+                            )}
+                            <div className="d-flex align-items-center gap-2 ms-2">
+                              {agentForm.calling_number && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm p-0 border-0 text-muted"
+                                  title="Clear selected number"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setAgentForm({ ...agentForm, calling_number: '' });
+                                    setCallerIdSearch('');
+                                    setCallerIdDropdownOpen(true);
+                                  }}
+                                  style={{ lineHeight: 1, fontSize: '1.1rem', fontWeight: 700 }}
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {callerIdDropdownOpen && (
+                            <div
+                              className="dropdown-menu show w-100 p-2 border bg-white"
+                              style={{
+                                position: 'absolute',
+                                top: '100%',
+                                left: 0,
+                                borderRadius: '10px',
+                                marginTop: '6px',
+                                zIndex: 1050,
+                                boxShadow: '0 8px 24px rgba(15, 23, 42, 0.1)'
+                              }}
+                            >
+                              <input
+                                type="text"
+                                autoFocus
+                                className="form-control form-control-sm"
+                                placeholder="Search by number or label..."
+                                value={callerIdSearch}
+                                onChange={(e) => setCallerIdSearch(e.target.value)}
+                                onClick={(e) => e.stopPropagation()}
+                                style={{ borderRadius: '8px', fontSize: '0.85rem' }}
+                              />
+
+                              {(() => {
+                                const q = callerIdSearch.trim().toLowerCase();
+                                const hasShortLabelMatch =
+                                  q.length >= 2 &&
+                                  callingNumbers.some(
+                                    (item) =>
+                                      (item.label || '').trim().length > 0 &&
+                                      (item.label || '').trim().length <= 2 &&
+                                      (item.label || '').trim().toLowerCase().includes(q)
+                                  );
+
+                                if (q.length < 3 && !hasShortLabelMatch) {
+                                  return (
+                                    <div className="text-muted px-2 py-2 text-center" style={{ fontSize: '0.75rem' }}>
+                                      Enter 3+ characters to view matching numbers
+                                    </div>
+                                  );
+                                }
+
+                                const matches = callingNumbers.filter((item) => {
+                                  const num = (item.number || '').toLowerCase();
+                                  const lbl = (item.label || '').toLowerCase();
+                                  return num.includes(q) || lbl.includes(q);
+                                });
+
+                                if (matches.length === 0) {
+                                  return (
+                                    <div className="text-muted px-2 py-2 text-center" style={{ fontSize: '0.75rem' }}>
+                                      No matching saved numbers found.
+                                    </div>
+                                  );
+                                }
+
+                                return (
+                                  <div className="mt-1" style={{ maxHeight: '160px', overflowY: 'auto' }}>
+                                    {matches.map((item) => (
+                                      <button
+                                        key={item.number}
+                                        type="button"
+                                        className="dropdown-item d-flex align-items-center justify-content-between rounded-2 py-1 px-2"
+                                        onClick={() => {
+                                          setAgentForm({ ...agentForm, calling_number: item.number });
+                                          setCallerIdDropdownOpen(false);
+                                          setCallerIdSearch('');
+                                        }}
+                                        style={{ fontSize: '0.84rem' }}
+                                      >
+                                        <span className="fw-semibold text-dark">{item.number}</span>
+                                        {item.label && (
+                                          <span className="text-muted small ms-2 text-truncate">{item.label}</span>
+                                        )}
+                                      </button>
+                                    ))}
+                                  </div>
+                                );
+                              })()}
+
+                              <div className="border-top mt-1 pt-1 text-center">
+                                <button
+                                  type="button"
+                                  className="btn btn-link btn-sm p-0 text-decoration-none"
+                                  style={{ fontSize: '0.76rem', color: '#EE5C06', fontWeight: 600 }}
+                                  onClick={() => {
+                                    setCallerIdManualMode(true);
+                                    setCallerIdDropdownOpen(false);
+                                  }}
+                                >
+                                  + Enter number manually
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )
                     )}
                     <div className="form-text text-muted" style={{ fontSize: '0.75rem' }}>
                       {agentForm.calling_number_type === 'dedicated'
