@@ -506,6 +506,9 @@ const getAgentById = async (req, res) => {
         if (remote.tts_pace !== undefined && remote.tts_pace !== null) {
           syncData.tts_pace = Number(remote.tts_pace);
         }
+        if (remote.max_call_duration !== undefined && remote.max_call_duration !== null) {
+          syncData.max_call_duration = Number(remote.max_call_duration);
+        }
         if (Array.isArray(remote.deliverables)) {
           syncData.deliverables = remote.deliverables;
         }
@@ -687,6 +690,7 @@ const createAgent = async (req, res) => {
       calling_number_type,
       calling_number,
       tts_pace,
+      max_call_duration,
       deliverables,
       oem,
       use_case
@@ -803,6 +807,7 @@ const createAgent = async (req, res) => {
           voice: voice || 'meera',
           calling_method: calling_method || 'traditional',
           tts_pace: tts_pace !== undefined ? Number(tts_pace) : 1.05,
+          max_call_duration: max_call_duration !== undefined ? Number(max_call_duration) : 5,
           deliverables: formatDeliverablesForProvider(finalDeliverables),
           ...(providerKbPayload !== undefined ? { knowledge_bases: providerKbPayload } : {}),
           status: 'active',
@@ -821,6 +826,7 @@ const createAgent = async (req, res) => {
           additional_languages: parsedAdditionalLangs,
           ...(calling_method ? { calling_method } : {}),
           ...(tts_pace !== undefined ? { tts_pace: Number(tts_pace) } : {}),
+          ...(max_call_duration !== undefined ? { max_call_duration: Number(max_call_duration) } : {}),
           deliverables: formatDeliverablesForProvider(finalDeliverables),
           ...(providerKbPayload !== undefined ? { knowledge_bases: providerKbPayload } : {}),
           status: 'active',
@@ -854,6 +860,7 @@ const createAgent = async (req, res) => {
             calling_number_type: calling_number_type !== undefined ? (calling_number_type === 'dedicated' ? 'dedicated' : 'general') : existing.calling_number_type,
             calling_number: calling_number_type === 'dedicated' && calling_number ? String(calling_number).trim() : (calling_number_type === 'general' ? null : existing.calling_number),
             tts_pace: tts_pace !== undefined ? Number(tts_pace) : existing.tts_pace,
+            max_call_duration: max_call_duration !== undefined ? Number(max_call_duration) : existing.max_call_duration,
             deliverables: finalDeliverables,
             oem: oem !== undefined ? (oem ? oem.trim() : null) : undefined,
             use_case: use_case !== undefined ? (use_case ? use_case.trim() : null) : undefined,
@@ -891,6 +898,7 @@ const createAgent = async (req, res) => {
         calling_number_type: calling_number_type === 'dedicated' ? 'dedicated' : 'general',
         calling_number: calling_number_type === 'dedicated' && calling_number ? String(calling_number).trim() : null,
         tts_pace: tts_pace !== undefined ? Number(tts_pace) : 1.05,
+        max_call_duration: max_call_duration !== undefined ? Number(max_call_duration) : 5,
         deliverables: finalDeliverables,
         oem: oem ? oem.trim() : null,
         use_case: use_case ? use_case.trim() : null
@@ -932,6 +940,7 @@ const updateAgent = async (req, res) => {
       calling_number_type,
       calling_number,
       tts_pace,
+      max_call_duration,
       deliverables,
       oem,
       use_case
@@ -1069,6 +1078,7 @@ const updateAgent = async (req, res) => {
         ? (calling_number_type === 'dedicated' && calling_number ? String(calling_number).trim() : null)
         : (calling_number !== undefined ? (calling_number ? String(calling_number).trim() : null) : undefined),
       tts_pace: tts_pace !== undefined ? Number(tts_pace) : undefined,
+      max_call_duration: max_call_duration !== undefined ? Number(max_call_duration) : undefined,
       deliverables: finalDeliverables,
       oem: oem !== undefined ? (oem ? oem.trim() : null) : undefined,
       use_case: use_case !== undefined ? (use_case ? use_case.trim() : null) : undefined
@@ -1122,6 +1132,9 @@ const updateAgent = async (req, res) => {
       if (updated.calling_method) vistaraUpdateFields.calling_method = updated.calling_method;
       if (updated.tts_pace !== null && updated.tts_pace !== undefined) {
         vistaraUpdateFields.tts_pace = Number(updated.tts_pace);
+      }
+      if (updated.max_call_duration !== null && updated.max_call_duration !== undefined) {
+        vistaraUpdateFields.max_call_duration = Number(updated.max_call_duration);
       }
       vistaraUpdateFields.deliverables = formatDeliverablesForProvider(updated.deliverables);
       if (providerKbPayload !== undefined) {

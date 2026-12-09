@@ -136,6 +136,7 @@ export default function AgentFormPage() {
     calling_number_type: 'general',
     calling_number: '',
     tts_pace: 1.05,
+    max_call_duration: 5,
     deliverables: [],
     knowledge_bases: [],
     webhook_url: '',
@@ -308,6 +309,7 @@ export default function AgentFormPage() {
             calling_number_type: agent.calling_number_type || 'general',
             calling_number: agent.calling_number || '',
             tts_pace: agent.tts_pace !== undefined && agent.tts_pace !== null ? Number(agent.tts_pace) : 1.05,
+            max_call_duration: agent.max_call_duration !== undefined && agent.max_call_duration !== null ? Number(agent.max_call_duration) : 5,
             deliverables: parsedDeliverables,
             knowledge_bases: Array.isArray(agent.knowledge_bases) ? agent.knowledge_bases : [],
             webhook_url: agent.webhook_url || '',
@@ -381,6 +383,7 @@ export default function AgentFormPage() {
         calling_number_type: agent.calling_number_type || 'general',
         calling_number: agent.calling_number || '',
         tts_pace: agent.tts_pace !== undefined && agent.tts_pace !== null ? Number(agent.tts_pace) : 1.05,
+        max_call_duration: agent.max_call_duration !== undefined && agent.max_call_duration !== null ? Number(agent.max_call_duration) : 5,
         deliverables: parsedDeliverables,
         knowledge_bases: Array.isArray(agent.knowledge_bases) ? [...agent.knowledge_bases] : [],
         oem: agent.oem || '',
@@ -1607,6 +1610,33 @@ export default function AgentFormPage() {
                         />
                         <span style={{ fontWeight: 700, fontSize: '0.85rem' }}>x</span>
                       </div>
+                    </div>
+                  </div>
+
+                  {/* Max Call Duration */}
+                  <div className="col-md-6">
+                    <label className="form-label small text-dark mb-2 d-flex align-items-center gap-2" style={{ fontWeight: 700 }}>
+                      <span>Max Call Duration</span>
+                    </label>
+                    <select
+                      className="form-select"
+                      value={agentForm.max_call_duration ?? 5}
+                      onChange={(e) => setAgentForm({ ...agentForm, max_call_duration: Number(e.target.value) })}
+                      style={{
+                        height: '44px',
+                        borderRadius: '10px',
+                        borderColor: '#dee2e6'
+                      }}
+                    >
+                      <option value={1}>1 minute</option>
+                      <option value={2}>2 minutes</option>
+                      <option value={3}>3 minutes</option>
+                      <option value={5}>5 minutes (Default)</option>
+                      <option value={7}>7 minutes</option>
+                      <option value={10}>10 minutes</option>
+                    </select>
+                    <div className="text-secondary mt-1" style={{ fontSize: '0.75rem' }}>
+                      Calls automatically wrap up after this limit (1–10 min)
                     </div>
                   </div>
 

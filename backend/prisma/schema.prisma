@@ -115,6 +115,7 @@ model CallAgent {
   calling_number_type String?      @default("general")
   calling_number     String?
   tts_pace           Float?        @default(1.05)
+  max_call_duration  Int?          @default(5)
   deliverables       Json?         @default("[]")
   oem                String?
   use_case           String?
