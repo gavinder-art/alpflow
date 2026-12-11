@@ -31,11 +31,23 @@ async function loadSettingsMap() {
   const rows = await prisma.systemSetting.findMany();
   const map = {
     default_calling_number: '',
-    calling_numbers: []
+    calling_numbers: [],
+    ai_agent_enabled: true,
+    ai_agent_daily_builds: 5,
+    ai_agent_daily_edit_sessions: 10,
+    ai_agent_session_idle_minutes: 30
   };
   for (const row of rows) {
     if (row.key === 'calling_numbers') {
       map.calling_numbers = parseCallingNumbers(row.value);
+    } else if (row.key === 'ai_agent_enabled') {
+      map.ai_agent_enabled = row.value !== 'false';
+    } else if (row.key === 'ai_agent_daily_builds') {
+      map.ai_agent_daily_builds = Number.isFinite(Number(row.value)) ? Math.max(0, Math.trunc(Number(row.value))) : 5;
+    } else if (row.key === 'ai_agent_daily_edit_sessions') {
+      map.ai_agent_daily_edit_sessions = Number.isFinite(Number(row.value)) ? Math.max(0, Math.trunc(Number(row.value))) : 10;
+    } else if (row.key === 'ai_agent_session_idle_minutes') {
+      map.ai_agent_session_idle_minutes = Number.isFinite(Number(row.value)) ? Math.max(5, Math.trunc(Number(row.value))) : 30;
     } else {
       map[row.key] = row.value || '';
     }
@@ -129,6 +141,34 @@ const updateSettings = async (req, res) => {
         update: { value: JSON.stringify(sanitized) },
         create: { key: 'calling_numbers', value: JSON.stringify(sanitized) }
       });
+    }
+
+    if (Object.prototype.hasOwnProperty.call(updates, 'ai_agent_enabled')) {
+      const enabledStr = updates.ai_agent_enabled === false || updates.ai_agent_enabled === 'false' ? 'false' : 'true';
+      await prisma.systemSetting.upsert({
+        where: { key: 'ai_agent_enabled' },
+        update: { value: enabledStr },
+        create: { key: 'ai_agent_enabled', value: enabledStr }
+      });
+    }
+
+    const intSettingRules = [
+      { key: 'ai_agent_daily_builds', min: 0, max: 100, label: 'Daily AI builds limit' },
+      { key: 'ai_agent_daily_edit_sessions', min: 0, max: 100, label: 'Daily AI edit sessions limit' },
+      { key: 'ai_agent_session_idle_minutes', min: 5, max: 240, label: 'Session idle timeout (minutes)' }
+    ];
+    for (const rule of intSettingRules) {
+      if (Object.prototype.hasOwnProperty.call(updates, rule.key)) {
+        const val = Math.trunc(Number(updates[rule.key]));
+        if (!Number.isFinite(val) || val < rule.min || val > rule.max) {
+          return Responder.badRequest(res, `${rule.label} must be between ${rule.min} and ${rule.max}.`);
+        }
+        await prisma.systemSetting.upsert({
+          where: { key: rule.key },
+          update: { value: String(val) },
+          create: { key: rule.key, value: String(val) }
+        });
+      }
     }
 
     const settings = await loadSettingsMap();

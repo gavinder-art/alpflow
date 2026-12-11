@@ -18,6 +18,9 @@ if (process.env.START_WORKERS !== 'false') {
   console.log('[Server] Running server without in-process queue workers (START_WORKERS=false).');
 }
 
+const { startAiJobMaintenance } = require('./services/ai-agent/jobs.service');
+startAiJobMaintenance();
+
 
 const app = express();
 

@@ -5,6 +5,16 @@ const vistaraService = aiService;
 const { callQueue } = require('../queues/_queue');
 const crypto = require('crypto');
 const { isWithinCallingWindow } = require('../utils/callingWindow');
+const {
+  ensureSystemDeliverables,
+  filterOutSystemDeliverables,
+  formatDeliverablesForProvider,
+  formatAgentKnowledgeBases,
+  stripKnowledgeBasesRelation,
+  syncAgentKnowledgeBasesLocal,
+  toProviderKnowledgePayload,
+  agentContentRevision
+} = require('../services/ai-agent/agent-helpers');
 
 function buildTestCallPayload(agent, mobileNumber, customerName, workflowId, body = {}) {
   const cleaned = String(mobileNumber).replace(/[\s-()]/g, '');
@@ -83,117 +93,7 @@ const validateCallAgentInput = (agent_name) => {
   return null;
 };
 
-// System-enforced deliverables automatically attached to every voice agent behind the scenes
-const SYSTEM_DELIVERABLES = [
-  {
-    id: 99990001,
-    type: 'short',
-    isGoal: false,
-    options: '',
-    question: 'Callback Date Time',
-    goalValue: '',
-    description: 'YYYY-MM-DDTHH:mm:ss+05:30',
-    is_system: true
-  }
-];
-
-function ensureSystemDeliverables(deliverables) {
-  let list = [];
-  if (Array.isArray(deliverables)) {
-    list = deliverables.map(d => ({ ...d }));
-  } else if (typeof deliverables === 'string') {
-    try {
-      const parsed = JSON.parse(deliverables);
-      if (Array.isArray(parsed)) list = parsed.map(d => ({ ...d }));
-    } catch (_) {}
-  }
-
-  SYSTEM_DELIVERABLES.forEach(sysDeliv => {
-    const sysQuestion = String(sysDeliv.question).trim().toLowerCase();
-    const existingIndex = list.findIndex(d => {
-      const q = String(d.question || d.key || '').trim().toLowerCase();
-      return q === sysQuestion || q === 'callback_date_time';
-    });
-
-    if (existingIndex >= 0) {
-      list[existingIndex] = {
-        ...list[existingIndex],
-        type: 'short',
-        question: 'Callback Date Time',
-        description: sysDeliv.description,
-        is_system: true
-      };
-    } else {
-      list.push({ ...sysDeliv });
-    }
-  });
-
-  return list;
-}
-
-function filterOutSystemDeliverables(deliverables) {
-  if (!deliverables) return [];
-  let list = deliverables;
-  if (typeof deliverables === 'string') {
-    try {
-      list = JSON.parse(deliverables);
-    } catch (_) {
-      return deliverables;
-    }
-  }
-  if (!Array.isArray(list)) return list;
-  return list.filter(d => {
-    if (d && d.is_system === true) return false;
-    const q = String(d?.question || d?.key || '').trim().toLowerCase();
-    return q !== 'callback date time' && q !== 'callback_date_time';
-  });
-}
-
-function formatDeliverablesForProvider(deliverables) {
-  const list = ensureSystemDeliverables(deliverables);
-  return list.map(d => ({
-    id: d.id || Date.now(),
-    type: d.type || 'short',
-    isGoal: Boolean(d.isGoal),
-    options: d.options || '',
-    question: d.question || '',
-    goalValue: d.goalValue || '',
-    description: d.description || ''
-  }));
-}
-
 const KB_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function formatAgentKnowledgeBases(agent) {
-  if (!agent || !Array.isArray(agent.knowledgeBases)) return [];
-  return agent.knowledgeBases.map(link => ({
-    agent_id: link.agent_id,
-    knowledge_base_id: link.knowledge_base_id,
-    enabled: link.enabled,
-    priority: link.priority,
-    usage_hint: link.usage_hint || '',
-    name: link.knowledgeBase?.name || '',
-    description: link.knowledgeBase?.description || null,
-    source_type: link.knowledgeBase?.source_type || 'text',
-    source_url: link.knowledgeBase?.source_url || null,
-    file_name: link.knowledgeBase?.file_name || null,
-    status: link.knowledgeBase?.status || 'ready',
-    error_message: link.knowledgeBase?.error_message || null,
-    chunk_count: link.knowledgeBase?.chunk_count || 0,
-    char_count: link.knowledgeBase?.char_count || 0,
-    auto_refresh_hours: link.knowledgeBase?.auto_refresh_hours || null,
-    last_synced_at: link.knowledgeBase?.last_synced_at || null
-  }));
-}
-
-function stripKnowledgeBasesRelation(agent) {
-  if (!agent) return agent;
-  const { knowledgeBases, ...rest } = agent;
-  return {
-    ...rest,
-    knowledge_bases: formatAgentKnowledgeBases(agent)
-  };
-}
 
 async function parseAndValidateKnowledgeBases(rawInput, req, targetOrgId = null) {
   if (rawInput === undefined) return { provided: false, items: undefined };
@@ -252,40 +152,6 @@ async function parseAndValidateKnowledgeBases(rawInput, req, targetOrgId = null)
   }
 
   return { provided: true, items: normalized };
-}
-
-async function syncAgentKnowledgeBasesLocal(agentId, items) {
-  if (!agentId || !Array.isArray(items)) return [];
-  await prisma.$transaction([
-    prisma.agentKnowledgeBase.deleteMany({ where: { agent_id: agentId } }),
-    ...items.map(item =>
-      prisma.agentKnowledgeBase.create({
-        data: {
-          agent_id: agentId,
-          knowledge_base_id: item.knowledge_base_id,
-          enabled: item.enabled,
-          priority: item.priority,
-          usage_hint: item.usage_hint
-        }
-      })
-    )
-  ]);
-  const updatedLinks = await prisma.agentKnowledgeBase.findMany({
-    where: { agent_id: agentId },
-    include: { knowledgeBase: true },
-    orderBy: [{ priority: 'desc' }, { created_at: 'asc' }]
-  });
-  return formatAgentKnowledgeBases({ knowledgeBases: updatedLinks });
-}
-
-function toProviderKnowledgePayload(items) {
-  if (!Array.isArray(items)) return undefined;
-  return items.map(item => ({
-    knowledge_base_id: item.knowledge_base_id,
-    enabled: Boolean(item.enabled),
-    priority: Number.isFinite(Number(item.priority)) ? Number(item.priority) : 0,
-    ...(item.usage_hint ? { usage_hint: item.usage_hint } : {})
-  }));
 }
 
 // GET /api/agent - List all active call agents (supports optional pagination and server-side filtering)
@@ -577,11 +443,13 @@ const getAgentById = async (req, res) => {
       } catch (_) {}
     }
 
-    return Responder.success(res, {
+    const payload = {
       ...formatted,
       deliverables: filterOutSystemDeliverables(syncedAgent.deliverables),
       webhook_url: vistaraService.getWebhookUrl()
-    });
+    };
+    payload.content_rev = agentContentRevision(payload);
+    return Responder.success(res, payload);
   } catch (error) {
     console.error('Error fetching call agent by ID:', error.message);
     return Responder.error(res, 'Failed to retrieve call agent.');
@@ -771,7 +639,13 @@ const createAgent = async (req, res) => {
       existingWhere.org_id = req.user.org_id;
     }
     const existing = await prisma.callAgent.findFirst({
-      where: existingWhere
+      where: existingWhere,
+      include: {
+        knowledgeBases: {
+          include: { knowledgeBase: true },
+          orderBy: [{ priority: 'desc' }, { created_at: 'asc' }]
+        }
+      }
     });
 
     let targetOrgId = (req.user.role === 'SUPERADMIN' && req.body.org_id) ? req.body.org_id : req.user.org_id;
@@ -1016,7 +890,13 @@ const updateAgent = async (req, res) => {
       existingWhere.org_id = req.user.org_id;
     }
     const existing = await prisma.callAgent.findFirst({
-      where: existingWhere
+      where: existingWhere,
+      include: {
+        knowledgeBases: {
+          include: { knowledgeBase: true },
+          orderBy: [{ priority: 'desc' }, { created_at: 'asc' }]
+        }
+      }
     });
 
     if (!existing || existing.is_deleted) {
@@ -1110,6 +990,44 @@ const updateAgent = async (req, res) => {
       ? await syncAgentKnowledgeBasesLocal(id, kbValidation.items)
       : formatAgentKnowledgeBases(updated);
 
+    // Record manual version snapshot if content fields changed
+    try {
+      const trackedFields = [
+        'agent_name', 'system_instruction', 'first_message', 'language',
+        'additional_languages', 'voice', 'tts_pace', 'max_call_duration',
+        'goal_key', 'goal_value'
+      ];
+      const snapshot = {};
+      for (const k of trackedFields) {
+        if (JSON.stringify(existing[k]) !== JSON.stringify(updated[k])) {
+          snapshot[k] = existing[k] ?? null;
+        }
+      }
+      if (JSON.stringify(filterOutSystemDeliverables(existing.deliverables)) !== JSON.stringify(filterOutSystemDeliverables(updated.deliverables))) {
+        snapshot.deliverables = filterOutSystemDeliverables(existing.deliverables);
+      }
+      if (kbValidation.provided) {
+        const beforeLinks = toProviderKnowledgePayload(formatAgentKnowledgeBases(existing)) || [];
+        const afterLinks = toProviderKnowledgePayload(attachedKbs) || [];
+        if (JSON.stringify(beforeLinks) !== JSON.stringify(afterLinks)) {
+          snapshot.knowledge_bases = beforeLinks;
+        }
+      }
+      if (Object.keys(snapshot).length > 0) {
+        await prisma.agentPromptVersion.create({
+          data: {
+            agent_id: id,
+            user_id: req.user.id,
+            source: 'manual',
+            summary: 'Updated manually in agent editor',
+            snapshot
+          }
+        });
+      }
+    } catch (verErr) {
+      console.warn('[Agent Controller] Manual version snapshot failed:', verErr.message);
+    }
+
     // Bidirectional sync: update the agent on Vistara AI provider
     try {
       console.log(`[Agent Controller] Syncing update to Vistara AI provider for agent ${id}...`);
@@ -1148,11 +1066,13 @@ const updateAgent = async (req, res) => {
     }
 
     const { knowledgeBases, ...updatedClean } = updated;
-    return Responder.success(res, {
+    const responsePayload = {
       ...updatedClean,
       deliverables: filterOutSystemDeliverables(updated.deliverables),
       knowledge_bases: attachedKbs
-    });
+    };
+    responsePayload.content_rev = agentContentRevision(responsePayload);
+    return Responder.success(res, responsePayload);
   } catch (error) {
     console.error('Error updating call agent:', error.message);
     return Responder.error(res, 'Failed to update call agent details.');

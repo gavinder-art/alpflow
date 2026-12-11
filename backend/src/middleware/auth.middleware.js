@@ -90,9 +90,18 @@ const adminMiddleware = (req, res, next) => {
   next();
 };
 
+// Middleware to protect SuperAdmin-only routes
+const superAdminMiddleware = (req, res, next) => {
+  if (!req.user || req.user.role !== 'SUPERADMIN') {
+    return res.status(403).json({ message: 'Forbidden: SuperAdmin privileges required' });
+  }
+  next();
+};
+
 module.exports = {
   authMiddleware,
   csrfMiddleware,
   adminMiddleware,
+  superAdminMiddleware,
   parseCookies
 };

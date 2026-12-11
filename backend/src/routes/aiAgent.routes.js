@@ -1,0 +1,16 @@
+const router = require('express').Router();
+const aiAgentController = require('../controllers/aiAgent.controller');
+const { superAdminMiddleware } = require('../middleware/auth.middleware');
+
+router.use(superAdminMiddleware);
+
+router.get('/config', aiAgentController.getConfig);
+router.post('/follow-ups', aiAgentController.postFollowUps);
+router.post('/builds', aiAgentController.postBuild);
+router.get('/builds/active', aiAgentController.getActiveBuildJob);
+router.get('/builds/:jobId', aiAgentController.getBuildJob);
+router.post('/builds/:jobId/answers', aiAgentController.postBuildAnswers);
+router.post('/sessions/:sessionId/end', aiAgentController.postEndSession);
+router.get('/admin/sessions', aiAgentController.getAdminSessions);
+
+module.exports = router;

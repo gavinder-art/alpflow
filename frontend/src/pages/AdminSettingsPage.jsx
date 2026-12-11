@@ -12,6 +12,14 @@ function AdminSettingsPage() {
   const [defaultCallingNumber, setDefaultCallingNumber] = useState('');
   const [callingNumbers, setCallingNumbers] = useState([]);
 
+  // AI Agent Builder & Helper settings + session report
+  const [aiEnabled, setAiEnabled] = useState(true);
+  const [aiDailyBuilds, setAiDailyBuilds] = useState(5);
+  const [aiDailyEdits, setAiDailyEdits] = useState(10);
+  const [aiIdleMinutes, setAiIdleMinutes] = useState(30);
+  const [savingAi, setSavingAi] = useState(false);
+  const [aiSessionReport, setAiSessionReport] = useState(null);
+
   // Add Number Modal state
   const [showAddModal, setShowAddModal] = useState(false);
   const [newNumber, setNewNumber] = useState('');
@@ -29,6 +37,14 @@ function AdminSettingsPage() {
         const data = res.data?.data || res.data || {};
         setDefaultCallingNumber(data.default_calling_number || '');
         setCallingNumbers(Array.isArray(data.calling_numbers) ? data.calling_numbers : []);
+        setAiEnabled(data.ai_agent_enabled !== false);
+        setAiDailyBuilds(data.ai_agent_daily_builds ?? 5);
+        setAiDailyEdits(data.ai_agent_daily_edit_sessions ?? 10);
+        setAiIdleMinutes(data.ai_agent_session_idle_minutes ?? 30);
+
+        axios.get('/api/ai-agent/admin/sessions?days=7')
+          .then(r => setAiSessionReport(r.data))
+          .catch(() => {});
       } catch (err) {
         setError(err.response?.data?.message || 'Failed to load admin settings.');
       } finally {
@@ -117,6 +133,36 @@ function AdminSettingsPage() {
       setConfirmAction(null);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSaveAiSettings = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccess('');
+    setSavingAi(true);
+    try {
+      const csrfToken = document.cookie.match(/__Secure-csrf=([^;]+)/)?.[1] || '';
+      const res = await axios.put(
+        '/api/admin/settings',
+        {
+          ai_agent_enabled: aiEnabled,
+          ai_agent_daily_builds: Number(aiDailyBuilds),
+          ai_agent_daily_edit_sessions: Number(aiDailyEdits),
+          ai_agent_session_idle_minutes: Number(aiIdleMinutes)
+        },
+        { headers: { 'X-CSRF-Token': csrfToken } }
+      );
+      const data = res.data?.data || res.data || {};
+      setAiEnabled(data.ai_agent_enabled !== false);
+      setAiDailyBuilds(data.ai_agent_daily_builds ?? 5);
+      setAiDailyEdits(data.ai_agent_daily_edit_sessions ?? 10);
+      setAiIdleMinutes(data.ai_agent_session_idle_minutes ?? 30);
+      setSuccess('AI Agent Builder & Helper settings saved.');
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to update AI settings.');
+    } finally {
+      setSavingAi(false);
     }
   };
 
@@ -295,6 +341,116 @@ function AdminSettingsPage() {
                   )}
                 </tbody>
               </table>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* AI Agent Builder & Helper Configuration */}
+      <div className="card border-0 shadow-sm overflow-hidden mt-4" style={{ borderRadius: '14px' }}>
+        <div className="card-header bg-white border-bottom px-4 py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div>
+            <span className="text-dark d-block" style={{ fontWeight: 700, fontSize: '0.95rem' }}>
+              AI Agent Builder &amp; Edit Helper
+            </span>
+            <span className="text-muted small">Configure availability, daily limits, and monitor AI token costs (Last 7 days).</span>
+          </div>
+          <span className={`badge ${aiEnabled ? 'bg-success-subtle text-success' : 'bg-secondary-subtle text-secondary'}`} style={{ borderRadius: '999px', fontSize: '0.75rem' }}>
+            {aiEnabled ? 'Enabled' : 'Disabled'}
+          </span>
+        </div>
+        <div className="card-body p-4">
+          <form onSubmit={handleSaveAiSettings} className="row g-3 align-items-end">
+            <div className="col-md-3">
+              <div className="form-check form-switch mb-2">
+                <input
+                  className="form-check-input"
+                  type="checkbox"
+                  id="aiEnabledSwitch"
+                  checked={aiEnabled}
+                  onChange={e => setAiEnabled(e.target.checked)}
+                />
+                <label className="form-check-label small fw-bold text-dark" htmlFor="aiEnabledSwitch">
+                  Enable AI Builder &amp; Helper
+                </label>
+              </div>
+            </div>
+            <div className="col-md-3">
+              <label className="form-label small fw-bold text-dark">Daily Builds Limit</label>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                className="form-control form-control-sm"
+                style={{ borderRadius: '8px' }}
+                value={aiDailyBuilds}
+                onChange={e => setAiDailyBuilds(e.target.value)}
+              />
+            </div>
+            <div className="col-md-3">
+              <label className="form-label small fw-bold text-dark">Daily Edit Sessions</label>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                className="form-control form-control-sm"
+                style={{ borderRadius: '8px' }}
+                value={aiDailyEdits}
+                onChange={e => setAiDailyEdits(e.target.value)}
+              />
+            </div>
+            <div className="col-md-3">
+              <label className="form-label small fw-bold text-dark">Idle Timeout (mins)</label>
+              <input
+                type="number"
+                min={5}
+                max={240}
+                className="form-control form-control-sm"
+                style={{ borderRadius: '8px' }}
+                value={aiIdleMinutes}
+                onChange={e => setAiIdleMinutes(e.target.value)}
+              />
+            </div>
+            <div className="col-12 d-flex justify-content-end">
+              <button
+                type="submit"
+                className="btn btn-sm text-white px-4"
+                disabled={savingAi}
+                style={{ backgroundColor: '#EE5C06', borderColor: '#EE5C06', borderRadius: '8px', fontWeight: 600 }}
+              >
+                {savingAi ? 'Saving…' : 'Save AI Settings'}
+              </button>
+            </div>
+          </form>
+
+          {aiSessionReport?.totals && (
+            <div className="mt-4 pt-3 border-top">
+              <div className="row g-3">
+                <div className="col-6 col-md-3">
+                  <div className="p-3 rounded-3 bg-light">
+                    <div className="small text-muted">AI Builds (7d)</div>
+                    <div className="h5 fw-bold mb-0">{aiSessionReport.totals.builds}</div>
+                  </div>
+                </div>
+                <div className="col-6 col-md-3">
+                  <div className="p-3 rounded-3 bg-light">
+                    <div className="small text-muted">Helper Sessions (7d)</div>
+                    <div className="h5 fw-bold mb-0">{aiSessionReport.totals.editSessions}</div>
+                  </div>
+                </div>
+                <div className="col-6 col-md-3">
+                  <div className="p-3 rounded-3 bg-light">
+                    <div className="small text-muted">Total AI Requests</div>
+                    <div className="h5 fw-bold mb-0">{aiSessionReport.totals.requests}</div>
+                  </div>
+                </div>
+                <div className="col-6 col-md-3">
+                  <div className="p-3 rounded-3 bg-light">
+                    <div className="small text-muted">Total Cost (INR)</div>
+                    <div className="h5 fw-bold mb-0">&#8377;{Number(aiSessionReport.totals.costInr || 0).toFixed(2)}</div>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
         </div>

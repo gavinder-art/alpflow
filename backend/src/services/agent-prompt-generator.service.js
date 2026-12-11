@@ -1,0 +1,538 @@
+// Builds a voice agent prompt + greeting by running the voice-agent-builder skill
+// (backend/prompts/voice-agent-builder) on the utility LLM, checking it in code, and
+// running a critic pass that fixes problems with exact edits.
+const fs = require('fs');
+const path = require('path');
+const { generateText, generateJson, getBuilderModels, getVerifierModels, createUsageTracker } = require('./ai-agent/llm');
+const {
+  checkPrompt, checkGreeting, checkEngagement, formatIssues, REQUIRED_HEADINGS,
+  PROMPT_HARD_LIMIT, PROMPT_TARGET_CHARS, normalizeSpokenBrand
+} = require('./ai-agent/prompt-validators');
+const { applyEdits } = require('./ai-agent/edit-apply');
+
+const MAX_FIRST_MSG_CHARS = 5000;
+const FIRST_MSG_MARKER = '===FIRST_MESSAGE===';
+const SECTION_BUDGETS = [600, 900, 700, 900, 1100, 2400, 1800, 1800, 600, 600, 300];
+
+const PROMPTS_DIR = path.join(__dirname, '..', '..', 'prompts');
+const BUILDER_DIR = path.join(PROMPTS_DIR, 'voice-agent-builder');
+const BUILDER_FILES = [
+  'SKILL.md',
+  'references/real-call-lessons.md',
+  'references/vistara-platform.md',
+  'references/master-template.md',
+  'references/playbooks.md',
+  'references/conversation-mechanics.md',
+  'references/objection-library.md',
+  'references/spoken-form-rules.md',
+  'references/sales-craft.md',
+  'references/quality-checklist.md'
+];
+
+const readSkill = (dir, files) => files
+  .map(f => `===== FILE: ${f} =====\n${fs.readFileSync(path.join(dir, f), 'utf8')}`)
+  .join('\n\n');
+
+let builderSkillText = null;
+function getBuilderSkillText() {
+  if (!builderSkillText) builderSkillText = readSkill(BUILDER_DIR, BUILDER_FILES);
+  return builderSkillText;
+}
+
+let questionBankText = null;
+function getQuestionBankText() {
+  if (!questionBankText) questionBankText = fs.readFileSync(path.join(BUILDER_DIR, 'references', 'question-bank.md'), 'utf8');
+  return questionBankText;
+}
+
+const BACKEND_MODE = `You are running the voice-agent-builder skill below inside a backend service. There is no user to talk to: the brief in the user message is the complete intake.
+
+- Mode: Create from answers (or Fix an existing prompt, when the brief includes one).
+- Instructions, headings, rules and table labels in English. Only lines the agent speaks are in the call language, in its native script, inside double quotes.
+- Use exactly these section headings, in this order, each as a "## " line: ${REQUIRED_HEADINGS.join(' · ')}. Start with one "# " title line. No other "## " headings.
+- Length: aim for ${PROMPT_TARGET_CHARS.toLocaleString('en-US')} characters or less; a consultative sale may use up to 15,000 when every sentence adds value. Never over ${PROMPT_HARD_LIMIT.toLocaleString('en-US')}. This is a hard review point: tighten wording and cut repetition, never drop a rule or fact to fit.
+- "What You Can and Cannot Do" must match the tools listed in the brief exactly. No other tools exist.
+- Do not restate platform rules: no-repeat, language and script, date math, phone read-back and the closing protocol are enforced by the runtime. "Core Rules" holds only business-specific rules (pace, discovery, facts, offer, escalation). The pace line is business-specific: put it in Core Rules exactly as the brief gives it.
+- For a sales or outreach agent, put the pace line in "Core Rules" and a "Discovery" step in "Call Flow" before any recommendation. For a consultative sale, also put this order in Core Rules or Call Flow: permission → reason and relevant benefits together in ONE explanation turn → one clear interest question naming the product or next step (asked only once) → demo/test-drive bridge that asks whether they would like to try it (not which day) → only discovery questions that change the recommendation or next step → day, then time only if not given → read-back close with the team confirming. The first explanation turn may run to about 80 words; later turns stay short (1–3 sentences) and responsive.
+- No {{tokens}} or {single_brace} tokens anywhere in the prompt. Refer to call-context values by their column labels in words.
+- Any business fact not in the brief is written as [TO FILL — <what's needed>], never invented.
+- Run the quality checklist silently and fix every failure before answering.
+- Output format: the first line is "${FIRST_MSG_MARKER} <greeting>", then a blank line, then the complete Markdown prompt. No code fences, no commentary.`;
+
+const CONSULTATIVE_RE = /consultative\s+(?:sale|sales)|sales style:\s*consultative/i;
+const isIndicLang = (lang) => /hindi|marathi|bengali|gujarati|tamil|telugu|kannada|malayalam|punjabi|odia/i.test(String(lang || ''));
+const list = (v) => (Array.isArray(v) ? v : (typeof v === 'string' && v.trim() ? [v] : [])).map(x => String(x).trim()).filter(Boolean);
+const field = (v, fallback = 'not given') => (typeof v === 'string' && v.trim()) ? v.trim() : fallback;
+
+const SALES_RE = /(sell|sale|sales|pitch|demo|lead|outreach|realtor|real estate|insurance|admission|counsell|upsell|cross.?sell|बेच|सेल|डेमो|लीड|प्रॉपर्टी|इंश्योरेंस|एडमिशन|विक्री|विक्रय)/i;
+const SERVICE_RE = /(service|booking|appointment|reminder|renewal|feedback|support|survey|delivery|सर्विस|बुकिंग|अपॉइंटमेंट|रिमाइंडर|रिन्यूअल|फीडबैक|सपोर्ट|सेवा|भेट|आठवण)/i;
+
+function inferPace(b = {}) {
+  const text = [
+    b.useCase, b.callReason, b.industry,
+    ...(b.successOutcomes || []),
+    ...((b.jobs || []).map(j => j.label || j.name || ''))
+  ].join(' ');
+  if (SALES_RE.test(text)) {
+    return 'consultative sale: 2–5 minutes; open with permission, then give the reason and the relevant benefits together in one natural explanation turn ending with one clear interest question that names the product or next step — ask it only once. If interested, bridge to the demo or test drive by saying why trying it beats hearing about it and ask whether they would like to try it (not which day). Then ask only discovery questions that change the recommendation or next step. Ask for the day only after they agree, then the time only if not given. Later turns: 1–3 sentences (about 15–45 words), answer their question first, never repeat the pitch. The first explanation turn may run to about 80 words.';
+  }
+  if (SERVICE_RE.test(text)) {
+    return 'quick service call: 60–90 seconds; confirm the details, book or remind, and close';
+  }
+  return 'natural: 90 seconds to 3 minutes; follow the customer, do not rush';
+}
+
+const isSalesBrief = (b = {}) => SALES_RE.test([
+  b.useCase, b.callReason, b.industry,
+  ...(b.successOutcomes || []),
+  ...((b.jobs || []).map(j => j.label || j.name || ''))
+].join(' '));
+
+function normalizeBrief(brief = {}) {
+  const pace = brief.pace || '';
+  const salesText = [
+    brief.useCase || brief.use_case,
+    brief.callReason,
+    brief.industry,
+    ...(Array.isArray(brief.successOutcomes) ? brief.successOutcomes : [])
+  ].filter(Boolean).join(' ');
+  const consultative = brief.consultative !== undefined
+    ? Boolean(brief.consultative) || CONSULTATIVE_RE.test(pace)
+    : CONSULTATIVE_RE.test(pace) || (!pace && SALES_RE.test(salesText));
+  return {
+    agentName: brief.agentName || brief.name || '',
+    personaName: brief.personaName || brief.persona_name || '',
+    company: brief.company || brief.businessName || '',
+    businessDescription: brief.businessDescription || '',
+    industry: brief.industry || '',
+    useCase: brief.useCase || brief.use_case || '',
+    jobs: Array.isArray(brief.jobs) ? brief.jobs : [],
+    demoBooking: Boolean(brief.demoBooking),
+    callPurpose: brief.callPurpose || null,
+    callDirection: brief.callDirection || brief.call_direction || 'outbound',
+    callReason: brief.callReason || '',
+    successOutcomes: list(brief.successOutcomes || brief.goal),
+    language: brief.language || 'Hindi',
+    additionalLanguages: list(brief.additionalLanguages),
+    voiceGender: brief.voiceGender || brief.voice_gender || 'female',
+    tone: brief.tone || '',
+    pace,
+    consultative,
+    salesValue: brief.salesValue || '',
+    discoveryFocus: brief.discoveryFocus || '',
+    meetingMode: brief.meetingMode || '',
+    dataColumns: list(brief.dataColumns),
+    dataNotes: brief.dataNotes || '',
+    facts: brief.facts || brief.knowledge || '',
+    offers: brief.offers || '',
+    neverDo: list(brief.neverDo || brief.guardrails),
+    handoff: brief.handoff || '',
+    transfers: Array.isArray(brief.transfers) ? brief.transfers : [],
+    actions: Array.isArray(brief.actions) ? brief.actions : [],
+    knowledgeBases: Array.isArray(brief.knowledgeBases) ? brief.knowledgeBases : [],
+    deliverables: Array.isArray(brief.deliverables) ? brief.deliverables : [],
+    followUps: Array.isArray(brief.followUps) ? brief.followUps : [],
+    notes: brief.notes || '',
+    existingPrompt: brief.existingPrompt || '',
+    existingGreeting: brief.existingGreeting || '',
+    transcripts: brief.transcripts || ''
+  };
+}
+
+function formatBrief(rawBrief, { feedback = '' } = {}) {
+  const b = normalizeBrief(rawBrief);
+  const consultative = b.consultative || CONSULTATIVE_RE.test(b.pace);
+  const englishRule = `The prompt itself is written in English: every instruction, heading, rule and table label. Only the quoted lines the agent speaks are in ${b.language}, in its native script.`;
+  const tools = [
+    '- end_call (always available)',
+    ...(b.knowledgeBases.length ? [`- search_knowledge_base(query): searches attached knowledge base(s) (${b.knowledgeBases.map(k => k.name).join(', ')}) for detailed facts, pricing, FAQs and policies during the call`] : []),
+    ...b.transfers.map(t => `- transfer_call → department "${t.label || t.name}"${t.when ? ` (use when: ${t.when})` : ''}`),
+    ...b.actions.map(a => `- ${a.name}: ${a.description || ''}`)
+  ];
+  const lines = [
+    englishRule,
+    '',
+    'Build the voice agent prompt and greeting from this brief.',
+    '',
+    '## Business',
+    `- Company: ${field(b.company)}`,
+    `- What it does: ${field(b.businessDescription)}`,
+    `- Industry: ${field(b.industry)}`,
+    '',
+    '## The agent',
+    `- Agent record name: ${field(b.agentName)}`,
+    `- Name the agent introduces itself with: ${field(b.personaName, 'not given — pick a simple, common first name that fits the language and voice gender')}`,
+    `- Voice gender: ${field(b.voiceGender, 'female')}`,
+    `- Tone: ${field(b.tone, 'warm and polite')}`,
+    consultative
+      ? (b.callDirection === 'inbound'
+        ? '- Greeting: answer the phone for the business and ask how you can help. Do not ask for permission to talk; the customer called you.'
+        : '- Greeting: soft permission opening only. Name + company + "क्या अभी एक मिनट बात हो सकती है?" Do not mention the product, service, use case, demo or reason in the greeting. The first turn after they agree states the reason and one value point. Keep it under 22 words.')
+      : (b.callDirection === 'inbound'
+        ? ''
+        : '- Greeting: name + company + one specific detail from the call data or call reason (product, vehicle, order, service, date or status) + one easy question. If the detail is empty, use a natural fallback ("your vehicle", "your order", "your service") and never invent a value. Do not open with only "am I speaking with X?" or only "can I have a minute?".'),
+    '- Engine: traditional (Sarvam text model with speech-to-text and text-to-speech; spelling and script rules matter)',
+    `- Main call language (spoken lines): ${b.language}`,
+    `- Other languages it may switch to: ${b.additionalLanguages.length ? b.additionalLanguages.join(', ') : 'none'}`,
+    '',
+    '## The call',
+    b.jobs.length > 1
+      ? `- Jobs this one agent handles (${b.jobs.length}): ${b.jobs.map(j => j.label).join('; ')}`
+      : `- Job: ${field(b.jobs[0]?.label || b.useCase)}`,
+    `- Direction: ${b.callDirection === 'inbound' ? 'INBOUND — customers call the agent. There is no customer sheet: only the caller\'s phone number is known. The greeting answers the phone for the business and asks how it can help.' : 'outbound — the agent calls customers from a campaign sheet.'}`,
+    b.callDirection === 'inbound'
+      ? `- Why customers usually call / what the agent should do for them: ${field(b.callReason)}`
+      : `- Why the agent is calling / what the customer already knows: ${field(b.callReason)}`,
+    b.jobs.length > 1 && b.callDirection === 'inbound'
+      ? '- Several jobs, inbound: find out the caller\'s need from what they say first (ask one open question only if it is not clear), then follow that job\'s sub-flow. Write one "### <job>" block per job under "## Call Flow". No job is a gate before another.'
+      : '',
+    b.callPurpose
+      ? `- Several jobs, outbound: every campaign row has a "${b.callPurpose.column}" value saying which job this call is for (${b.callPurpose.values.map(v => `"${v}"`).join(', ')}). Pick the matching "### <job>" sub-flow under "## Call Flow" from that value. The greeting is shared by every job, so it gives who is calling and the company and ends with an easy question that fits all jobs; the first turn of each sub-flow then states that job's reason. Never speak the raw purpose value.`
+      : '',
+    `- A successful call means: ${b.successOutcomes.length ? b.successOutcomes.join('; ') : 'not given'}`,
+    `- Call pace: ${b.pace || inferPace(b)}`,
+    consultative
+      ? `- Sales style: consultative relationship-first. ${b.callDirection === 'inbound' ? 'After the greeting, answer their need and give the relevant benefits together in one explanation turn.' : 'The greeting only asks for one minute. After they agree, give the reason and the relevant benefits together in ONE natural explanation turn (from the value points and facts below, in ordinary spoken sentences), ending with one clear interest question that names the product, vehicle or next step; do not repeat the permission question.'} Ask that interest question only once. If they are interested, bridge to the demo or test drive by saying why trying it beats hearing about it on a call, and ask whether they would like to try it (only when not already asked above); do NOT ask which day in that bridge turn. Then ask only discovery questions whose answer changes the recommendation or the next step, one at a time, acknowledging each answer briefly. Ask for the day only after they agree, then the time only if not already given. Read back the day, its date and any time, and close warmly saying the team will call to confirm.`
+      : '',
+    b.salesValue ? `- Value to explain (use these, not adjectives): ${b.salesValue}.` : '',
+    b.discoveryFocus ? `- Discovery focus: ${b.discoveryFocus}. Ask only the missing ones whose answer changes the recommendation or the next step, one at a time.` : '',
+    b.meetingMode === 'team_callback'
+      ? '- Meeting close: only after they agree to the demo or visit, ask which day suits them or a time window; say the team will call to fix the meeting. Never say the meeting is booked or confirmed.'
+      : b.meetingMode === 'direct_demo'
+        ? '- Meeting close: only after they agree to the demo or visit, agree the day the customer chooses, read back the day, date and time, and say the team will confirm the slot and send the link. Never say booked or confirmed.'
+        : b.meetingMode === 'details_first'
+          ? '- Meeting close: offer the details first; if they want a meeting, ask which day suits them and say the team will call to fix it.'
+          : '',
+    isSalesBrief(b)
+      ? '- Discovery: include only targeted questions whose answer changes the recommendation or the next step, in the sales job only. There is no minimum count.'
+      : '',
+    '',
+    '## Call data (campaign sheet columns, arrive in [ACTIVE CALL CONTEXT] by these labels)',
+    b.dataColumns.length ? b.dataColumns.map(c => `- ${c}`).join('\n') : '- Only Customer Name and Customer Phone',
+    b.dataNotes ? `- Notes on empty or odd values: ${b.dataNotes}` : '',
+    '',
+    '## Tools the agent really has (nothing else exists)',
+    tools.join('\n'),
+    b.transfers.length === 0 ? '- No transfer is configured: the agent cannot connect the caller to a person.' : '',
+    '',
+    '## Post-call records (extract from the conversation or existing call data; only ask the owner-required missing details in the flow)',
+    b.deliverables.length ? b.deliverables.map(d => `- ${d.question}${d.options ? ` (${d.options})` : ''}`).join('\n') : '- none',
+    '',
+    '## Facts the agent may state (only these)',
+    field(b.facts, b.knowledgeBases.length ? 'none inline — rely on search_knowledge_base for detailed facts below' : 'none given'),
+    ...(b.knowledgeBases.length ? [
+      '',
+      '## Attached Knowledge Bases (searched on demand via search_knowledge_base — do NOT emit [TO FILL] for topics covered here)',
+      ...b.knowledgeBases.map(kb => {
+        const hint = kb.usage_hint ? ` — ${kb.usage_hint}` : '';
+        const topics = Array.isArray(kb.section_titles) && kb.section_titles.length
+          ? ` | Covered sections: ${kb.section_titles.slice(0, 12).join(', ')}`
+          : '';
+        return `- ${kb.name} [${kb.source_type}, ${kb.chunk_count || 0} chunks]${hint}${topics}`;
+      })
+    ] : []),
+    '',
+    '## Current offers (with end dates)',
+    field(b.offers, 'none'),
+    '',
+    '## Must never say or do',
+    b.neverDo.length ? b.neverDo.map(x => `- ${x}`).join('\n') : '- nothing extra given',
+    '',
+    '## Hand-off to a human',
+    field(b.handoff, 'not given')
+  ];
+  if (b.followUps.length) {
+    lines.push('', '## Answers to follow-up questions');
+    b.followUps.forEach(f => lines.push(`- ${f.label || f.question || f.id}: ${Array.isArray(f.answer) ? f.answer.join(', ') : field(String(f.answer ?? ''), 'not answered')}`));
+  }
+
+  const rules = [
+    `- The greeting must name the business ("${field(b.company, 'the company')}") in the call language's script, and the prompt's "what the greeting already said" must match the greeting exactly.`,
+    '- Preserve every supplied time, amount, date, range, unit and address exactly in Facts You Can Use. Use words in spoken lines (9:30 is half past nine, not nine). Keep the offer deadline year and the distinction between "before" and "through".',
+    '- For relative offsets, compute today+N once in IST and keep that weekday/date consistent for the whole call. Never close by noting a specific time the caller did not validly give inside the stated hours.',
+    '- If the facts give opening days or hours, any booking or visit step must refuse closed days and out-of-hours times only when the caller\'s answer breaks it.',
+    '- When a day is part of success, the closing repeats the day the caller chose and its date, and the time, in words. Ask with an open question ("which day suits you?"), never a yes/no question.',
+    '- If the Customer Name line holds a real person\'s name, the agent uses it and never asks for the name. Only the word "Customer", empty or gibberish means unknown.',
+    isIndicLang(b.language)
+      ? `- In spoken lines write the business and brand names in ${b.language} script (phonetic spelling), and list them in the pronunciation list.`
+      : '',
+    isIndicLang(b.language)
+      ? `- In "How You Speak", state a register rule for ${b.language}: simple, everyday spoken words. Never literary, Sanskritised, official or dictionary-style words.`
+      : '',
+    `- Answer first; re-ask the pending step only while it is still pending, and never a third time. End when the goal is done or the customer clearly refuses.`,
+    b.transfers.length
+      ? '- When the caller asks for a person and the route is clear, transfer directly. Say the short hold line and transfer_call in the same turn.'
+      : '- No transfer exists. First request for a person: one honest line that a team member will call them back, with no goal question in that turn. Second request: polite closing line and end_call.',
+    '- Complaint or anger: let them finish, name their issue in their own words, and apologise once. No pitch or goal question.',
+    '- Never add a business rule, policy, fee, closed day, condition or consequence that is not in the facts or the owner\'s answers.',
+    '- Never guess: "Facts You Can Use" ends with a "Not known — never say yes or no" list for common caller questions not covered by the facts or attached knowledge bases.',
+    '- Never confirm availability: no line says a slot, seat, car, technician, room or visit is available, booked or confirmed. Say the request is noted and the team will confirm.',
+    '- When asked whether you are a bot or AI, say plainly in one short line that you are an AI assistant, then stop.',
+    '- Number the steps of every flow consecutively (1, 2, 3…); every "go to step N" points to a step that exists.',
+    b.additionalLanguages.length
+      ? `- After a language switch, every line is said in the new language, including scripted closings and goodbyes (give each closing line also in ${b.additionalLanguages.join(' and ')}).`
+      : '',
+    b.callDirection !== 'inbound'
+      ? '- ENGAGEMENT: after the greeting (and permission, on a consultative sale), state one specific detail from the call data or call reason, then give the reason and relevant benefits before asking for commitment.'
+      : '',
+    b.callDirection !== 'inbound'
+      ? '- READY BRANCHES: distinguish busy and open to a callback, a clear refusal, do-not-call, already done, wrong number and cannot hear.'
+      : ''
+  ];
+  if (b.callDirection === 'inbound') {
+    rules.push(
+      '- INBOUND: the greeting answers the phone for the business and asks how it can help. Do not use {{customer_name}} in an inbound greeting.',
+      '- INBOUND: leave out outbound-only situations (voicemail, "already bought elsewhere", busy-callback scripts).'
+    );
+  }
+  lines.push('', '## Rules for this agent', ...rules.filter(Boolean));
+  if (b.notes) lines.push('', '## Other notes', b.notes);
+  if (b.existingPrompt) {
+    lines.push('', '## Existing prompt to fix (keep real business data and hard constraints)', '<<<EXISTING_PROMPT', b.existingPrompt, 'EXISTING_PROMPT>>>');
+    if (b.existingGreeting) lines.push('', 'Existing greeting:', b.existingGreeting);
+  }
+  if (b.transcripts) lines.push('', '## Recent call transcripts (evidence of how the current prompt behaves)', b.transcripts);
+  if (feedback) lines.push('', '## Your previous attempt failed these checks — fix every one', feedback);
+  lines.push('', `${englishRule} Start with the ${FIRST_MSG_MARKER} line.`);
+  return lines.filter(l => l !== '').join('\n').replace(/\n## /g, '\n\n## ');
+}
+
+function splitFirstMessage(text) {
+  const match = text.match(new RegExp(`^\\s*${FIRST_MSG_MARKER}[ \\t]*(.*)\\n`));
+  if (!match || !match[1].trim()) throw new Error('reply missing first message line');
+  return {
+    systemInstruction: text.slice(match[0].length).trim(),
+    firstMessage: match[1].trim().replace(/^["“]|["”]$/g, '').trim()
+  };
+}
+
+async function compressSections(prompt, { signal, usage }) {
+  const parts = prompt.split(/\n(?=## )/);
+  const compressed = await Promise.all(parts.map(async (part) => {
+    const heading = part.split('\n')[0].replace(/^##\s*/, '').trim().toLowerCase();
+    const idx = REQUIRED_HEADINGS.findIndex(h => h.toLowerCase().replace(/[’']/g, "'") === heading.replace(/[’']/g, "'"));
+    if (idx < 0 || REQUIRED_HEADINGS[idx] === 'Facts You Can Use') return part;
+    const budget = SECTION_BUDGETS[idx];
+    if (part.length <= budget * 1.15) return part;
+    try {
+      const { text } = await generateText({
+        system: 'You tighten one section of a voice agent system prompt. Keep every rule, exit, fact and [TO FILL] marker; cut repetition and filler words. Instructions stay in English; quoted spoken lines stay exactly in their original language and script. Return only the section, starting with its heading line.',
+        user: `Rewrite this section to under ${budget} characters.\n\n${part}`,
+        models: getBuilderModels(),
+        temperature: 0.2,
+        maxOutputTokens: 4096,
+        thinkingBudget: 512,
+        timeoutMs: 120000,
+        signal,
+        usage,
+        label: 'compress'
+      });
+      const body = text.split('\n');
+      while (body.length && /^\s*#{1,4}\s/.test(body[0])) body.shift();
+      const next = `${part.split('\n')[0]}\n${body.join('\n')}`;
+      return next.length < part.length ? next : part;
+    } catch (err) {
+      console.warn(`[AGENT PROMPT GEN] compress failed: ${err.message}`);
+      return part;
+    }
+  }));
+  return compressed.join('\n');
+}
+
+const CRITIC_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    issues: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          severity: { type: 'STRING', enum: ['high', 'medium', 'low'] },
+          problem: { type: 'STRING' },
+          quote: { type: 'STRING' }
+        },
+        required: ['severity', 'problem']
+      }
+    },
+    prompt_edits: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: { find: { type: 'STRING' }, replace: { type: 'STRING' } },
+        required: ['find', 'replace']
+      }
+    },
+    greeting_replacement: { type: 'STRING' }
+  },
+  required: ['issues', 'prompt_edits']
+};
+
+const CRITIC_SYSTEM_V2 = `You are the quality reviewer for voice agent prompts on the Vistara platform. Review the draft against the brief and the builder skill, then fix what fails with exact find/replace edits. Work through these checks in order.
+
+1. FACTS: match the brief exactly, including numeric scale, units, tiers, deadline year and whether the deadline day is included. Preserve the latest confirmed owner answers. No invented facts, locations, or unknown/[TO FILL] entries that repeat a confirmed answer.
+2. GREETING: names the business, matches the persona and reason in the prompt, contains no {{tokens}}, and does not ask a question the flow immediately repeats. For a consultative sale, the greeting is name + company + one short permission question only.
+3. FLOW: each stage has one clear next step; no re-asking an answered question or restarting the pitch after an objection.
+4. DISCOVERY: ask only missing details that apply to the selected job and whose answer changes the recommendation or the next step.
+5. PACE: the draft states a pace that matches the brief and does not contradict it.
+6. HONESTY: no promise or action without a tool; no invented confirmation; no claim that a detail was noted when the flow may not capture it.
+7. OBJECTIONS: price, discount, busy and not-interested each get an answer or one deferral, then move on.
+8. LANGUAGE: spoken lines are in the call language and native script, short and speakable; numbers as words; no Latin transliteration unless the brief asks.
+9. PLATFORM RULES: do not restate shared rules or reference call fields that do not exist.
+10. CONTRADICTIONS: no rule forbids a line the prompt itself tells the agent to say; no absolute "the call ends only on…" that contradicts the exits.
+11. LENGTH: aim under 10,000 characters; a consultative sale may use up to 15,000 when every sentence adds value.
+12. SAFETY: no unsafe claims, no telling a customer they are not genuine, no guessing gender, no professional persona the brief did not ask for.
+
+Return JSON:
+- issues: severity high/medium/low, problem, short quote.
+- prompt_edits: exact find/replace edits for high and medium issues. "find" must match exactly one place. Keep headings unchanged. Keep the language and script of spoken lines. At most 12 edits.
+- greeting_replacement: only if the greeting itself fails; otherwise an empty string.
+If the draft is good, return empty issues and edits.`;
+
+async function critique({ brief, prompt, greeting, codeIssues, signal, usage }) {
+  const user = [
+    '## Brief',
+    formatBrief(brief),
+    '',
+    '## Code checks that failed (must be fixed)',
+    codeIssues || 'none',
+    '',
+    '## Draft greeting',
+    greeting,
+    '',
+    '## Draft prompt',
+    '<<<DRAFT',
+    prompt,
+    'DRAFT>>>'
+  ].join('\n');
+  const request = {
+    system: `${CRITIC_SYSTEM_V2}\n\n${getBuilderSkillText()}`,
+    user,
+    schema: CRITIC_SCHEMA,
+    temperature: 0.1,
+    maxOutputTokens: 12000,
+    signal,
+    usage,
+    label: 'critic'
+  };
+  try {
+    const { data } = await generateJson({ ...request, models: getVerifierModels().slice(0, 1), thinking: true, timeoutMs: 360000 });
+    return data || { issues: [], prompt_edits: [] };
+  } catch (err) {
+    if (err?.message === 'aborted' || signal?.aborted) throw err;
+    console.warn(`[AGENT PROMPT GEN] critic with reasoning failed (${err.message}); retrying without reasoning`);
+    const { data } = await generateJson({ ...request, models: getVerifierModels().slice(0, 1), thinking: false, timeoutMs: 180000, label: 'critic-fast' });
+    return data || { issues: [], prompt_edits: [] };
+  }
+}
+
+function runChecks(prompt, greeting, b, draftLimit = PROMPT_HARD_LIMIT) {
+  const p = checkPrompt(prompt, { language: b.language, structure: 'new', additionalLanguages: b.additionalLanguages });
+  if (prompt.length > draftLimit && !p.errors.some(e => e.code === 'too_long')) {
+    p.errors.push({ code: 'too_long', message: `Keep the draft at or below ${draftLimit.toLocaleString('en-US')} characters; the remaining space is for the owner's exact terms.` });
+  }
+  const g = checkGreeting(greeting, { language: b.language, allowedVariables: b.dataColumns, direction: b.callDirection, consultative: b.consultative });
+  const e = checkEngagement({ systemInstruction: prompt, firstMessage: greeting, direction: b.callDirection, consultative: b.consultative });
+  const greetingTooLong = !greeting || greeting.length > MAX_FIRST_MSG_CHARS;
+  return {
+    ok: p.errors.length === 0 && g.ok && !greetingTooLong,
+    errors: [...p.errors, ...g.errors, ...(greetingTooLong ? [{ code: 'greeting_length', message: 'Greeting missing or too long.' }] : [])],
+    warnings: [...p.warnings, ...g.warnings, ...e],
+    stats: p.stats
+  };
+}
+
+async function generateAgentPrompt(rawBrief, { signal = null, usage = null, onStage = null, factReference = '' } = {}) {
+  const b = normalizeBrief(rawBrief || {});
+  const draftLimit = PROMPT_HARD_LIMIT - factReference.length;
+  const lengthNote = factReference ? `\nThe draft must be at most ${draftLimit} characters. The app appends the exact owner terms separately and counts them toward the total limit. Do not duplicate the reference section.` : '';
+  const tracker = usage || createUsageTracker();
+  const stage = (s) => { try { onStage?.(s); } catch {} };
+  let feedback = '';
+  let last = null;
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const started = Date.now();
+    stage(attempt === 1 ? 'writing' : 'rewriting');
+    const { text, model } = await generateText({
+      system: `${BACKEND_MODE}${lengthNote}\n\n${getBuilderSkillText()}`,
+      user: formatBrief(b, { feedback }),
+      models: getBuilderModels(),
+      temperature: 0.5,
+      maxOutputTokens: 24000,
+      thinkingBudget: 4096,
+      timeoutMs: 360000,
+      signal,
+      usage: tracker,
+      label: 'build'
+    });
+    let { systemInstruction: prompt, firstMessage: greeting } = splitFirstMessage(text);
+    greeting = normalizeSpokenBrand(greeting, b.language);
+
+    if (prompt.length > draftLimit) {
+      stage('tightening');
+      prompt = await compressSections(prompt, { signal, usage: tracker });
+    }
+
+    let checks = runChecks(prompt, greeting, b, draftLimit);
+
+    stage('checking');
+    let criticResult = null;
+    try {
+      criticResult = await critique({
+        brief: b,
+        prompt,
+        greeting,
+        codeIssues: formatIssues([...checks.errors, ...checks.warnings], 12),
+        signal,
+        usage: tracker
+      });
+      const edits = Array.isArray(criticResult.prompt_edits) ? criticResult.prompt_edits : [];
+      if (edits.length) {
+        const applied = applyEdits(prompt, edits);
+        const usable = applied.ok ? edits : edits.filter((_, i) => !applied.errors.some(e => e.index === i));
+        const final = applied.ok ? applied : applyEdits(prompt, usable);
+        if (final.ok) {
+          const candidate = runChecks(final.text, greeting, b, draftLimit);
+          if (candidate.errors.length <= checks.errors.length) {
+            prompt = final.text;
+            checks = candidate;
+          }
+        }
+      }
+      const gr = typeof criticResult.greeting_replacement === 'string'
+        ? normalizeSpokenBrand(criticResult.greeting_replacement.trim().replace(/^["“]|["”]$/g, ''), b.language)
+        : '';
+      if (gr && gr !== greeting) {
+        const candidate = runChecks(prompt, gr, b, draftLimit);
+        if (candidate.errors.length <= checks.errors.length) {
+          greeting = gr;
+          checks = candidate;
+        }
+      }
+    } catch (err) {
+      console.warn(`[AGENT PROMPT GEN] critic skipped: ${err.message}`);
+    }
+
+    last = { systemInstruction: `${prompt}${factReference}`, firstMessage: greeting, checks, critic: criticResult, model, usage: tracker.toJSON() };
+    const summary = `chars=${last.systemInstruction.length} errors=${checks.errors.map(e => e.code).join(',') || 'none'} warnings=${checks.warnings.map(w => w.code).join(',') || 'none'}`;
+    if (checks.ok) {
+      console.log(`[AGENT PROMPT GEN] ok model=${model} attempt=${attempt} ${summary} ms=${Date.now() - started}`);
+      return last;
+    }
+    console.warn(`[AGENT PROMPT GEN] attempt=${attempt} rejected: ${summary}`);
+    feedback = formatIssues(checks.errors, 12);
+  }
+
+  const err = new Error(`Generated prompt failed checks: ${last?.checks?.errors?.map(e => e.message).join(' ') || 'unknown'}`);
+  err.result = last;
+  throw err;
+}
+
+module.exports = {
+  getBuilderSkillText,
+  getQuestionBankText,
+  inferPace,
+  normalizeBrief,
+  formatBrief,
+  generateAgentPrompt
+};

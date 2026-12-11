@@ -21,11 +21,16 @@ import {
   Target,
   ArrowRight,
   Gauge,
-  Database
+  Database,
+  History,
+  AlertTriangle
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { AGENT_USE_CASES, AGENT_OEMS } from '../config/constants';
 import AgentKnowledgeTab from '../components/AgentKnowledgeTab';
+import AiHelperDrawer from '../components/agent-ai/AiHelperDrawer';
+import VersionHistoryModal from '../components/agent-ai/VersionHistoryModal';
+import { safeStorage } from '../components/agent-ai/api';
 
 const VOICE_OPTIONS = [
   { id: 'meera', name: 'Meera', description: 'Female Hindi · Natural & Warm', gender: 'Female' },
@@ -150,6 +155,148 @@ export default function AgentFormPage() {
   const [testCalling, setTestCalling] = useState(false);
   const testCallInFlight = useRef(false);
 
+  // AI Helper, Version History & Health state (SUPERADMIN edit mode)
+  const [contentRev, setContentRev] = useState('');
+  const baselineRef = useRef('');
+  const [showHelper, setShowHelper] = useState(false);
+  const [helperSeed, setHelperSeed] = useState('');
+  const [showHistory, setShowHistory] = useState(false);
+  const [buildBanner, setBuildBanner] = useState(null);
+  const [health, setHealth] = useState(null);
+  const [healthDismissed, setHealthDismissed] = useState(false);
+
+  const isSuperAdminEdit = isEditMode && currentUser?.role === 'SUPERADMIN';
+  const isDirty = isSuperAdminEdit && baselineRef.current !== '' && JSON.stringify(agentForm) !== baselineRef.current;
+
+  const hydrateAgentForm = (agent) => {
+    let parsedParams = DEFAULT_PARAMETERS.map(p => ({ ...p }));
+    if (agent.parameters) {
+      if (Array.isArray(agent.parameters) && agent.parameters.length > 0) {
+        parsedParams = agent.parameters.map((p, idx) => ({
+          ...p,
+          id: p.id || `param_${idx}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
+        }));
+      } else if (typeof agent.parameters === 'string') {
+        try {
+          const parsed = JSON.parse(agent.parameters);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            parsedParams = parsed.map((p, idx) => ({
+              ...p,
+              id: p.id || `param_${idx}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
+            }));
+          }
+        } catch (e) {}
+      }
+    }
+
+    let parsedDeliverables = [];
+    if (agent.deliverables) {
+      if (Array.isArray(agent.deliverables)) {
+        parsedDeliverables = agent.deliverables.map(d => ({ ...d }));
+      } else if (typeof agent.deliverables === 'string') {
+        try {
+          const parsed = JSON.parse(agent.deliverables);
+          if (Array.isArray(parsed)) parsedDeliverables = parsed.map(d => ({ ...d }));
+        } catch (e) {}
+      }
+    }
+    parsedDeliverables = parsedDeliverables.filter(d => {
+      if (d && d.is_system) return false;
+      const q = String(d?.question || d?.key || '').trim().toLowerCase();
+      return q !== 'callback date time' && q !== 'callback_date_time';
+    });
+
+    if (agent.goal_key && parsedDeliverables.length > 0) {
+      const trimmedGoalKey = agent.goal_key.trim().toLowerCase();
+      const hasActiveGoal = parsedDeliverables.some(d => d.isGoal);
+      if (!hasActiveGoal) {
+        parsedDeliverables = parsedDeliverables.map(d => {
+          const isMatch = (d.question || '').trim().toLowerCase() === trimmedGoalKey;
+          return {
+            ...d,
+            isGoal: isMatch,
+            goalValue: isMatch ? (d.goalValue || agent.goal_value || 'Yes') : d.goalValue
+          };
+        });
+      }
+    }
+
+    let parsedAdditionalLangs = [];
+    if (agent.additional_languages) {
+      if (Array.isArray(agent.additional_languages)) {
+        parsedAdditionalLangs = agent.additional_languages;
+      } else if (typeof agent.additional_languages === 'string') {
+        try {
+          parsedAdditionalLangs = JSON.parse(agent.additional_languages);
+        } catch (e) {}
+      }
+    }
+
+    const nextForm = {
+      id: agent.id || '',
+      agent_name: agent.agent_name || '',
+      description: agent.description || '',
+      parameters: parsedParams,
+      goal_key: agent.goal_key || '',
+      goal_value: agent.goal_value || '',
+      user_id: agent.user_id || '',
+      system_instruction: agent.system_instruction || '',
+      first_message: agent.first_message || '',
+      language: agent.language || 'Hindi',
+      additional_languages: parsedAdditionalLangs,
+      voice: agent.voice || 'meera',
+      calling_method: agent.calling_method || 'traditional',
+      calling_number_type: agent.calling_number_type || 'general',
+      calling_number: agent.calling_number || '',
+      tts_pace: agent.tts_pace !== undefined && agent.tts_pace !== null ? Number(agent.tts_pace) : 1.05,
+      max_call_duration: agent.max_call_duration !== undefined && agent.max_call_duration !== null ? Number(agent.max_call_duration) : 5,
+      deliverables: parsedDeliverables,
+      knowledge_bases: Array.isArray(agent.knowledge_bases) ? agent.knowledge_bases : [],
+      webhook_url: agent.webhook_url || '',
+      oem: agent.oem || '',
+      use_case: agent.use_case || ''
+    };
+    baselineRef.current = JSON.stringify(nextForm);
+    setContentRev(agent.content_rev || '');
+    setAgentForm(nextForm);
+  };
+
+  useEffect(() => {
+    if (!id) return;
+    const key = `alpflow_ai_build_result_${id}`;
+    const result = safeStorage.get(key, 'session');
+    if (result) {
+      setBuildBanner(result);
+      safeStorage.remove(key, 'session');
+    }
+  }, [id]);
+
+  useEffect(() => {
+    if (!isSuperAdminEdit || !id) return undefined;
+    let alive = true;
+    axios.get(`/api/agent/${id}/health`, { withCredentials: true })
+      .then(res => { if (alive) setHealth(res.data); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [isSuperAdminEdit, id]);
+
+  const openHelper = (seed = '') => {
+    setHelperSeed(seed);
+    setShowHelper(true);
+  };
+
+  const handleHelperApplied = (updatedAgent) => {
+    if (!updatedAgent) return;
+    hydrateAgentForm(updatedAgent);
+    setHealthDismissed(true);
+  };
+
+  const discardFormChanges = () => {
+    if (baselineRef.current) {
+      setAgentForm(JSON.parse(baselineRef.current));
+    }
+  };
+
   // Fetch Users for Mapped Dealership User (exclude SUPERADMIN since Super Admins have global access)
   useEffect(() => {
     const fetchUsers = async () => {
@@ -224,98 +371,7 @@ export default function AgentFormPage() {
             navigate('/admin/agents');
             return;
           }
-
-          let parsedParams = DEFAULT_PARAMETERS.map(p => ({ ...p }));
-          if (agent.parameters) {
-            if (Array.isArray(agent.parameters) && agent.parameters.length > 0) {
-              parsedParams = agent.parameters.map((p, idx) => ({
-                ...p,
-                id: p.id || `param_${idx}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
-              }));
-            } else if (typeof agent.parameters === 'string') {
-              try {
-                const parsed = JSON.parse(agent.parameters);
-                if (Array.isArray(parsed) && parsed.length > 0) {
-                  parsedParams = parsed.map((p, idx) => ({
-                    ...p,
-                    id: p.id || `param_${idx}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
-                  }));
-                }
-              } catch (e) {}
-            }
-          }
-
-          let parsedDeliverables = [];
-          if (agent.deliverables) {
-            if (Array.isArray(agent.deliverables)) {
-              parsedDeliverables = agent.deliverables.map(d => ({ ...d }));
-            } else if (typeof agent.deliverables === 'string') {
-              try {
-                const parsed = JSON.parse(agent.deliverables);
-                if (Array.isArray(parsed)) {
-                  parsedDeliverables = parsed.map(d => ({ ...d }));
-                }
-              } catch (e) {}
-            }
-          }
-          // Filter out hidden backend system deliverables
-          parsedDeliverables = parsedDeliverables.filter(d => {
-            if (d && d.is_system) return false;
-            const q = String(d?.question || d?.key || '').trim().toLowerCase();
-            return q !== 'callback date time' && q !== 'callback_date_time';
-          });
-
-          // If agent has goal_key, ensure the corresponding deliverable has isGoal active
-          if (agent.goal_key && parsedDeliverables.length > 0) {
-            const trimmedGoalKey = agent.goal_key.trim().toLowerCase();
-            const hasActiveGoal = parsedDeliverables.some(d => d.isGoal);
-            if (!hasActiveGoal) {
-              parsedDeliverables = parsedDeliverables.map(d => {
-                const isMatch = (d.question || '').trim().toLowerCase() === trimmedGoalKey;
-                return {
-                  ...d,
-                  isGoal: isMatch,
-                  goalValue: isMatch ? (d.goalValue || agent.goal_value || 'Yes') : d.goalValue
-                };
-              });
-            }
-          }
-
-          let parsedAdditionalLangs = [];
-          if (agent.additional_languages) {
-            if (Array.isArray(agent.additional_languages)) {
-              parsedAdditionalLangs = agent.additional_languages;
-            } else if (typeof agent.additional_languages === 'string') {
-              try {
-                parsedAdditionalLangs = JSON.parse(agent.additional_languages);
-              } catch (e) {}
-            }
-          }
-
-          setAgentForm({
-            id: agent.id || '',
-            agent_name: agent.agent_name || '',
-            description: agent.description || '',
-            parameters: parsedParams,
-            goal_key: agent.goal_key || '',
-            goal_value: agent.goal_value || '',
-            user_id: agent.user_id || '',
-            system_instruction: agent.system_instruction || '',
-            first_message: agent.first_message || '',
-            language: agent.language || 'Hindi',
-            additional_languages: parsedAdditionalLangs,
-            voice: agent.voice || 'meera',
-            calling_method: agent.calling_method || 'traditional',
-            calling_number_type: agent.calling_number_type || 'general',
-            calling_number: agent.calling_number || '',
-            tts_pace: agent.tts_pace !== undefined && agent.tts_pace !== null ? Number(agent.tts_pace) : 1.05,
-            max_call_duration: agent.max_call_duration !== undefined && agent.max_call_duration !== null ? Number(agent.max_call_duration) : 5,
-            deliverables: parsedDeliverables,
-            knowledge_bases: Array.isArray(agent.knowledge_bases) ? agent.knowledge_bases : [],
-            webhook_url: agent.webhook_url || '',
-            oem: agent.oem || '',
-            use_case: agent.use_case || ''
-          });
+          hydrateAgentForm(agent);
         } catch (err) {
           console.error('Failed to load agent:', err);
           showToast('Failed to load agent details.', 'danger');
@@ -826,9 +882,12 @@ export default function AgentFormPage() {
     try {
       const csrfToken = document.cookie.match(/__Secure-csrf=([^;]+)/)?.[1] || '';
       if (isEditMode) {
-        await axios.put(`/api/agent/${id}`, agentForm, {
+        const res = await axios.put(`/api/agent/${id}`, agentForm, {
           headers: { 'X-CSRF-Token': csrfToken }
         });
+        const saved = res.data?.data || res.data;
+        if (saved?.content_rev) setContentRev(saved.content_rev);
+        baselineRef.current = JSON.stringify(agentForm);
         showToast('Voice agent updated and synchronized with provider successfully.');
       } else {
         const res = await axios.post('/api/agent', agentForm, {
@@ -918,7 +977,29 @@ export default function AgentFormPage() {
         </div>
 
         {/* Action Header Buttons */}
-        <div className="d-flex align-items-center gap-2">
+        <div className="d-flex align-items-center gap-2 flex-wrap">
+          {isSuperAdminEdit && (
+            <>
+              <button
+                type="button"
+                className={`btn d-inline-flex align-items-center gap-2 ${showHelper ? 'btn-primary' : 'btn-outline-warning text-dark'}`}
+                onClick={() => (showHelper ? setShowHelper(false) : openHelper())}
+                style={{ borderRadius: '10px', fontWeight: 700, fontSize: '0.85rem', padding: '9px 16px' }}
+              >
+                <Sparkles size={16} color={showHelper ? '#fff' : '#EE5C06'} />
+                Ask AI
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline-secondary d-inline-flex align-items-center gap-2"
+                onClick={() => setShowHistory(true)}
+                style={{ borderRadius: '10px', fontWeight: 700, fontSize: '0.85rem', padding: '9px 14px' }}
+              >
+                <History size={16} />
+                History
+              </button>
+            </>
+          )}
           {isEditMode && (currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN') && (
             <button
               type="button"
@@ -964,10 +1045,76 @@ export default function AgentFormPage() {
         </div>
       </div>
 
+      {/* AI Build Result & Health Banners */}
+      {isSuperAdminEdit && buildBanner && (
+        <div className={`alert ${buildBanner.toFill?.length ? 'alert-warning' : 'alert-success'} d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3 shadow-sm`} style={{ borderRadius: '14px' }}>
+          <div>
+            <div className="fw-bold d-flex align-items-center gap-2">
+              {buildBanner.toFill?.length ? <AlertTriangle size={17} /> : <Sparkles size={17} />}
+              {buildBanner.toFill?.length ? 'Your AI agent is almost ready' : 'Your AI agent is ready'}
+            </div>
+            <div className="small mt-1">
+              {buildBanner.toFill?.length ? (
+                <>
+                  A few facts still need filling in before live campaigns:
+                  <ul className="mb-0 mt-1 ps-3">
+                    {buildBanner.toFill.slice(0, 6).map((item, idx) => <li key={idx}>{item}</li>)}
+                  </ul>
+                </>
+              ) : 'Review the generated instructions and greeting, place a test call, then launch a campaign.'}
+            </div>
+          </div>
+          <div>
+            {buildBanner.toFill?.length ? (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary d-inline-flex align-items-center gap-1"
+                style={{ borderRadius: '8px', fontWeight: 600 }}
+                onClick={() => openHelper(`Please fill in these missing facts:\n${buildBanner.toFill.map(item => `- ${item}: `).join('\n')}`)}
+              >
+                <Sparkles size={14} /> Fill with AI
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-success d-inline-flex align-items-center gap-1"
+                style={{ borderRadius: '8px', fontWeight: 600 }}
+                onClick={openTestCallModal}
+              >
+                <PhoneCall size={14} /> Place a test call
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {isSuperAdminEdit && health?.needsAttention && !healthDismissed && !buildBanner && (
+        <div className="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3 shadow-sm" style={{ borderRadius: '14px' }}>
+          <div>
+            <div className="fw-bold d-flex align-items-center gap-2">
+              <AlertTriangle size={17} /> This agent needs a look
+            </div>
+            <ul className="small mb-0 mt-1 ps-3">
+              {health.longTurnsHigh && (
+                <li>In its last {health.calls} calls, {Math.round(health.longShare * 100)}% of agent turns were over 25 words. Long turns cause callers to interrupt or hang up.</li>
+              )}
+              {(health.flags || []).map((flag) => <li key={flag.code}>{flag.message}</li>)}
+            </ul>
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary d-inline-flex align-items-center gap-1"
+            style={{ borderRadius: '8px', fontWeight: 600 }}
+            onClick={() => openHelper(health.fixRequest)}
+          >
+            <Sparkles size={14} /> Fix with AI
+          </button>
+        </div>
+      )}
+
       {/* Main Workspace Layout */}
-      <div className="row g-4">
-        {/* Main Form & Tabs */}
-        <div className="col-12">
+      <div className="d-flex align-items-start gap-4">
+        <div className="flex-grow-1" style={{ minWidth: 0 }}>
           <div className="card border-0 shadow-sm" style={{ borderRadius: '16px', overflow: 'visible' }}>
             {/* Tab Navigation */}
             <div className="px-4 py-3 border-bottom bg-white d-flex gap-2 flex-wrap" style={{ borderTopLeftRadius: '16px', borderTopRightRadius: '16px' }}>
@@ -2585,7 +2732,31 @@ export default function AgentFormPage() {
             </div>
           </div>
         </div>
+
+        {isSuperAdminEdit && showHelper && (
+          <AiHelperDrawer
+            docked
+            agentId={id}
+            agent={{ ...agentForm, content_rev: contentRev }}
+            isDirty={isDirty}
+            onSaveForm={() => handleSubmit({ preventDefault: () => {} })}
+            onDiscardForm={discardFormChanges}
+            onApplied={handleHelperApplied}
+            onClose={() => setShowHelper(false)}
+            initialMessage={helperSeed}
+          />
+        )}
       </div>
+
+      {isSuperAdminEdit && (
+        <VersionHistoryModal
+          isOpen={showHistory}
+          onClose={() => setShowHistory(false)}
+          agentId={id}
+          contentRev={contentRev}
+          onRestored={handleHelperApplied}
+        />
+      )}
 
       {/* Standalone Test Call Modal */}
       {testCallModalOpen && (

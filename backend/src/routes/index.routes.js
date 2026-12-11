@@ -15,6 +15,7 @@ const profileRoutes = require('./profile.routes');
 const walletRoutes = require('./wallet.routes');
 const workflowRoutes = require('./workflow.routes');
 const settingsRoutes = require('./settings.routes');
+const aiAgentRoutes = require('./aiAgent.routes');
 
 const { authMiddleware, csrfMiddleware } = require('../middleware/auth.middleware');
 
@@ -34,6 +35,7 @@ router.use('/organizations', authMiddleware, csrfMiddleware, organizationRoutes)
 router.use('/profile', authMiddleware, csrfMiddleware, profileRoutes);
 router.use('/wallet', authMiddleware, csrfMiddleware, walletRoutes);
 router.use('/admin/settings', authMiddleware, csrfMiddleware, settingsRoutes);
+router.use('/ai-agent', authMiddleware, csrfMiddleware, aiAgentRoutes);
 
 // Developer portal routes
 router.use('/developer', developerRoutes);

@@ -13,6 +13,7 @@ import AdminPanel from './pages/AdminPanel';
 import AdminCallHistory from './pages/AdminCallHistory';
 import AdminSettingsPage from './pages/AdminSettingsPage';
 import AgentFormPage from './pages/AgentFormPage';
+import AgentCreateEntry from './pages/AgentCreateEntry';
 import DeveloperPage from './pages/DeveloperPage';
 import Wallet from './pages/Wallet';
 import Workflows from './pages/Workflows';
@@ -150,7 +151,7 @@ function App() {
             } />
             <Route path="/admin/agents/create" element={
               <AdminOnlyRoute>
-                <AgentFormPage />
+                <AgentCreateEntry />
               </AdminOnlyRoute>
             } />
             <Route path="/admin/agents/edit/:id" element={

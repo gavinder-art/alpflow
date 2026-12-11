@@ -33,6 +33,9 @@ model User {
   walletTransactions         WalletTransaction[] @relation("UserWalletTransactions")
   notificationRecipients     NotificationRecipient[]
   workflows                  Workflow[]
+  aiSessions                 AiSession[]
+  aiJobs                     AiJob[]
+  agentPromptVersions        AgentPromptVersion[]
 }
 
 model Org {
@@ -126,6 +129,9 @@ model CallAgent {
   callHistories      CallHistory[]
   campaigns          Campaign[]
   knowledgeBases     AgentKnowledgeBase[]
+  aiSessions         AiSession[]
+  aiJobs             AiJob[]
+  promptVersions     AgentPromptVersion[]
 
   @@map("CallAgents")
 }
@@ -333,5 +339,69 @@ model SystemSetting {
   updated_at DateTime @default(now()) @updatedAt
 
   @@map("SystemSettings")
+}
+
+model AiSession {
+  id               String     @id @default(uuid())
+  user_id          String
+  agent_id         String?
+  kind             String     // 'build' | 'helper'
+  status           String     @default("active") // 'active' | 'ended'
+  end_reason       String?    // 'user' | 'timeout' | 'completed'
+  request_count    Int        @default(0)
+  input_tokens     Int        @default(0)
+  output_tokens    Int        @default(0)
+  cost_inr         Float      @default(0.0)
+  started_at       DateTime   @default(now())
+  last_activity_at DateTime   @default(now())
+  ended_at         DateTime?
+  user             User       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  agent            CallAgent? @relation(fields: [agent_id], references: [id], onDelete: SetNull)
+  jobs             AiJob[]
+
+  @@index([user_id, started_at])
+  @@index([status, last_activity_at])
+  @@map("AiSessions")
+}
+
+model AiJob {
+  id                String     @id @default(uuid())
+  user_id           String
+  agent_id          String?
+  session_id        String?
+  kind              String     // 'build' | 'edit'
+  status            String     @default("queued") // 'queued' | 'running' | 'needs_input' | 'succeeded' | 'failed'
+  stage             String?
+  client_request_id String?
+  input             Json       @default("{}")
+  result            Json?
+  error             String?
+  usage             Json?
+  created_at        DateTime   @default(now())
+  updated_at        DateTime   @default(now()) @updatedAt
+  finished_at       DateTime?
+  user              User       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  agent             CallAgent? @relation(fields: [agent_id], references: [id], onDelete: Cascade)
+  session           AiSession? @relation(fields: [session_id], references: [id], onDelete: SetNull)
+
+  @@index([user_id, created_at])
+  @@index([session_id])
+  @@map("AiJobs")
+}
+
+model AgentPromptVersion {
+  id         String    @id @default(uuid())
+  agent_id   String
+  user_id    String?
+  source     String    // 'ai_build' | 'ai_helper' | 'undo' | 'manual'
+  job_id     String?
+  summary    String?
+  snapshot   Json
+  created_at DateTime  @default(now())
+  agent      CallAgent @relation(fields: [agent_id], references: [id], onDelete: Cascade)
+  user       User?     @relation(fields: [user_id], references: [id], onDelete: SetNull)
+
+  @@index([agent_id, created_at])
+  @@map("AgentPromptVersions")
 }
 
