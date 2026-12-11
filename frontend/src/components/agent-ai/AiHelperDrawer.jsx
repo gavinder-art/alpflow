@@ -15,7 +15,7 @@ const STAGE_TEXT = {
   retrying: 'Double-checking my edit…',
   checking: 'Checking the edit…',
   verifying: 'Verifying with a second review…',
-  saving: 'Saving & syncing to Vistara…'
+  saving: 'Saving & syncing…'
 };
 
 function formatCallDate(value) {
@@ -264,7 +264,7 @@ export default function AiHelperDrawer({
           <div>
             <h2><Sparkles size={15} color="#EE5C06" /> AI Helper</h2>
             <div className="aih-sub">
-              Edits save & sync to Vistara directly, with Undo.
+              Edits save & sync directly, with Undo.
               {limits?.editSessions && !limits.editSessions.unlimited
                 ? ` (${limits.editSessions.remaining} of ${limits.editSessions.limit} left today)`
                 : ''}

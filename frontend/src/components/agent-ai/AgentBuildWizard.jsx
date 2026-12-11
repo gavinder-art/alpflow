@@ -369,7 +369,7 @@ export default function AgentBuildWizard() {
                   </span>
                 </div>
                 <p className="text-secondary small mb-0 mt-1" style={{ fontSize: '0.8rem' }}>
-                  Answer a few questions in plain words. AI generates the script, greeting & post-call capture and syncs directly with Vistara.
+                  Answer a few questions in plain words. AI generates the script, greeting & post-call capture and syncs.
                 </p>
               </div>
             </div>

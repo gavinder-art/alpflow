@@ -261,7 +261,7 @@ export default function AgentKnowledgeTab({ agentForm, setAgentForm, agentId, sh
           });
         }
         await loadLibrary();
-        showToast?.('Knowledge source updated and synced with Vistara.');
+        showToast?.('Knowledge source updated and synced.');
         setModalOpen(false);
         resetModal();
         return;
@@ -342,7 +342,7 @@ export default function AgentKnowledgeTab({ agentForm, setAgentForm, agentId, sh
   };
 
   const handleDeleteSource = async (kbId) => {
-    if (!window.confirm('Delete this knowledge source permanently from Alpflow and Vistara?')) return;
+    if (!window.confirm('Delete this knowledge source permanently?')) return;
     setDeletingId(kbId);
     try {
       await axios.delete(`/api/knowledge-base/${kbId}`, { headers: getCsrfHeaders() });
@@ -395,7 +395,7 @@ export default function AgentKnowledgeTab({ agentForm, setAgentForm, agentId, sh
               Knowledge Base & Retrieval Grounding
             </div>
             <div className="text-secondary" style={{ fontSize: '0.78rem' }}>
-              Attach up to {MAX_ATTACHED} PDFs, websites, FAQs, or text documents. Remember to click <strong>Save</strong> to sync attachments with Vistara.
+              Attach up to {MAX_ATTACHED} PDFs, websites, FAQs, or text documents. Remember to click <strong>Save</strong> to sync attachments.
             </div>
           </div>
         </div>
