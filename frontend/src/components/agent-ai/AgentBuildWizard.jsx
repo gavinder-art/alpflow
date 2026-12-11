@@ -332,8 +332,8 @@ export default function AgentBuildWizard() {
   ].filter(r => r.a), [alpflowMeta, selectedUserEmail, answers, knowledgeBases, followUps, followAnswers]);
 
   return (
-    <div className="container-fluid pt-2 pb-4 px-xl-5" style={{ minHeight: '100vh', background: '#F9FAFB' }}>
-      <div className="mx-auto" style={{ maxWidth: 920 }}>
+    <div className="container-fluid pt-2 pb-4 px-3" style={{ minHeight: '100vh', background: '#F9FAFB' }}>
+      <div className="mx-auto" style={{ maxWidth: 1280 }}>
         {/* Header Bar */}
         <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
           <div>
