@@ -196,6 +196,8 @@ async function runDispatchCycle() {
 
       eligibleCampaigns.push({
         ...camp,
+        orgId: org?.id || null,
+        isLowBalance: org ? org.walletBalance < Math.max(20, (org.ratePerMinute || 0) * 5) : false,
         orgPriority: org?.priority === 'HIGH' ? 'HIGH' : 'LOW'
       });
     }
@@ -209,6 +211,13 @@ async function runDispatchCycle() {
     const now = new Date();
 
     const selectedContactsToDispatch = [];
+    const lowBalanceDispatchedOrgs = new Set();
+    const canDispatchLowBalance = (camp) => {
+      if (!camp.isLowBalance || !camp.orgId) return true;
+      if (lowBalanceDispatchedOrgs.has(camp.orgId)) return false;
+      lowBalanceDispatchedOrgs.add(camp.orgId);
+      return true;
+    };
 
     // --- STAGE 1: High Priority Fresh Calls (Round Robin) ---
     if (highCampaigns.length > 0 && availableSlots > 0) {
@@ -241,7 +250,7 @@ async function runDispatchCycle() {
             if (availableSlots <= 0) break;
             const currentIndex = (highFreshCursor + i) % numHighFresh;
             const campId = activeHighIds[currentIndex];
-            if (freshMap[campId].contacts.length > 0) {
+            if (freshMap[campId].contacts.length > 0 && canDispatchLowBalance(freshMap[campId].campaign)) {
               const contact = freshMap[campId].contacts.shift();
               selectedContactsToDispatch.push({ contact, campaign: freshMap[campId].campaign });
               availableSlots--;

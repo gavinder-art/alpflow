@@ -90,6 +90,20 @@ async function deductCallCredits(userId, durationInSeconds, callId, options = {}
         });
 
         console.log(`[Wallet] Successfully deducted ₹${deductionAmount.toFixed(4)} from ORG ${orgObj.name} wallet balance (${remarksPrefix}, Call ID: ${callId})`);
+
+        // 6. Auto-pause all active/running campaigns if wallet balance is exhausted (<= 0)
+        if (updatedOrg.walletBalance <= 0) {
+          const paused = await tx.campaign.updateMany({
+            where: {
+              user: { org_id: orgObj.id },
+              status: { in: ['RUNNING', 'ACTIVE'] }
+            },
+            data: { status: 'PAUSED' }
+          });
+          if (paused.count > 0) {
+            console.warn(`[Wallet] Auto-paused ${paused.count} campaign(s) for ORG ${orgObj.name} (walletBalance: ${updatedOrg.walletBalance})`);
+          }
+        }
       }
     });
   } catch (err) {
