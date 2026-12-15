@@ -794,25 +794,25 @@ export default function AgentFormPage() {
     if (!agentForm.agent_name.trim()) {
       showToast('Agent display name is required.', 'danger');
       setActiveTab('settings');
-      return;
+      return { ok: false };
     }
 
     if (!agentForm.oem || !agentForm.oem.trim()) {
       showToast('OEM (Manufacturer) is required.', 'danger');
       setActiveTab('settings');
-      return;
+      return { ok: false };
     }
 
     if (!agentForm.use_case || !agentForm.use_case.trim()) {
       showToast('Use Case is required.', 'danger');
       setActiveTab('settings');
-      return;
+      return { ok: false };
     }
 
     if (agentForm.system_instruction && agentForm.system_instruction.length > 45000) {
       showToast('System instruction cannot exceed 45,000 characters.', 'danger');
       setActiveTab('prompt');
-      return;
+      return { ok: false };
     }
 
     // Validate parameter labels and auto-derive keys
@@ -830,21 +830,21 @@ export default function AgentFormPage() {
       if (hasEmptyLabel) {
         showToast('All parameter labels must be filled out.', 'danger');
         setActiveTab('parameters');
-        return;
+        return { ok: false };
       }
       const labels = sanitizedParams.map(p => (p.label || '').trim().toLowerCase());
       const uniqueLabels = new Set(labels);
       if (uniqueLabels.size !== labels.length) {
         showToast('Parameter labels must be unique. Duplicate labels are not allowed.', 'danger');
         setActiveTab('parameters');
-        return;
+        return { ok: false };
       }
       if (agentForm.goal_key) {
         const goalKeyTrimmed = agentForm.goal_key.trim();
         if (goalKeyTrimmed.length > 100) {
           showToast('Goal Parameter Key must not exceed 100 characters.', 'danger');
           setActiveTab('parameters');
-          return;
+          return { ok: false };
         }
       }
     }
@@ -855,26 +855,26 @@ export default function AgentFormPage() {
       if (hasEmptyQuestion) {
         showToast('All deliverable questions must have a valid question title.', 'danger');
         setActiveTab('parameters');
-        return;
+        return { ok: false };
       }
       const questions = agentForm.deliverables.map(d => (d.question || '').trim().toLowerCase());
       const uniqueQuestions = new Set(questions);
       if (uniqueQuestions.size !== questions.length) {
         showToast('Deliverable questions must be unique. Duplicate questions are not allowed.', 'danger');
         setActiveTab('parameters');
-        return;
+        return { ok: false };
       }
       const hasEmptyOptions = agentForm.deliverables.some(d => d.type === 'fixed' && !(d.options || '').trim());
       if (hasEmptyOptions) {
         showToast('Fixed-type deliverables must have at least one allowed option (e.g. Yes, No).', 'danger');
         setActiveTab('parameters');
-        return;
+        return { ok: false };
       }
       const hasFixed = Array.isArray(agentForm.deliverables) && agentForm.deliverables.some(d => d.type === 'fixed');
       if (hasFixed && agentForm.goal_key && !(agentForm.goal_value || '').trim()) {
         showToast('Please specify a Goal Success Target Value for the primary goal.', 'danger');
         setActiveTab('parameters');
-        return;
+        return { ok: false };
       }
     }
 
@@ -889,6 +889,7 @@ export default function AgentFormPage() {
         if (saved?.content_rev) setContentRev(saved.content_rev);
         baselineRef.current = JSON.stringify(agentForm);
         showToast('Voice agent updated and synchronized with provider successfully.');
+        return { ok: true, contentRev: saved?.content_rev || contentRev };
       } else {
         const res = await axios.post('/api/agent', agentForm, {
           headers: { 'X-CSRF-Token': csrfToken }
@@ -900,10 +901,12 @@ export default function AgentFormPage() {
         } else {
           navigate('/admin/agents');
         }
+        return { ok: true };
       }
     } catch (err) {
       console.error('Save error:', err);
       showToast(err.response?.data?.message || err.response?.data?.error || 'Failed to save agent.', 'danger');
+      return { ok: false };
     } finally {
       setSaving(false);
     }

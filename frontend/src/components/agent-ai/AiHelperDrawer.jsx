@@ -115,6 +115,7 @@ export default function AiHelperDrawer({
   const [input, setInput] = useState(initialMessage);
   const [jobUrl, setJobUrl] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [savingForm, setSavingForm] = useState(false);
   const [limits, setLimits] = useState(null);
   const sessionRef = useRef(null);
   const bodyRef = useRef(null);
@@ -185,14 +186,15 @@ export default function AiHelperDrawer({
 
   const { job } = useJobPoller(jobUrl, { onDone });
 
-  const send = async (text, mode = 'chat') => {
+  const send = async (text, mode = 'chat', { skipDirtyCheck = false, baseRevOverride = null } = {}) => {
     const message = String(text || '').trim();
-    if (busy || (!message && mode === 'chat')) return;
-    if (isDirty) {
+    if (busy || savingForm || (!message && mode === 'chat')) return;
+    if (!skipDirtyCheck && isDirty) {
       push({
         role: 'assistant',
         kind: 'dirty',
-        text: 'You have unsaved changes in the form. Save or discard them first, so my change and yours do not overwrite each other.'
+        text: 'You have unsaved changes in the form. Save or discard them first, so my change and yours do not overwrite each other.',
+        pending: { text: message, mode }
       });
       return;
     }
@@ -203,13 +205,40 @@ export default function AiHelperDrawer({
     try {
       const data = await aiRequest(`/api/agent/${agentId}/ai-helper`, {
         method: 'POST',
-        body: { message, mode, history: history(), baseRev: agent?.content_rev, clientRequestId: newRequestId() }
+        body: { message, mode, history: history(), baseRev: baseRevOverride ?? agent?.content_rev, clientRequestId: newRequestId() }
       });
       if (data.session?.id) sessionRef.current = data.session.id;
       setJobUrl(`/api/agent/${agentId}/ai-helper/${data.job.id}`);
     } catch (err) {
       setBusy(false);
       push({ role: 'assistant', kind: err.status === 429 ? 'text' : 'error', text: err.message || 'Could not reach the AI helper.' });
+    }
+  };
+
+  const resolveDirty = async (msg, action) => {
+    if (busy || savingForm) return;
+    setSavingForm(true);
+    let baseRevOverride = null;
+    try {
+      if (action === 'save') {
+        const res = await onSaveForm?.();
+        if (res && res.ok === false) return;
+        baseRevOverride = res?.contentRev || null;
+      } else {
+        onDiscardForm?.();
+      }
+      setMessages(prev => prev.filter(m => m !== msg));
+    } finally {
+      setSavingForm(false);
+    }
+    if (msg.pending) {
+      await send(msg.pending.text, msg.pending.mode, { skipDirtyCheck: true, baseRevOverride });
+    } else {
+      push({
+        role: 'assistant',
+        kind: 'text',
+        text: action === 'save' ? 'Form changes saved.' : 'Form changes discarded.'
+      });
     }
   };
 
@@ -316,8 +345,12 @@ export default function AiHelperDrawer({
               )}
               {m.kind === 'dirty' && (
                 <div className="aih-actions">
-                  <button type="button" className="btn btn-primary btn-sm" onClick={onSaveForm}>Save my changes</button>
-                  <button type="button" className="btn btn-outline-secondary btn-sm" onClick={onDiscardForm}>Discard them</button>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => resolveDirty(m, 'save')} disabled={busy || savingForm}>
+                    {savingForm ? 'Saving…' : 'Save my changes'}
+                  </button>
+                  <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => resolveDirty(m, 'discard')} disabled={busy || savingForm}>
+                    Discard them
+                  </button>
                 </div>
               )}
               {m.kind === 'conflict' && (
