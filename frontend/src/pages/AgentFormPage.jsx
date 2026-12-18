@@ -23,11 +23,14 @@ import {
   Gauge,
   Database,
   History,
-  AlertTriangle
+  AlertTriangle,
+  Play,
+  BookOpen
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { AGENT_USE_CASES, AGENT_OEMS } from '../config/constants';
 import AgentKnowledgeTab from '../components/AgentKnowledgeTab';
+import AgentSimulatorTab from '../components/AgentSimulatorTab';
 import AiHelperDrawer from '../components/agent-ai/AiHelperDrawer';
 import VersionHistoryModal from '../components/agent-ai/VersionHistoryModal';
 import { safeStorage } from '../components/agent-ai/api';
@@ -160,6 +163,8 @@ export default function AgentFormPage() {
   const baselineRef = useRef('');
   const [showHelper, setShowHelper] = useState(false);
   const [helperSeed, setHelperSeed] = useState('');
+  const [helperMode, setHelperMode] = useState('chat');
+  const [helperTriggerKey, setHelperTriggerKey] = useState(0);
   const [showHistory, setShowHistory] = useState(false);
   const [buildBanner, setBuildBanner] = useState(null);
   const [health, setHealth] = useState(null);
@@ -280,8 +285,10 @@ export default function AgentFormPage() {
     return () => { alive = false; };
   }, [isSuperAdminEdit, id]);
 
-  const openHelper = (seed = '') => {
+  const openHelper = (seed = '', mode = 'chat') => {
     setHelperSeed(seed);
+    setHelperMode(mode);
+    setHelperTriggerKey(k => k + 1);
     setShowHelper(true);
   };
 
@@ -1052,9 +1059,24 @@ export default function AgentFormPage() {
       {isSuperAdminEdit && buildBanner && (
         <div className={`alert ${buildBanner.toFill?.length ? 'alert-warning' : 'alert-success'} d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3 shadow-sm`} style={{ borderRadius: '14px' }}>
           <div>
-            <div className="fw-bold d-flex align-items-center gap-2">
+            <div className="fw-bold d-flex align-items-center gap-2 flex-wrap">
               {buildBanner.toFill?.length ? <AlertTriangle size={17} /> : <Sparkles size={17} />}
-              {buildBanner.toFill?.length ? 'Your AI agent is almost ready' : 'Your AI agent is ready'}
+              <span>{buildBanner.toFill?.length ? 'Your AI agent is almost ready' : 'Your AI agent is ready'}</span>
+              {Number.isFinite(Number(buildBanner.chars)) && (
+                <span className="badge rounded-pill bg-white text-dark border" style={{ fontSize: '0.72rem', fontWeight: 600 }}>
+                  {Number(buildBanner.chars).toLocaleString('en-US')} chars{buildBanner.ragMode ? ' · Compact RAG Mode' : ''}
+                </span>
+              )}
+              {buildBanner.ragVerification?.checked && (
+                <span
+                  className={`badge rounded-pill ${buildBanner.ragVerification.passed > 0 ? 'bg-success-subtle text-success border border-success-subtle' : 'bg-warning-subtle text-warning-emphasis border border-warning-subtle'}`}
+                  style={{ fontSize: '0.72rem', fontWeight: 600 }}
+                >
+                  {buildBanner.ragVerification.passed > 0
+                    ? `Live RAG Check: ${buildBanner.ragVerification.passed}/${buildBanner.ragVerification.total} queries matched`
+                    : 'RAG Indexing in Progress'}
+                </span>
+              )}
             </div>
             <div className="small mt-1">
               {buildBanner.toFill?.length ? (
@@ -1078,14 +1100,26 @@ export default function AgentFormPage() {
                 <Sparkles size={14} /> Fill with AI
               </button>
             ) : (
-              <button
-                type="button"
-                className="btn btn-sm btn-outline-success d-inline-flex align-items-center gap-1"
-                style={{ borderRadius: '8px', fontWeight: 600 }}
-                onClick={openTestCallModal}
-              >
-                <PhoneCall size={14} /> Place a test call
-              </button>
+              <div className="d-flex flex-wrap gap-2">
+                {isSuperAdminEdit && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary d-inline-flex align-items-center gap-1"
+                    style={{ borderRadius: '8px', fontWeight: 600 }}
+                    onClick={() => setActiveTab('simulator')}
+                  >
+                    <Play size={14} /> Run Stress Test Suite
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-success d-inline-flex align-items-center gap-1"
+                  style={{ borderRadius: '8px', fontWeight: 600 }}
+                  onClick={openTestCallModal}
+                >
+                  <PhoneCall size={14} /> Make Real Test Call
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -1101,17 +1135,37 @@ export default function AgentFormPage() {
               {health.longTurnsHigh && (
                 <li>In its last {health.calls} calls, {Math.round(health.longShare * 100)}% of agent turns were over 25 words. Long turns cause callers to interrupt or hang up.</li>
               )}
+              {health.kbGapStats?.kbGapsHigh && (
+                <li>
+                  In {health.kbGapStats.callsWithDeferrals} of the last {health.kbGapStats.callsSampled} calls, callers asked questions the agent deferred to the team
+                  {health.kbGapStats.samples?.[0]?.customerQuestion ? ` (e.g. "${health.kbGapStats.samples[0].customerQuestion}")` : ''}.
+                </li>
+              )}
               {(health.flags || []).map((flag) => <li key={flag.code}>{flag.message}</li>)}
             </ul>
           </div>
-          <button
-            type="button"
-            className="btn btn-sm btn-primary d-inline-flex align-items-center gap-1"
-            style={{ borderRadius: '8px', fontWeight: 600 }}
-            onClick={() => openHelper(health.fixRequest)}
-          >
-            <Sparkles size={14} /> Fix with AI
-          </button>
+          <div className="d-flex flex-wrap gap-2">
+            {health.kbGapStats?.kbGapsHigh && (
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-primary bg-white d-inline-flex align-items-center gap-1"
+                style={{ borderRadius: '8px', fontWeight: 600 }}
+                onClick={() => openHelper(health.learnKbRequest || '', 'learn_kb')}
+              >
+                <BookOpen size={14} /> Learn FAQs from Calls
+              </button>
+            )}
+            {(health.longTurnsHigh || (health.flags || []).length > 0) && (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary d-inline-flex align-items-center gap-1"
+                style={{ borderRadius: '8px', fontWeight: 600 }}
+                onClick={() => openHelper(health.fixRequest, 'chat')}
+              >
+                <Sparkles size={14} /> Fix with AI
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -1204,6 +1258,17 @@ export default function AgentFormPage() {
                   </span>
                 )}
               </button>
+              {isSuperAdminEdit && (
+                <button
+                  type="button"
+                  className={`btn btn-sm d-flex align-items-center gap-2 ${activeTab === 'simulator' ? 'btn-primary' : 'btn-light'}`}
+                  onClick={() => setActiveTab('simulator')}
+                  style={{ borderRadius: '8px', fontWeight: 700, fontSize: '0.85rem', padding: '8px 16px' }}
+                >
+                  <Play size={15} />
+                  5. Test & Simulate
+                </button>
+              )}
             </div>
 
             {/* Tab Contents */}
@@ -2692,6 +2757,17 @@ export default function AgentFormPage() {
                   showToast={showToast}
                 />
               )}
+
+              {/* TAB 5: PRE-FLIGHT SIMULATOR */}
+              {activeTab === 'simulator' && isSuperAdminEdit && (
+                <AgentSimulatorTab
+                  agentId={isEditMode ? id : agentForm.id}
+                  agentForm={agentForm}
+                  onKbUpdated={handleHelperApplied}
+                  onOpenRealTestCall={openTestCallModal}
+                  showToast={showToast}
+                />
+              )}
             </div>
 
             {/* Bottom Bar inside Card */}
@@ -2747,6 +2823,8 @@ export default function AgentFormPage() {
             onApplied={handleHelperApplied}
             onClose={() => setShowHelper(false)}
             initialMessage={helperSeed}
+            initialMode={helperMode}
+            triggerKey={helperTriggerKey}
           />
         )}
       </div>

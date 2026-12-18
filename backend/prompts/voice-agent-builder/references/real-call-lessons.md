@@ -40,11 +40,17 @@ From an audit of 42 live agents and 298 connected calls on this platform (Novemb
 - A short "Rule #0" of use-case hard rules at the top.
 - A call-data table with an "if empty" column.
 - A "not available, never guess" list and a "what you are NOT" section, plus one written deferral line.
-- BAD → GOOD pairs for a ban (the only filler ban that held), with no scripted line breaking it.
-- Narrow branches for already done / cancelled / denied order.
-- A location-to-branch map for multi-branch businesses.
+- Narrow branches for already done / cancelled / denied order / safety-critical defect.
+- A location-to-branch map for multi-branch businesses stored cleanly in RAG (`search_knowledge_base`) with zero hardcoded phone numbers unless transfer is configured.
 - A direct-transfer shortcut for callers who ask for a department.
-- One closing line plus `end_call` in the same turn.
-- Concrete facts with amounts in words.
-- Discovery plus mirroring for sales calls.
-- One clear goal with explicit "if no, close".
+- One 3-part closing line plus `end_call` in the same turn (separate warm happy close vs calm complaint close; zero filler opening words).
+- Concrete facts with amounts in words (`.. ` natural breath pauses without ellipses).
+- Discovery plus mirroring for sales calls (Model Lock + Fuel Lock; no filler usage questions).
+- One clear goal with explicit "if no, ask reason gently once, then close".
+
+## Additional dealership & automotive failures seen in v4/v5 audits (avoid every one)
+11. **Phantom visit confirmations:** Agents said a showroom visit was finalised when no calendar/booking API existed. → Always state the request is noted once inside closing, with the team confirming.
+12. **Calendar dates treated as closed weekdays:** An agent saw a plain date string (e.g. a numeric December date) and wrongly lectured that Sunday was closed, or assumed `"कल / परसों"` / `"किस समय आएंगे?"` ahead of the caller. → Apply closed-weekday checks ONLY when the caller speaks that weekday name; obey `day_only` scheduling when set.
+13. **STT garbling branch & rating words:** Regional branch names or numeric rating words came through phonetically distorted (`"बस"` instead of `"दस"`), causing fake `"I cannot hear you"` loops. → Keep dynamic phonetic/STT aliases in `Facts You Can Use`.
+14. **Blind answer-then-pitch leakage:** When a caller asked about workshop hours or service timing mid-call, the agent appended an unrelated branch list or appointment pitch instead of stopping cleanly after answering. → Answer every question in a multi-question turn completely, then stop cleanly.
+15. **Silent language switching on bare "Ok / Yes":** Short English confirmations switched a Hindi call to English mid-sentence, or `"सर / मैम"` leaked into calls configured strictly for `"जी"` honorifics. → Honour `Confirm First` vs `Auto Mirror` and strict `"जी"`-only address settings.

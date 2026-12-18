@@ -18,6 +18,10 @@ const REQUIRED_HEADINGS = [
 const PROMPT_TARGET_CHARS = 10000;
 const PROMPT_HARD_LIMIT = 20000;
 const PROMPT_FIELD_LIMIT = 45000;
+const RAG_PROMPT_TARGET_CHARS = 5500;
+const RAG_PROMPT_SOFT_LIMIT = 6500;
+const RAG_PROMPT_SOFT_CONSULTATIVE = 7500;
+const RAG_PROMPT_HARD_LIMIT = 10000;
 const GREETING_MAX_WORDS = 25;
 const SPOKEN_LINE_MAX_WORDS = 25;
 const SPOKEN_LINE_MAX_WORDS_CONSULTATIVE = 85;
@@ -30,9 +34,8 @@ const isIndicLanguage = (lang) => INDIC_LANGS.some(l => String(lang || '').toLow
 const normalizeApostrophes = (s) => String(s || '').replace(/[’‘]/g, "'");
 const norm = (s) => normalizeApostrophes(s).trim().toLowerCase();
 
-function normalizeSpokenBrand(text, language) {
-  if (!/hindi|hinglish/i.test(language || '')) return text;
-  return String(text || '').replace(/\bA\s*K\s*C\s+World\b|ए\s*के\s*सी\s+वर्ल्ड/gi, 'एकेसी वर्ल्ड');
+function normalizeSpokenBrand(text, _language) {
+  return String(text || '').replace(/\s+/g, ' ').trim();
 }
 
 function isNameCheckGreeting(greeting) {
@@ -136,7 +139,30 @@ function scriptShare(text, scriptRe) {
   return letters ? hits / letters : 0;
 }
 
-function checkPrompt(prompt, { language = 'Hindi', structure = 'new', additionalLanguages = [] } = {}) {
+const PHONE_LEAK_RE = /(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}|(?:\+91[\s-]?)?[6-9]\d{2}[\s-]?\d{3}[\s-]?\d{4}|\b1800[\s-]?\d{3,4}[\s-]?\d{3,4}\b/;
+const PHANTOM_BOOKING_RE = /(बुक\s+हो\s+ग(?:ई|या|यी)|बुकिंग\s+कन्फर्म|बुकिंग\s+पक्की|विज़िट\s+पक्की\s+कर\s+द(?:ी|ूँ)|पक्की\s+कर\s+द(?:ी|ूँ)|अपॉइंटमेंट\s+बुक\s+(?:हो|कर)|slot\s+(?:is\s+)?booked|appointment\s+(?:is\s+)?confirmed|visit\s+(?:is\s+)?confirmed|i\s+have\s+booked\s+your)/i;
+const HONORIFIC_TITLE_RE = /(?:^|[\s,।?!.])(?:सर|मैम|मैडम|sir|ma['’]?am|madam)(?=[\s,।?!.]|$)/i;
+const BANNED_CLOSING_STARTER_RE = /^(?:ठीक\s+है|अच्छा|ओके|ok|okay)(?:[\s,.।!]+|$)/i;
+const PROACTIVE_TIME_ASK_RE = /(?:किस\s+समय\s+(?:आ|पहुँच|विज़िट)|कितने\s+बजे\s+(?:आ|पहुँच|विज़िट)|सुबह\s+या\s+(?:दोपहर|शाम)|morning\s+or\s+evening|which\s+time\s+(?:suits|works)|what\s+time\s+(?:will|can)\s+you\s+(?:come|visit))/i;
+
+function extractSectionBody(prompt, headingName) {
+  const escaped = headingName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = String(prompt || '').match(new RegExp(`^##\\s*${escaped}\\s*$\\n([\\s\\S]*?)(?=^##\\s|$)`, 'im'));
+  return m ? m[1] : '';
+}
+
+function checkPrompt(prompt, {
+  language = 'Hindi',
+  structure = 'new',
+  additionalLanguages = [],
+  ragMode = false,
+  noPriceQuote = false,
+  noBranchPhones = false,
+  allowedTransferPhones = [],
+  honorificStyle = '',
+  scheduleDepth = '',
+  hasBookingTool = false
+} = {}) {
   const errors = [];
   const warnings = [];
   const text = String(prompt || '');
@@ -144,10 +170,20 @@ function checkPrompt(prompt, { language = 'Hindi', structure = 'new', additional
 
   if (!text.trim()) add(errors, 'empty', 'The prompt is empty.');
 
-  const limit = structure === 'new' ? PROMPT_HARD_LIMIT : PROMPT_FIELD_LIMIT;
-  const target = isConsultativePrompt(text) ? 15000 : PROMPT_TARGET_CHARS;
+  const limit = structure === 'new'
+    ? (ragMode ? RAG_PROMPT_HARD_LIMIT : PROMPT_HARD_LIMIT)
+    : PROMPT_FIELD_LIMIT;
+  const target = ragMode
+    ? (isConsultativePrompt(text) ? RAG_PROMPT_SOFT_CONSULTATIVE : RAG_PROMPT_SOFT_LIMIT)
+    : (isConsultativePrompt(text) ? 15000 : PROMPT_TARGET_CHARS);
   if (text.length > limit) add(errors, 'too_long', `The prompt is ${text.length.toLocaleString('en-US')} characters; the limit is ${limit.toLocaleString('en-US')}.`);
   else if (structure === 'new' && text.length > target) add(warnings, 'long', `The prompt is ${text.length.toLocaleString('en-US')} characters; aim for under ${target.toLocaleString('en-US')}.`);
+
+  if (structure === 'new' && ragMode) {
+    if (!/search_knowledge_base|\bknowledge base\b/i.test(text)) {
+      add(errors, 'missing_rag_tool_rule', 'Knowledge Bases are attached, so the prompt must instruct calling search_knowledge_base for detailed facts instead of guessing.');
+    }
+  }
 
   if (structure === 'new') {
     const missing = missingHeadings(text);
@@ -196,6 +232,14 @@ function checkPrompt(prompt, { language = 'Hindi', structure = 'new', additional
   const quoted = indic ? allQuoted.filter(hasIndicChars) : allQuoted;
   const digitLines = quoted.filter(hasDigits);
   if (digitLines.length) add(errors, 'digits_in_spoken_line', `${digitLines.length} spoken line${digitLines.length > 1 ? 's contain' : ' contains'} digits. Write numbers in words (digits were misread on live calls).`, digitLines[0]);
+  if (noPriceQuote) {
+    const PRICE_LEAK_RE = /(?:₹|rs\.?|inr|rupees?|रुपये|हज़ार|हजार|लाख|करोड़)\s*(?:[0-9०-९]|एक|दो|तीन|चार|पांच|पाँच|दस|बीस|तीस|पचास|सत्तर|अस्सी|नब्बे)|(?:[0-9०-९]+|एक|दो|तीन|चार|पांच|पाँच|दस|बीस|तीस|पचास|साठ|सत्तर|अस्सी|नब्बे)\s*(?:हज़ार|हजार|लाख|करोड़|rupees?|rs\.?)/i;
+    const DEFERRAL_RE = /(team|advisor|confirm|टीम|एडवाइजर|बताएगी|बताएंगे|कन्फर्म|नहीं|not quote|don't quote)/i;
+    const leakedPrice = allQuoted.find(q => PRICE_LEAK_RE.test(q) && !DEFERRAL_RE.test(q));
+    if (leakedPrice) {
+      add(errors, 'unapproved_price_in_script', 'Pricing mode is set to "None — Team will confirm", so spoken lines must not quote rupee amounts.', leakedPrice);
+    }
+  }
   const maxSpokenWords = isConsultativePrompt(text) ? SPOKEN_LINE_MAX_WORDS_CONSULTATIVE : SPOKEN_LINE_MAX_WORDS;
   const longLines = quoted.filter(q => wordCount(q) > maxSpokenWords);
   if (longLines.length) add(warnings, 'long_spoken_line', `${longLines.length} spoken line${longLines.length > 1 ? 's are' : ' is'} over ${maxSpokenWords} words. The agent will say them word for word.`, longLines[0]);
@@ -203,6 +247,52 @@ function checkPrompt(prompt, { language = 'Hindi', structure = 'new', additional
   if (doubleQ.length) add(warnings, 'two_questions_in_line', `${doubleQ.length} spoken line${doubleQ.length > 1 ? 's ask' : ' asks'} two questions.`, doubleQ[0]);
   const eitherOr = quoted.filter(isEitherOr);
   if (eitherOr.length) add(warnings, 'either_or_question', `${eitherOr.length} spoken line${eitherOr.length > 1 ? 's are' : ' is an'} either/or question${eitherOr.length > 1 ? 's' : ''}. Ask one open or yes/no question instead.`, eitherOr[0]);
+
+  if (noBranchPhones) {
+    const allowedDigits = new Set((allowedTransferPhones || []).map(p => String(p || '').replace(/\D/g, '').slice(-10)).filter(Boolean));
+    const lines = text.split('\n');
+    const leakedPhoneLine = lines.find((line) => {
+      if (/\b(?:never|do not|don't|banned)\b|नहीं|मत\b/i.test(line) && !/["“]/.test(line)) return false;
+      const m = line.match(PHONE_LEAK_RE);
+      if (!m) return false;
+      const normPhone = m[0].replace(/\D/g, '').slice(-10);
+      return !allowedDigits.has(normPhone);
+    });
+    if (leakedPhoneLine) {
+      add(errors, 'leaked_branch_phone', 'Zero Branch Phone Numbers mode is enabled, so dealership/workshop phone numbers must not appear in the prompt.', leakedPhoneLine.trim());
+    }
+  }
+
+  if (structure === 'new' && !hasBookingTool) {
+    const NOT_BOOKED_SAFE_RE = /(?:नोट\s+कर\s+ल(?:ी|ूँगी)|नहीं|never|not\s+(?:booked|confirmed)|do\s+not\s+say|avoid|avoided)/i;
+    const phantomLine = allQuoted.find(q => PHANTOM_BOOKING_RE.test(q) && !NOT_BOOKED_SAFE_RE.test(q));
+    if (phantomLine) {
+      add(errors, 'phantom_booking_claim', 'No booking tool is configured, so spoken lines must say the request is noted for team confirmation rather than claiming booked/confirmed.', phantomLine);
+    }
+  }
+
+  if (honorificStyle === 'ji_only') {
+    const sirLeak = allQuoted.find(q => HONORIFIC_TITLE_RE.test(q) && !/\b(never|avoid|banned)\b|नहीं|मत/i.test(q));
+    if (sirLeak) {
+      add(warnings, 'honorific_leak', 'Honorific mode is set to "जी only", so spoken lines should avoid "सर / मैम / sir / ma\'am".', sirLeak);
+    }
+  }
+
+  if (scheduleDepth === 'day_only') {
+    const proactiveTime = allQuoted.find(q => PROACTIVE_TIME_ASK_RE.test(q) && !/\b(never|avoid|don't)\b|नहीं|मत/i.test(q));
+    if (proactiveTime) {
+      add(warnings, 'proactive_time_ask_when_day_only', 'Scheduling depth is "Ask Day Only", so spoken lines should ask for the preferred visit day instead of arrival time.', proactiveTime);
+    }
+  }
+
+  const closingBody = extractSectionBody(text, 'Ending the Call');
+  if (closingBody) {
+    const closingQuotes = extractQuotedLines(closingBody);
+    const badStarter = closingQuotes.find(q => BANNED_CLOSING_STARTER_RE.test(q));
+    if (badStarter) {
+      add(warnings, 'banned_closing_opener', 'Closing lines should not start with stock filler openers like "ठीक है / अच्छा / ओके". Start directly with warm acknowledgement.', badStarter);
+    }
+  }
 
   if (isIndicLanguage(language)) {
     const unquoted = text.replace(/"[^"\n]*"|“[^”\n]*”|`[^`\n]*`/g, '');
@@ -224,7 +314,7 @@ function checkPrompt(prompt, { language = 'Hindi', structure = 'new', additional
   };
 }
 
-function checkGreeting(greeting, { language = 'Hindi', allowedVariables = [], direction = 'outbound', consultative = false } = {}) {
+function checkGreeting(greeting, { language = 'Hindi', allowedVariables = [], direction = 'outbound', consultative = false, openingMode = 'auto_recommended' } = {}) {
   const errors = [];
   const warnings = [];
   const text = String(greeting || '').trim();
@@ -256,12 +346,12 @@ function checkGreeting(greeting, { language = 'Hindi', allowedVariables = [], di
   if (words > GREETING_MAX_WORDS) add(warnings, 'greeting_long', `The greeting is ${words} words. Keep it under ${GREETING_MAX_WORDS}.`);
   if (!/[?？]\s*["”]?\s*$/.test(text)) add(warnings, 'greeting_no_question', 'The greeting does not end with a question, so the customer does not know it is their turn.');
   if (questionMarks(text) > 1) add(warnings, 'greeting_two_questions', 'The greeting asks more than one question.');
-  if (consultative && direction !== 'inbound') {
+  if (consultative && direction !== 'inbound' && openingMode === 'auto_recommended') {
     if (!/(minute|मिनट|permission|अनुमति|बात\s+हो\s+सकती)/i.test(text)) add(warnings, 'consultative_greeting', 'This is a consultative sale greeting but it has no soft permission line.');
     if (/(सर्विस|इंश्योरेंस|कॉलिंग|सॉफ्टवेयर|प्रोडक्ट|डेमो|सीआरएम|CRM|service|insurance|calling|software|product|demo)/i.test(text)) {
       add(warnings, 'consultative_greeting_pitch', 'The consultative greeting mentions the product or service. Keep it to name + company + permission.');
     }
-  } else if (/(दो\s+मिनट|अभी\s+बात\s+(?:हो\s+सकती|कर\s+सकते)|good\s+time|bad\s+time|a\s+minute\s+to\s+talk|free\s+to\s+talk|एक\s+मिनट\s+बात)/i.test(text)) {
+  } else if (openingMode !== 'custom_opener' && /(दो\s+मिनट|अभी\s+बात\s+(?:हो\s+सकती|कर\s+सकते)|good\s+time|bad\s+time|a\s+minute\s+to\s+talk|free\s+to\s+talk|एक\s+मिनट\s+बात)/i.test(text)) {
     add(warnings, 'greeting_permission_gate', 'The greeting asks for permission to talk. State the reason and ask one relevant question instead.');
   }
   if (direction === 'inbound' && /\{\{\s*customer_name\s*\}\}/i.test(text)) add(warnings, 'greeting_name_inbound', 'Leave {{customer_name}} out of an inbound greeting.');
@@ -310,9 +400,43 @@ function checkEngagement({ systemInstruction = '', firstMessage = '', direction 
   return warnings;
 }
 
-function checkAgentText({ systemInstruction, firstMessage, language, structure = 'new', allowedVariables = [], direction = 'outbound', additionalLanguages = [], consultative = false }) {
-  const p = checkPrompt(systemInstruction, { language, structure, additionalLanguages });
-  const g = checkGreeting(firstMessage, { language, allowedVariables, direction, consultative: consultative || isConsultativePrompt(systemInstruction) });
+function checkAgentText({
+  systemInstruction,
+  firstMessage,
+  language,
+  structure = 'new',
+  allowedVariables = [],
+  direction = 'outbound',
+  additionalLanguages = [],
+  consultative = false,
+  ragMode = false,
+  noPriceQuote = false,
+  noBranchPhones = false,
+  allowedTransferPhones = [],
+  honorificStyle = '',
+  scheduleDepth = '',
+  hasBookingTool = false,
+  openingMode = 'auto_recommended'
+}) {
+  const p = checkPrompt(systemInstruction, {
+    language,
+    structure,
+    additionalLanguages,
+    ragMode,
+    noPriceQuote,
+    noBranchPhones,
+    allowedTransferPhones,
+    honorificStyle,
+    scheduleDepth,
+    hasBookingTool
+  });
+  const g = checkGreeting(firstMessage, {
+    language,
+    allowedVariables,
+    direction,
+    consultative: consultative || isConsultativePrompt(systemInstruction),
+    openingMode
+  });
   const e = checkEngagement({ systemInstruction, firstMessage, direction, consultative: consultative || isConsultativePrompt(systemInstruction) });
   return {
     ok: p.ok && g.ok,
@@ -335,6 +459,10 @@ module.exports = {
   PROMPT_TARGET_CHARS,
   PROMPT_HARD_LIMIT,
   PROMPT_FIELD_LIMIT,
+  RAG_PROMPT_TARGET_CHARS,
+  RAG_PROMPT_SOFT_LIMIT,
+  RAG_PROMPT_SOFT_CONSULTATIVE,
+  RAG_PROMPT_HARD_LIMIT,
   GREETING_MAX_WORDS,
   SPOKEN_LINE_MAX_WORDS,
   SPOKEN_LINE_MAX_WORDS_CONSULTATIVE,
@@ -351,5 +479,9 @@ module.exports = {
   checkEngagement,
   checkAgentText,
   detectStructure,
-  formatIssues
+  formatIssues,
+  PHONE_LEAK_RE,
+  PHANTOM_BOOKING_RE,
+  HONORIFIC_TITLE_RE,
+  BANNED_CLOSING_STARTER_RE
 };

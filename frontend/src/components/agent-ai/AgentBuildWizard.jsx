@@ -1,35 +1,67 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { ArrowLeft, Sparkles, Check, AlertCircle, Gift, PencilLine, RotateCcw, Bot } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Sparkles,
+  Check,
+  AlertCircle,
+  Gift,
+  RotateCcw,
+  Bot,
+  Building2,
+  Car,
+  Globe,
+  PhoneCall,
+  Users,
+  Layers,
+  ShieldCheck,
+  ListChecks,
+  SlidersHorizontal,
+  Wand2
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { AGENT_OEMS, AGENT_USE_CASES } from '../../config/constants';
-import QuestionForm from './QuestionForm';
+import { getDefaultSegmentForOem, getModelsFor } from '../../config/oemCatalog';
+import {
+  getDefaultVariablesForUseCase,
+  getDefaultFlowForUseCase,
+  getDefaultPersuasionConfig,
+  resolvePersuasionUseCaseKey,
+  getFeedbackPresets,
+  getUseCaseBlueprint
+} from '../../config/useCaseBlueprints';
+import QuestionField from './QuestionField';
+import BuilderSelect from './BuilderSelect';
 import BuilderKnowledgePicker from './BuilderKnowledgePicker';
+import ModelPricingSelector from './ModelPricingSelector';
+import BranchHoursEditor from './BranchHoursEditor';
+import VariablePicker from './VariablePicker';
+import FlowBuilder from './FlowBuilder';
+import FeedbackQuestionBuilder from './FeedbackQuestionBuilder';
+import CustomQaDrawer from './CustomQaDrawer';
+import Step3ReviewStudio from './Step3ReviewStudio';
 import { useJobPoller } from './useJobPoller';
 import { aiRequest, newRequestId, safeStorage } from './api';
 import {
-  UNIVERSAL_QUESTION_GROUPS,
-  UNIVERSAL_QUESTIONS,
   answerProblems,
-  answerToText,
-  isQuestionVisible,
-  resolveQuestion,
-  pruneAnswers
+  inferSetupDefaults
 } from '../../config/agentBuilderQuestions';
 
 const STEPS = [
-  { id: 'basics', label: 'About the agent' },
-  { id: 'followups', label: 'A few more details' },
-  { id: 'review', label: 'Review' },
+  { id: 'basics', label: 'Agent Setup' },
+  { id: 'followups', label: 'Use-Case Details' },
+  { id: 'review', label: 'Script & RAG Review' },
   { id: 'building', label: 'Building' }
 ];
 
 const BUILD_STAGES = [
-  { id: 'planning', label: 'Planning the call and what to capture' },
-  { id: 'writing', label: 'Writing the conversation' },
-  { id: 'checking', label: 'Checking quality against real-call lessons' },
-  { id: 'saving', label: 'Creating & syncing your agent' }
+  { id: 'planning', label: 'Splitting Script vs Main Knowledge Base & planning deliverables' },
+  { id: 'writing', label: 'Writing compact conversational voice script' },
+  { id: 'checking', label: 'Checking spoken-form, no-price & RAG tool rules' },
+  { id: 'saving', label: 'Syncing Knowledge Base & creating your agent' },
+  { id: 'verifying_rag', label: 'Verifying live Vistara RAG retrieval' }
 ];
 
 const stageIndex = (stage) => {
@@ -40,36 +72,130 @@ const stageIndex = (stage) => {
   return i === -1 ? 0 : i;
 };
 
-const DEFAULT_ANSWERS = {
-  call_direction: 'outbound',
-  language: 'Hindi',
-  voice_gender: 'female',
-  tone: 'warm',
-  handoff: 'team_callback'
+const USE_CASE_BADGES = {
+  'Sales-Cold calling': 'Sales',
+  'Sales-offer': 'Sales',
+  'Sales-lead inquiry': 'Sales',
+  'Sales-Feedback': 'Feedback',
+  'Sales-Lost leads': 'Sales',
+  'Free Service': 'Service',
+  'Paid Service': 'Service',
+  'Service-Offer': 'Service',
+  'Service-Lost customer': 'Service',
+  'Service-Feedback': 'Feedback',
+  'Annual Maintenance': 'Retention',
+  'Insurance Renewal': 'Retention',
+  'Inbound Helpline / Reception': 'Inbound',
+  'Other': 'Custom'
 };
 
+const USE_CASE_NEXT_HINTS = {
+  'Sales-offer': 'Next: Choose 2W/3W/4W models, set prices or "None", add showroom addresses & open days, then enter active offer details & validity.',
+  'Sales-Cold calling': 'Next: Select available OEM models, pricing mode, dealership hours, and qualification/pitch rules.',
+  'Sales-lead inquiry': 'Next: Select available models, finance/waiting-period facts, showroom hours, and test-drive booking flow.',
+  'Sales-Feedback': 'Next: Build multi-type feedback questions (Rating, Yes/No, Choice, Open) with optional hidden Answer/Reply Guides.',
+  'Sales-Lost leads': 'Next: Select available models, share win-back hooks, and set callback/revisit handling.',
+  'Free Service': 'Next: Select workshop locations, open days & hours, free vs chargeable items, and pickup/drop details.',
+  'Paid Service': 'Next: Set optional service package prices or "None", workshop timings, inclusions, and pickup/drop rules.',
+  'Service-Offer': 'Next: Enter workshop carnival/service discounts, labour vs parts scope, strict offer deadline, and open days.',
+  'Service-Lost customer': 'Next: Add workshop branches & hours, win-back service offer, and authorized workshop benefits.',
+  'Service-Feedback': 'Next: Customize multi-type service CSI questions with optional hidden Answer/Reply Guides & manager escalation.',
+  'Annual Maintenance': 'Next: Enter AMC plan tiers, coverage/exclusions, workshop hours, and renewal steps.',
+  'Insurance Renewal': 'Next: Enter partner insurers, add-on covers (Zero-Dep, RTI, Engine Protect), and quote callback rules.',
+  'Inbound Helpline / Reception': 'Next: Pick supported inbound departments (sales, service, parts, complaints, breakdown), safety priority & KB FAQs.',
+  'Other': 'Next: Define call direction, purpose, locations/timings, and custom RAG facts.'
+};
+
+const TARGET_BADGE = {
+  script: { text: 'Short Script', cls: 'is-script' },
+  kb: { text: 'Main KB (RAG)', cls: 'is-kb' },
+  both: { text: 'Script + KB', cls: 'is-both' }
+};
+
+const USE_CASE_OPTIONS = AGENT_USE_CASES.map((u) => ({
+  value: u,
+  label: u,
+  badge: USE_CASE_BADGES[u] || 'Custom'
+}));
+
+const OEM_OPTIONS = AGENT_OEMS.map((o) => ({
+  value: o,
+  label: o
+}));
+
 const DEFAULT_META = {
-  agent_name: '',
   oem: '',
   use_case: '',
+  dealer_name: '',
+  agent_name: '',
   user_id: '',
   calling_number_type: 'general',
   calling_number: ''
 };
 
+function createInitialStep2Data(meta = {}) {
+  const blueprint = getUseCaseBlueprint(meta.use_case);
+  const initialAnswers = {};
+  if (blueprint.isFeedback) {
+    initialAnswers.feedback_questions = getFeedbackPresets(meta.use_case);
+  }
+  return {
+    segment: getDefaultSegmentForOem(meta.oem),
+    selectedModels: [],
+    priceMode: 'none',
+    modelPrices: {},
+    branches: [{ name: '', address: '', city: '', closedDaysOverride: '' }],
+    hours: {
+      openAllDays: false,
+      openDays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+      openTime: '09:30 AM',
+      closeTime: '06:30 PM',
+      note: ''
+    },
+    voice: {
+      language: 'Hindi',
+      additional_languages: [],
+      voice_gender: 'female',
+      tone: 'warm',
+      handoff: 'team_callback',
+      handoff_phone: '',
+      handoff_department: '',
+      honorific_style: 'ji_only',
+      schedule_depth: 'day_only',
+      language_switch_policy: 'confirm_first'
+    },
+    useCaseAnswers: initialAnswers,
+    customQas: [],
+    flowMode: 'guided',
+    pastedFlowText: '',
+    variables: getDefaultVariablesForUseCase(meta.use_case),
+    flowSteps: getDefaultFlowForUseCase(meta.use_case),
+    branchRules: [],
+    persuasionConfig: getDefaultPersuasionConfig(meta.use_case),
+    openingConfig: { mode: 'auto_recommended', personaName: '', customLine: '' },
+    dataColumns: [
+      'Customer Name',
+      'Mobile Number',
+      ...getDefaultVariablesForUseCase(meta.use_case).map((v) => v.label)
+    ]
+  };
+}
+
 export default function AgentBuildWizard() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const draftKey = `alpflow_ai_build_draft_${user?.id || 'anon'}`;
+  const draftKey = `alpflow_ai_build_draft_v2_${user?.id || 'anon'}`;
 
   const [step, setStep] = useState('basics');
+  const [stage2Tab, setStage2Tab] = useState('models'); // 'models' | 'playbook' | 'flow' | 'fields'
+  const [simpleMode, setSimpleMode] = useState(true);
   const [alpflowMeta, setAlpflowMeta] = useState(DEFAULT_META);
-  const [answers, setAnswersRaw] = useState(DEFAULT_ANSWERS);
-  const setAnswers = (next) => setAnswersRaw(prev => pruneAnswers(typeof next === 'function' ? next(prev) : next));
-  const [followUps, setFollowUps] = useState([]);
-  const [followAnswers, setFollowAnswers] = useState({});
+  const [step2Data, setStep2Data] = useState(() => createInitialStep2Data(DEFAULT_META));
+  const [step2ContextKey, setStep2ContextKey] = useState('');
   const [knowledgeBases, setKnowledgeBases] = useState([]);
-  const [round, setRound] = useState(0);
+  const [step3Overrides, setStep3Overrides] = useState(null);
+  const [splitPreview, setSplitPreview] = useState(null);
+
   const [errors, setErrors] = useState({});
   const [metaErrors, setMetaErrors] = useState({});
   const [busy, setBusy] = useState(false);
@@ -105,13 +231,32 @@ export default function AgentBuildWizard() {
 
   useEffect(() => {
     const draft = safeStorage.get(draftKey);
-    if (draft?.answers) {
-      setAnswers({ ...DEFAULT_ANSWERS, ...draft.answers });
-      if (draft.alpflowMeta) setAlpflowMeta({ ...DEFAULT_META, ...draft.alpflowMeta });
-      setFollowUps(draft.followUps || []);
-      setFollowAnswers(draft.followAnswers || {});
+    if (draft?.alpflowMeta) {
+      setAlpflowMeta({ ...DEFAULT_META, ...draft.alpflowMeta });
+      if (draft.step2Data) {
+        const expectedTag = resolvePersuasionUseCaseKey(draft.alpflowMeta.use_case);
+        const savedPersuasion = draft.step2Data.persuasionConfig;
+        const stalePersuasion =
+          !savedPersuasion ||
+          !savedPersuasion.useCaseTag ||
+          savedPersuasion.useCaseTag !== expectedTag;
+        const initialDefaults = createInitialStep2Data(draft.alpflowMeta);
+        setStep2Data({
+          ...initialDefaults,
+          ...draft.step2Data,
+          voice: {
+            ...initialDefaults.voice,
+            ...(draft.step2Data.voice || {})
+          },
+          persuasionConfig: stalePersuasion
+            ? getDefaultPersuasionConfig(draft.alpflowMeta.use_case)
+            : savedPersuasion
+        });
+      }
+      setStep2ContextKey(draft.step2ContextKey || '');
       setKnowledgeBases(Array.isArray(draft.knowledgeBases) ? draft.knowledgeBases : []);
-      setRound(draft.round || 0);
+      if (draft.step3Overrides) setStep3Overrides(draft.step3Overrides);
+      if (draft.splitPreview) setSplitPreview(draft.splitPreview);
       if (draft.step && draft.step !== 'building') setStep(draft.step);
     }
     aiRequest('/api/ai-agent/config')
@@ -140,125 +285,239 @@ export default function AgentBuildWizard() {
 
   useEffect(() => {
     if (step === 'building') return;
-    safeStorage.set(draftKey, { alpflowMeta, answers, followUps, followAnswers, knowledgeBases, round, step });
-  }, [draftKey, alpflowMeta, answers, followUps, followAnswers, knowledgeBases, round, step]);
+    safeStorage.set(draftKey, {
+      alpflowMeta,
+      step2Data,
+      step2ContextKey,
+      knowledgeBases,
+      step3Overrides,
+      splitPreview,
+      step
+    });
+  }, [draftKey, alpflowMeta, step2Data, step2ContextKey, knowledgeBases, step3Overrides, splitPreview, step]);
 
   const skipToManual = () => navigate('/admin/agents/create?manual=1');
 
-  const followUpPayload = () => followUps
-    .filter(q => isQuestionVisible(q, followAnswers))
-    .map(q => ({ id: q.id, label: q.label, answer: answerToText(q, followAnswers[q.id]) }));
+  const blueprint = useMemo(
+    () => getUseCaseBlueprint(alpflowMeta.use_case),
+    [alpflowMeta.use_case]
+  );
+
+  const currentContextKey = `${alpflowMeta.oem}::${alpflowMeta.use_case}`;
+
+  const autoAgentName = useMemo(() => {
+    const dealer = alpflowMeta.dealer_name.trim();
+    const useCase = alpflowMeta.use_case.trim();
+    if (dealer && useCase) return `${dealer} — ${useCase}`;
+    if (dealer) return dealer;
+    if (alpflowMeta.oem && useCase) return `${alpflowMeta.oem} — ${useCase}`;
+    return 'New AI Voice Agent';
+  }, [alpflowMeta.dealer_name, alpflowMeta.use_case, alpflowMeta.oem]);
+
+  const displayAgentName = alpflowMeta.agent_name.trim() || autoAgentName;
+
+  const dealershipOptions = useMemo(() => ([
+    { value: '', label: 'Unassigned (Global)', sublabel: 'Available across all dealerships' },
+    ...users.map((u) => ({
+      value: u.id,
+      label: u.name ? u.name : u.email,
+      sublabel: u.name ? u.email : undefined
+    }))
+  ]), [users]);
+
+  const callingNumberOptions = useMemo(() => (
+    callingNumbers.map((c) => ({
+      value: c.number,
+      label: c.number,
+      sublabel: c.label || undefined
+    }))
+  ), [callingNumbers]);
+
+  const updateMetaField = (field, val) => {
+    setAlpflowMeta((prev) => ({ ...prev, [field]: val }));
+    if (metaErrors[field]) setMetaErrors((prev) => ({ ...prev, [field]: '' }));
+  };
+
+  const patchStep2 = (patch) => {
+    setStep2Data((prev) => ({ ...prev, ...patch }));
+  };
+
+  const updateUseCaseAnswer = (qId, val) => {
+    setStep2Data((prev) => ({
+      ...prev,
+      useCaseAnswers: {
+        ...(prev.useCaseAnswers || {}),
+        [qId]: val
+      }
+    }));
+    if (errors[qId]) setErrors((prev) => ({ ...prev, [qId]: '' }));
+  };
 
   const validateBasics = () => {
     const mErrs = {};
     if (!alpflowMeta.oem || !alpflowMeta.oem.trim()) mErrs.oem = 'Please select an OEM.';
     if (!alpflowMeta.use_case || !alpflowMeta.use_case.trim()) mErrs.use_case = 'Please select a Use Case.';
+    if (!alpflowMeta.dealer_name || !alpflowMeta.dealer_name.trim()) mErrs.dealer_name = 'Please enter the Dealer Name.';
+    if (alpflowMeta.calling_number_type === 'dedicated' && !String(alpflowMeta.calling_number || '').trim()) {
+      mErrs.calling_number = 'Please select or enter a Dedicated Calling Number.';
+    }
     setMetaErrors(mErrs);
 
-    const errs = answerProblems(UNIVERSAL_QUESTIONS, answers);
-    if (answers.handoff === 'transfer') {
-      const phone = String(answers.handoff_phone || '').trim();
-      if (!/^\+?[1-9]\d{7,14}$/.test(phone.replace(/[\s-]/g, ''))) {
-        errs.handoff_phone = 'Enter the number with country code, e.g. +919876543210.';
-      }
-    }
-    setErrors(errs);
-
     if (Object.keys(mErrs).length) {
-      document.getElementById('alpflow-assignment-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return false;
-    }
-    if (Object.keys(errs).length) {
-      const first = document.getElementById(`q-${Object.keys(errs)[0]}`) || document.getElementById(`q-${Object.keys(errs)[0]}-label`);
-      first?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      document.getElementById('alpflow-setup-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return false;
     }
     return true;
   };
 
-  const validateFollowUps = () => {
-    const errs = answerProblems(followUps, followAnswers);
-    setErrors(errs);
-    if (Object.keys(errs).length) {
-      const first = document.getElementById(`q-${Object.keys(errs)[0]}`) || document.getElementById(`q-${Object.keys(errs)[0]}-label`);
-      first?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return false;
-    }
-    return true;
-  };
-
-  const goFollowUps = async () => {
+  const goStep2 = () => {
     if (!validateBasics()) return;
     setMessage(null);
-    if (followUps.length && round > 0) {
-      setStep('followups');
-      window.scrollTo(0, 0);
-      return;
+    if (step2ContextKey !== currentContextKey) {
+      const fresh = createInitialStep2Data(alpflowMeta);
+      // Preserve branches/hours/voice if user already entered them and only tweaked OEM/Use Case
+      setStep2Data((prev) => ({
+        ...fresh,
+        branches: prev.branches?.length ? prev.branches : fresh.branches,
+        hours: prev.hours || fresh.hours,
+        voice: prev.voice || fresh.voice,
+        customQas: prev.customQas || []
+      }));
+      setStep2ContextKey(currentContextKey);
+      setStage2Tab('models');
+      setStep3Overrides(null);
+      setErrors({});
     }
-    setBusy(true);
-    const kbPayload = knowledgeBases.map(({ knowledge_base_id, enabled, priority, usage_hint }) => ({ knowledge_base_id, enabled, priority, usage_hint }));
-    try {
-      const data = await aiRequest('/api/ai-agent/follow-ups', { method: 'POST', body: { answers, knowledge_bases: kbPayload } });
-      setSessionActive(true);
-      setFollowUps(data.questions || []);
-      setRound(1);
-      setStep(data.questions?.length ? 'followups' : 'review');
-      window.scrollTo(0, 0);
-    } catch (err) {
-      if (err.code === 'AI_DISABLED' || err.code === 'DAILY_LIMIT') {
-        setMessage({ kind: 'warn', text: err.message });
-        return;
+    setStep('followups');
+    window.scrollTo(0, 0);
+  };
+
+  const validateStep2 = () => {
+    const standardQuestions = (blueprint.questions || []).filter((q) => q.type !== 'feedback_builder');
+    const errs = answerProblems(standardQuestions, step2Data.useCaseAnswers || {});
+
+    const fbQuestion = (blueprint.questions || []).find((q) => q.type === 'feedback_builder');
+    if (fbQuestion) {
+      const fbList = Array.isArray(step2Data.useCaseAnswers?.[fbQuestion.id])
+        ? step2Data.useCaseAnswers[fbQuestion.id]
+        : [];
+      const validFb = fbList.filter((item) => String(item?.question || '').trim());
+      if (validFb.length === 0) {
+        errs[fbQuestion.id] = 'Please include at least one feedback question.';
       }
-      setMessage({ kind: 'error', text: err.message || 'Could not prepare the next questions. Please try again.' });
-    } finally {
-      setBusy(false);
     }
+
+    if (step2Data.voice?.handoff === 'transfer') {
+      const phone = String(step2Data.voice.handoff_phone || '').trim();
+      if (!/^\+?[1-9]\d{7,14}$/.test(phone.replace(/[\s-]/g, ''))) {
+        errs.handoff_phone = 'Enter transfer number with country code, e.g. +919876543210.';
+      }
+    }
+
+    setErrors(errs);
+    if (Object.keys(errs).length) {
+      const firstKey = Object.keys(errs)[0];
+      const targetTab = firstKey === 'handoff_phone' ? 'models' : 'playbook';
+      setStage2Tab(targetTab);
+      setMessage({
+        kind: 'error',
+        text: `Please complete the highlighted required field${Object.keys(errs).length > 1 ? 's' : ''} in "${targetTab === 'models' ? 'Showroom & Models' : `${alpflowMeta.use_case} Details`}".`
+      });
+      setTimeout(() => {
+        const el = document.getElementById(`q-${firstKey}`) || document.getElementById('aib-step2-playbook');
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 80);
+      return false;
+    }
+    setMessage(null);
+    return true;
+  };
+
+  const fillSampleDealershipData = () => {
+    const seg = step2Data.segment || getDefaultSegmentForOem(alpflowMeta.oem);
+    const catalogModels = getModelsFor(alpflowMeta.oem, seg);
+    const sampleModels = step2Data.selectedModels?.length ? step2Data.selectedModels : catalogModels.slice(0, 2);
+    const nextAnswers = { ...(step2Data.useCaseAnswers || {}) };
+    for (const q of blueprint.questions || []) {
+      const cur = nextAnswers[q.id];
+      const isEmpty = cur === undefined || cur === null || cur === '' || (Array.isArray(cur) && cur.length === 0);
+      if (!isEmpty) continue;
+      if (q.type === 'multi' && Array.isArray(q.options) && q.options.length) {
+        nextAnswers[q.id] = [q.options[0].value];
+      } else if (q.type === 'radio' && Array.isArray(q.options) && q.options.length) {
+        nextAnswers[q.id] = q.options[0].value;
+      } else if (q.type === 'feedback_builder') {
+        nextAnswers[q.id] = getFeedbackPresets(alpflowMeta.use_case);
+      } else if (q.placeholder) {
+        nextAnswers[q.id] = String(q.placeholder).replace(/^e\.g\.\s*/i, '').trim();
+      }
+    }
+    const existingBranches = Array.isArray(step2Data.branches) ? step2Data.branches : [];
+    const filledBranches = existingBranches.some(b => b.name || b.address || b.city)
+      ? existingBranches
+      : [{ name: `${alpflowMeta.dealer_name || 'Main'} Showroom`, address: 'Station Road, Near Main Chowk', city: 'Pune', closedDaysOverride: '' }];
+    patchStep2({
+      segment: seg,
+      selectedModels: sampleModels,
+      branches: filledBranches,
+      useCaseAnswers: nextAnswers,
+      openingConfig: {
+        ...(step2Data.openingConfig || {}),
+        personaName: step2Data.openingConfig?.personaName || (step2Data.voice?.voice_gender === 'male' ? 'Rohan' : 'Ananya')
+      }
+    });
+    setErrors({});
+    setMessage({ kind: 'info', text: `Loaded ready-to-edit ${alpflowMeta.oem} (${alpflowMeta.use_case}) sample data. Review & customize as needed!` });
+  };
+
+  const refreshSplitPreview = async (nextOverrides = step3Overrides) => {
+    const preview = await aiRequest('/api/ai-agent/split-preview', {
+      method: 'POST',
+      body: { alpflowMeta, step2Data, step3Overrides: nextOverrides }
+    });
+    setSplitPreview(preview);
+    return preview;
+  };
+
+  const handleOverridesChange = (nextOverrides) => {
+    setStep3Overrides(nextOverrides);
+    refreshSplitPreview(nextOverrides).catch(() => {});
   };
 
   const goReview = async () => {
-    if (!validateFollowUps()) return;
+    if (!validateStep2()) return;
     setMessage(null);
-    if (round === 1) {
-      setBusy(true);
-      const kbPayload = knowledgeBases.map(({ knowledge_base_id, enabled, priority, usage_hint }) => ({ knowledge_base_id, enabled, priority, usage_hint }));
-      try {
-        const data = await aiRequest('/api/ai-agent/follow-ups', {
-          method: 'POST',
-          body: { answers, previous: followUpPayload(), knowledge_bases: kbPayload }
-        });
-        const norm = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-        const known = new Set(followUps.flatMap(q => [q.id, norm(q.label)]));
-        const fresh = (data.questions || []).filter(q => !known.has(q.id) && !known.has(norm(q.label)));
-        if (fresh.length) {
-          setFollowUps(prev => [...prev, ...fresh]);
-          setRound(2);
-          setMessage({ kind: 'info', text: 'Just a couple more questions so the agent never has to guess.' });
-          return;
-        }
-        setRound(2);
-      } catch {
-        setRound(2);
-      } finally {
-        setBusy(false);
-      }
+    setBusy(true);
+    try {
+      await refreshSplitPreview(step3Overrides);
+      setStep('review');
+      window.scrollTo(0, 0);
+    } catch (err) {
+      setMessage({ kind: 'error', text: err.message || 'Could not generate Script vs Knowledge Base preview.' });
+    } finally {
+      setBusy(false);
     }
-    setStep('review');
-    window.scrollTo(0, 0);
   };
 
   const startBuild = async () => {
     setBusy(true);
     setMessage(null);
     setFailedJob(null);
+    const inferredAnswers = inferSetupDefaults(alpflowMeta, {
+      ...(step2Data.voice || {}),
+      ...(step2Data.useCaseAnswers?.custom_direction ? { call_direction: step2Data.useCaseAnswers.custom_direction } : {})
+    });
     const kbPayload = knowledgeBases.map(({ knowledge_base_id, enabled, priority, usage_hint }) => ({ knowledge_base_id, enabled, priority, usage_hint }));
     try {
       const data = await aiRequest('/api/ai-agent/builds', {
         method: 'POST',
         body: {
-          answers,
-          followUps: followUpPayload(),
+          answers: inferredAnswers,
+          followUps: [],
           knowledge_bases: kbPayload,
           alpflowMeta,
+          step2Data,
+          step3Overrides,
           clientRequestId: requestId
         }
       });
@@ -310,100 +569,91 @@ export default function AgentBuildWizard() {
   const builds = config?.builds;
   const limitReached = Boolean(builds && !builds.unlimited && builds.remaining === 0 && !sessionActive);
   const limitText = !builds ? null
-    : builds.unlimited ? 'Agent builds are unlimited on your SuperAdmin account.'
-    : `Free today: ${builds.remaining} of ${builds.limit} agent build${builds.limit === 1 ? '' : 's'} left. Resets at midnight.`;
+    : builds.unlimited ? 'Unlimited builds on SuperAdmin'
+    : `${builds.remaining} of ${builds.limit} free build${builds.limit === 1 ? '' : 's'} left today`;
 
   const activeStep = step === 'building' ? 'building' : step;
   const stepPos = STEPS.findIndex(s => s.id === activeStep);
 
-  const selectedUserEmail = useMemo(() => {
+  const selectedUserLabel = useMemo(() => {
     if (!alpflowMeta.user_id) return 'Unassigned (Global)';
-    return users.find(u => u.id === alpflowMeta.user_id)?.email || alpflowMeta.user_id;
+    const match = users.find(u => u.id === alpflowMeta.user_id);
+    if (!match) return alpflowMeta.user_id;
+    return match.name ? `${match.name} (${match.email})` : match.email;
   }, [alpflowMeta.user_id, users]);
 
-  const reviewRows = useMemo(() => [
-    { q: 'OEM / Manufacturer', a: alpflowMeta.oem },
-    { q: 'CRM Use Case', a: alpflowMeta.use_case },
-    ...(alpflowMeta.agent_name ? [{ q: 'Agent Display Name', a: alpflowMeta.agent_name }] : []),
-    { q: 'Mapped Dealership User', a: selectedUserEmail },
-    ...UNIVERSAL_QUESTIONS.map(q => resolveQuestion(q, answers)).filter(q => isQuestionVisible(q, answers)).map(q => ({ q: q.label, a: answerToText(q, answers[q.id]), step: 'basics' })),
-    ...(knowledgeBases.length ? [{ q: 'Attached knowledge bases', a: knowledgeBases.map(k => `${k.name || k.knowledge_base_id}${k.usage_hint ? ` (${k.usage_hint})` : ''}`).join(', '), step: 'basics' }] : []),
-    ...followUps.filter(q => isQuestionVisible(q, followAnswers)).map(q => ({ q: q.label, a: answerToText(q, followAnswers[q.id]), step: 'followups' }))
-  ].filter(r => r.a), [alpflowMeta, selectedUserEmail, answers, knowledgeBases, followUps, followAnswers]);
+  const callerIdSummary = alpflowMeta.calling_number_type === 'dedicated'
+    ? `Dedicated (${alpflowMeta.calling_number || 'Number pending'})`
+    : 'General / Default Caller ID';
+
+  const dealerPlaceholder = alpflowMeta.oem && alpflowMeta.oem !== 'Other'
+    ? `e.g. Kadam ${alpflowMeta.oem}`
+    : 'e.g. Kadam Motors';
+
+  const nextStepHint = USE_CASE_NEXT_HINTS[alpflowMeta.use_case]
+    || 'Select an OEM, Use Case, and Dealer Name to tailor the next questions for your voice agent.';
 
   return (
-    <div className="container-fluid pt-2 pb-4 px-3" style={{ minHeight: '100vh', background: '#F9FAFB' }}>
-      <div className="mx-auto" style={{ maxWidth: 1280 }}>
-        {/* Header Bar */}
-        <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-          <div>
+    <div className="aib-page-shell">
+      <div className="aib-container">
+        {/* Top Hero Header */}
+        <header className="aib-hero-header">
+          <div className="aib-hero-left">
             <button
               type="button"
               onClick={() => navigate('/admin/agents')}
-              className="btn btn-link p-0 text-decoration-none text-secondary d-inline-flex align-items-center gap-2 mb-2"
-              style={{ fontSize: '0.85rem', fontWeight: 600 }}
+              className="aib-back-link"
             >
-              <ArrowLeft size={16} /> Back to Telephony Agents
+              <ArrowLeft size={15} /> Back to Telephony Agents
             </button>
-            <div className="d-flex align-items-center gap-3">
-              <div
-                style={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: 12,
-                  background: 'linear-gradient(135deg, #FF6B00 0%, #FF8800 100%)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#fff',
-                  boxShadow: '0 4px 12px rgba(255, 107, 0, 0.22)'
-                }}
-              >
+            <div className="aib-hero-title-row">
+              <div className="aib-hero-icon">
                 <Bot size={22} />
               </div>
               <div>
-                <div className="d-flex align-items-center gap-2">
-                  <h3 className="mb-0 text-dark fw-bold" style={{ fontSize: '1.35rem' }}>Build Voice Agent with AI</h3>
-                  <span className="badge rounded-pill d-inline-flex align-items-center gap-1" style={{ background: '#FFF7ED', color: '#C2410C', border: '1px solid #FED7AA', fontSize: '0.72rem' }}>
-                    <Sparkles size={11} /> AI Builder
+                <div className="aib-hero-title-line">
+                  <h1 className="aib-hero-title">Build Voice Agent</h1>
+                  <span className="aib-ai-pill">
+                    <Sparkles size={11} /> AI Studio
                   </span>
                 </div>
-                <p className="text-secondary small mb-0 mt-1" style={{ fontSize: '0.8rem' }}>
-                  Answer a few questions in plain words. AI generates the script, greeting & post-call capture and syncs.
+                <p className="aib-hero-subtitle">
+                  Short, natural voice scripts powered by structured RAG Knowledge Bases.
                 </p>
               </div>
             </div>
           </div>
 
           {step !== 'building' && (
-            <div className="d-flex align-items-center gap-2">
+            <div className="aib-hero-actions">
               <button
                 type="button"
-                className="btn btn-outline-secondary btn-sm px-3 py-2"
-                style={{ borderRadius: '10px', fontWeight: 600 }}
+                className="aib-ghost-btn"
                 onClick={skipToManual}
               >
-                Set up manually
+                Manual Setup
               </button>
             </div>
           )}
-        </div>
+        </header>
 
         {/* Stepper */}
-        <ol className="stepper" aria-label="Build progress">
-          {STEPS.map((s, i) => (
-            <li key={s.id} style={{ display: 'contents' }}>
-              <span className={`stepper-step${i === stepPos ? ' is-active' : i < stepPos ? ' is-done' : ''}`} aria-current={i === stepPos ? 'step' : undefined}>
-                <span className="stepper-dot">{i < stepPos ? <Check size={11} aria-hidden="true" /> : i + 1}</span>
-                {s.label}
-              </span>
-              {i < STEPS.length - 1 && <span className="stepper-line" aria-hidden="true" />}
-            </li>
-          ))}
-        </ol>
+        <div className="aib-stepper-card">
+          <ol className="stepper mb-0" aria-label="Build progress">
+            {STEPS.map((s, i) => (
+              <li key={s.id} style={{ display: 'contents' }}>
+                <span className={`stepper-step${i === stepPos ? ' is-active' : i < stepPos ? ' is-done' : ''}`} aria-current={i === stepPos ? 'step' : undefined}>
+                  <span className="stepper-dot">{i < stepPos ? <Check size={12} aria-hidden="true" /> : i + 1}</span>
+                  {s.label}
+                </span>
+                {i < STEPS.length - 1 && <span className="stepper-line" aria-hidden="true" />}
+              </li>
+            ))}
+          </ol>
+        </div>
 
         {config && config.enabled === false && (
-          <div className="alert alert-warning d-flex align-items-center gap-2 mb-3" style={{ borderRadius: '12px' }}>
+          <div className="alert alert-warning d-flex align-items-center gap-2 mb-3" style={{ borderRadius: '14px' }}>
             <AlertCircle size={18} />
             <div>
               AI building is turned off right now in Admin Settings. You can still{' '}
@@ -413,197 +663,567 @@ export default function AgentBuildWizard() {
         )}
 
         {message && (
-          <div className={`alert alert-${message.kind === 'error' ? 'danger' : message.kind === 'warn' ? 'warning' : 'info'} d-flex align-items-center gap-2 mb-3`} style={{ borderRadius: '12px' }}>
+          <div className={`alert alert-${message.kind === 'error' ? 'danger' : message.kind === 'warn' ? 'warning' : 'info'} d-flex align-items-center gap-2 mb-3`} style={{ borderRadius: '14px' }}>
             {message.kind === 'info' ? <Sparkles size={18} /> : <AlertCircle size={18} />}
             <div>{message.text}</div>
           </div>
         )}
 
+        {/* ── STEP 1: PAGE 1 SETUP ── */}
         {step === 'basics' && (
-          <div className="d-grid gap-3">
-            {/* Alpflow Assignment Card */}
-            <div id="alpflow-assignment-card" className="card border-0 shadow-sm p-4" style={{ borderRadius: '16px' }}>
-              <h6 className="text-uppercase text-secondary fw-bold mb-3" style={{ fontSize: '0.75rem', letterSpacing: '0.05em' }}>
-                Alpflow Assignment & Routing
-              </h6>
-              <div className="row g-3">
-                <div className="col-md-6">
-                  <label className="form-label small fw-bold text-dark">
-                    OEM (Manufacturer) <span className="text-danger">*</span>
-                  </label>
-                  <select
-                    className="form-select"
-                    style={{ borderRadius: '10px', fontSize: '0.88rem' }}
-                    value={alpflowMeta.oem}
-                    onChange={e => {
-                      setAlpflowMeta({ ...alpflowMeta, oem: e.target.value });
-                      if (metaErrors.oem) setMetaErrors(prev => ({ ...prev, oem: '' }));
-                    }}
-                    disabled={busy}
-                  >
-                    <option value="">Select OEM...</option>
-                    {AGENT_OEMS.map(o => <option key={o} value={o}>{o}</option>)}
-                  </select>
-                  {metaErrors.oem && <div className="aib-q-error">{metaErrors.oem}</div>}
+          <div className="aib-page1-grid">
+            <section id="alpflow-setup-card" className="aib-setup-card">
+              <div className="aib-card-section">
+                <div className="aib-section-head">
+                  <div className="aib-section-badge">
+                    <Layers size={15} />
+                  </div>
+                  <div>
+                    <h2 className="aib-section-title">Brand, Use Case &amp; Dealership Identity</h2>
+                    <p className="aib-section-desc">
+                      Choose the OEM and Use Case, then enter the Dealer Name your voice agent represents.
+                    </p>
+                  </div>
                 </div>
 
-                <div className="col-md-6">
-                  <label className="form-label small fw-bold text-dark">
-                    CRM Use Case <span className="text-danger">*</span>
-                  </label>
-                  <select
-                    className="form-select"
-                    style={{ borderRadius: '10px', fontSize: '0.88rem' }}
-                    value={alpflowMeta.use_case}
-                    onChange={e => {
-                      setAlpflowMeta({ ...alpflowMeta, use_case: e.target.value });
-                      if (metaErrors.use_case) setMetaErrors(prev => ({ ...prev, use_case: '' }));
-                    }}
-                    disabled={busy}
-                  >
-                    <option value="">Select Use Case...</option>
-                    {AGENT_USE_CASES.map(u => <option key={u} value={u}>{u}</option>)}
-                  </select>
-                  {metaErrors.use_case && <div className="aib-q-error">{metaErrors.use_case}</div>}
-                </div>
-
-                <div className="col-md-6">
-                  <label className="form-label small fw-bold text-dark">
-                    Agent Display Name (optional)
-                  </label>
-                  <input
-                    type="text"
-                    className="form-control"
-                    style={{ borderRadius: '10px', fontSize: '0.88rem' }}
-                    value={alpflowMeta.agent_name}
-                    onChange={e => setAlpflowMeta({ ...alpflowMeta, agent_name: e.target.value })}
-                    placeholder="Leave blank to auto-generate (e.g. Kadam Bajaj — Service)"
-                    maxLength={90}
-                    disabled={busy}
-                  />
-                </div>
-
-                <div className="col-md-6">
-                  <label className="form-label small fw-bold text-dark">
-                    Mapped Dealership User (optional)
-                  </label>
-                  <select
-                    className="form-select"
-                    style={{ borderRadius: '10px', fontSize: '0.88rem' }}
-                    value={alpflowMeta.user_id}
-                    onChange={e => setAlpflowMeta({ ...alpflowMeta, user_id: e.target.value })}
-                    disabled={busy}
-                  >
-                    <option value="">Unassigned (Global)</option>
-                    {users.map(u => (
-                      <option key={u.id} value={u.id}>{u.email}{u.name ? ` (${u.name})` : ''}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="col-md-6">
-                  <label className="form-label small fw-bold text-dark">Caller ID Mode</label>
-                  <select
-                    className="form-select"
-                    style={{ borderRadius: '10px', fontSize: '0.88rem' }}
-                    value={alpflowMeta.calling_number_type}
-                    onChange={e => setAlpflowMeta({ ...alpflowMeta, calling_number_type: e.target.value })}
-                    disabled={busy}
-                  >
-                    <option value="general">General / Default Caller ID</option>
-                    <option value="dedicated">Dedicated Calling Number</option>
-                  </select>
-                </div>
-
-                {alpflowMeta.calling_number_type === 'dedicated' && (
+                <div className="row g-3">
                   <div className="col-md-6">
-                    <label className="form-label small fw-bold text-dark">Dedicated Calling Number</label>
-                    {callingNumbers.length > 0 ? (
-                      <select
-                        className="form-select"
-                        style={{ borderRadius: '10px', fontSize: '0.88rem' }}
-                        value={alpflowMeta.calling_number}
-                        onChange={e => setAlpflowMeta({ ...alpflowMeta, calling_number: e.target.value })}
-                        disabled={busy}
-                      >
-                        <option value="">Select number...</option>
-                        {callingNumbers.map(c => (
-                          <option key={c.number} value={c.number}>{c.number}{c.label ? ` (${c.label})` : ''}</option>
-                        ))}
-                      </select>
-                    ) : (
+                    <label className="aib-field-label" htmlFor="setup-oem">
+                      OEM (Manufacturer) <span className="aib-q-req">*</span>
+                    </label>
+                    <BuilderSelect
+                      id="setup-oem"
+                      options={OEM_OPTIONS}
+                      value={alpflowMeta.oem}
+                      onChange={(val) => updateMetaField('oem', val)}
+                      placeholder="Select OEM..."
+                      searchPlaceholder="Search manufacturer..."
+                      icon={<Car size={16} />}
+                      error={Boolean(metaErrors.oem)}
+                      disabled={busy}
+                    />
+                    {metaErrors.oem && <div className="aib-q-error">{metaErrors.oem}</div>}
+                  </div>
+
+                  <div className="col-md-6">
+                    <label className="aib-field-label" htmlFor="setup-use-case">
+                      Use Case <span className="aib-q-req">*</span>
+                    </label>
+                    <BuilderSelect
+                      id="setup-use-case"
+                      options={USE_CASE_OPTIONS}
+                      value={alpflowMeta.use_case}
+                      onChange={(val) => updateMetaField('use_case', val)}
+                      placeholder="Select Use Case..."
+                      searchPlaceholder="Search use case..."
+                      icon={<Sparkles size={16} />}
+                      error={Boolean(metaErrors.use_case)}
+                      disabled={busy}
+                    />
+                    {metaErrors.use_case && <div className="aib-q-error">{metaErrors.use_case}</div>}
+                  </div>
+
+                  <div className="col-md-6">
+                    <label className="aib-field-label" htmlFor="setup-dealer-name">
+                      Dealer Name <span className="aib-q-req">*</span>
+                    </label>
+                    <div className={`aib-input-wrap${metaErrors.dealer_name ? ' is-error' : ''}`}>
+                      <Building2 size={16} className="aib-input-icon" />
                       <input
+                        id="setup-dealer-name"
                         type="text"
-                        className="form-control"
-                        style={{ borderRadius: '10px', fontSize: '0.88rem' }}
-                        value={alpflowMeta.calling_number}
-                        onChange={e => setAlpflowMeta({ ...alpflowMeta, calling_number: e.target.value })}
-                        placeholder="+9180XXXXXXXX"
+                        className="aib-input"
+                        value={alpflowMeta.dealer_name}
+                        onChange={(e) => updateMetaField('dealer_name', e.target.value)}
+                        placeholder={dealerPlaceholder}
+                        maxLength={120}
                         disabled={busy}
                       />
-                    )}
+                    </div>
+                    <p className="aib-field-hint">Spoken by the agent when introducing who is calling.</p>
+                    {metaErrors.dealer_name && <div className="aib-q-error">{metaErrors.dealer_name}</div>}
                   </div>
-                )}
+
+                  <div className="col-md-6">
+                    <label className="aib-field-label" htmlFor="setup-agent-name">
+                      Agent Name <span className="aib-field-optional">(optional)</span>
+                    </label>
+                    <div className="aib-input-wrap">
+                      <Bot size={16} className="aib-input-icon" />
+                      <input
+                        id="setup-agent-name"
+                        type="text"
+                        className="aib-input"
+                        value={alpflowMeta.agent_name}
+                        onChange={(e) => updateMetaField('agent_name', e.target.value)}
+                        placeholder={`Auto: ${autoAgentName}`}
+                        maxLength={90}
+                        disabled={busy}
+                      />
+                    </div>
+                    <p className="aib-field-hint">
+                      Leave blank to auto-name as <strong>{autoAgentName}</strong>.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="aib-card-divider" />
+
+              <div className="aib-card-section">
+                <div className="aib-section-head">
+                  <div className="aib-section-badge">
+                    <PhoneCall size={15} />
+                  </div>
+                  <div>
+                    <h2 className="aib-section-title">Dealership Mapping &amp; Caller ID</h2>
+                    <p className="aib-section-desc">
+                      Map this agent to a dealership account and choose which caller ID it dials from.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="row g-3">
+                  <div className="col-12">
+                    <label className="aib-field-label" htmlFor="setup-dealership-user">
+                      Mapped Dealership <span className="aib-field-optional">(optional)</span>
+                    </label>
+                    <BuilderSelect
+                      id="setup-dealership-user"
+                      options={dealershipOptions}
+                      value={alpflowMeta.user_id}
+                      onChange={(val) => updateMetaField('user_id', val)}
+                      placeholder="Unassigned (Global)"
+                      searchPlaceholder="Search dealership user or email..."
+                      icon={<Users size={16} />}
+                      disabled={busy}
+                    />
+                  </div>
+
+                  <div className="col-12">
+                    <span className="aib-field-label">Caller ID Mode</span>
+                    <div className="aib-caller-grid">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className={`aib-caller-card${alpflowMeta.calling_number_type === 'general' ? ' is-selected' : ''}`}
+                        onClick={() => updateMetaField('calling_number_type', 'general')}
+                      >
+                        <div className="aib-caller-card-top">
+                          <span className="aib-caller-icon">
+                            <Globe size={16} />
+                          </span>
+                          <span className="aib-caller-radio" aria-hidden="true" />
+                        </div>
+                        <div className="aib-caller-title">General / Default Caller ID</div>
+                        <div className="aib-caller-desc">Uses Alpflow&apos;s shared outbound calling pool.</div>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className={`aib-caller-card${alpflowMeta.calling_number_type === 'dedicated' ? ' is-selected' : ''}`}
+                        onClick={() => updateMetaField('calling_number_type', 'dedicated')}
+                      >
+                        <div className="aib-caller-card-top">
+                          <span className="aib-caller-icon">
+                            <PhoneCall size={16} />
+                          </span>
+                          <span className="aib-caller-radio" aria-hidden="true" />
+                        </div>
+                        <div className="aib-caller-title">Dedicated Calling Number</div>
+                        <div className="aib-caller-desc">Pins a dedicated phone line to this dealership agent.</div>
+                      </button>
+                    </div>
+                  </div>
+
+                  {alpflowMeta.calling_number_type === 'dedicated' && (
+                    <div className="col-12">
+                      <label className="aib-field-label" htmlFor="setup-dedicated-number">
+                        Dedicated Calling Number <span className="aib-q-req">*</span>
+                      </label>
+                      {callingNumbers.length > 0 ? (
+                        <BuilderSelect
+                          id="setup-dedicated-number"
+                          options={callingNumberOptions}
+                          value={alpflowMeta.calling_number}
+                          onChange={(val) => updateMetaField('calling_number', val)}
+                          placeholder="Select dedicated number..."
+                          searchPlaceholder="Search number or label..."
+                          icon={<PhoneCall size={16} />}
+                          error={Boolean(metaErrors.calling_number)}
+                          disabled={busy}
+                        />
+                      ) : (
+                        <div className={`aib-input-wrap${metaErrors.calling_number ? ' is-error' : ''}`}>
+                          <PhoneCall size={16} className="aib-input-icon" />
+                          <input
+                            id="setup-dedicated-number"
+                            type="text"
+                            className="aib-input"
+                            value={alpflowMeta.calling_number}
+                            onChange={(e) => updateMetaField('calling_number', e.target.value)}
+                            placeholder="+9180XXXXXXXX"
+                            maxLength={30}
+                            disabled={busy}
+                          />
+                        </div>
+                      )}
+                      {metaErrors.calling_number && <div className="aib-q-error">{metaErrors.calling_number}</div>}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+
+            {/* Right Column: Sticky Live Preview Card */}
+            <aside className="aib-preview-col">
+              <div className="aib-preview-card">
+                <div className="aib-preview-top">
+                  <div className="aib-preview-avatar">
+                    <Bot size={20} />
+                  </div>
+                  <div className="aib-preview-heading">
+                    <span className="aib-preview-kicker">Live Agent Preview</span>
+                    <h3 className="aib-preview-name">{displayAgentName}</h3>
+                  </div>
+                </div>
+
+                <div className="aib-preview-pills">
+                  <span className={`aib-preview-pill${alpflowMeta.oem ? ' is-filled' : ''}`}>
+                    {alpflowMeta.oem || 'OEM not selected'}
+                  </span>
+                  <span className={`aib-preview-pill${alpflowMeta.use_case ? ' is-filled' : ''}`}>
+                    {alpflowMeta.use_case || 'Use case not selected'}
+                  </span>
+                </div>
+
+                <dl className="aib-preview-list">
+                  <div>
+                    <dt>Dealer Name</dt>
+                    <dd className={alpflowMeta.dealer_name.trim() ? '' : 'is-muted'}>
+                      {alpflowMeta.dealer_name.trim() || 'Waiting for dealer name'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Mapped Dealership</dt>
+                    <dd>{selectedUserLabel}</dd>
+                  </div>
+                  <div>
+                    <dt>Caller ID</dt>
+                    <dd>{callerIdSummary}</dd>
+                  </div>
+                </dl>
+
+                <div className="aib-preview-next">
+                  <div className="aib-preview-next-head">
+                    <ShieldCheck size={15} />
+                    <span>Adaptive Step 2 Preview</span>
+                  </div>
+                  <p className="aib-preview-next-text">{nextStepHint}</p>
+                </div>
+              </div>
+            </aside>
+          </div>
+        )}
+
+        {/* ── STEP 2: USE-CASE DYNAMIC DETAILS ── */}
+        {step === 'followups' && (
+          <div className="d-grid gap-3">
+            {/* Compact Context Header Strip + Simple / Advanced Switch + Auto-Sample */}
+            <div className="aib-context-strip">
+              <div className="d-flex flex-wrap align-items-center gap-2">
+                <span className="aib-preview-pill is-filled">{alpflowMeta.oem}</span>
+                <span className="aib-preview-pill is-filled">{alpflowMeta.use_case}</span>
+                <span className="fw-bold text-dark small">{alpflowMeta.dealer_name}</span>
+                <button
+                  type="button"
+                  className="btn btn-link btn-sm p-0 text-decoration-none fw-semibold ms-1"
+                  style={{ color: '#EE5C06' }}
+                  onClick={() => setStep('basics')}
+                >
+                  Edit Setup
+                </button>
+              </div>
+              <div className="d-flex flex-wrap align-items-center gap-2">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-light border d-inline-flex align-items-center gap-1"
+                  style={{ borderRadius: '9px', fontSize: '0.76rem', fontWeight: 600 }}
+                  onClick={fillSampleDealershipData}
+                  disabled={busy}
+                  title="Pre-fill clean example values for this OEM & Use Case"
+                >
+                  <Wand2 size={13} color="#EE5C06" /> Fill Sample Data
+                </button>
+                <div className="aib-var-tabs" role="group" aria-label="Setup complexity mode">
+                  <button
+                    type="button"
+                    onClick={() => setSimpleMode(true)}
+                    className={`aib-var-tab ${simpleMode ? 'is-active' : ''}`}
+                    style={{ fontSize: '0.74rem', padding: '4px 10px' }}
+                  >
+                    Simple Setup
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSimpleMode(false)}
+                    className={`aib-var-tab ${!simpleMode ? 'is-active' : ''}`}
+                    style={{ fontSize: '0.74rem', padding: '4px 10px' }}
+                  >
+                    <SlidersHorizontal size={11} className="me-1" />
+                    Advanced Controls
+                  </button>
+                </div>
               </div>
             </div>
 
-            {UNIVERSAL_QUESTION_GROUPS.map((group) => (
-              <div key={group.id} className="card border-0 shadow-sm p-4" style={{ borderRadius: '16px' }}>
-                <h6 className="text-uppercase text-secondary fw-bold mb-3" style={{ fontSize: '0.75rem', letterSpacing: '0.05em' }}>
-                  {group.title}
-                </h6>
-                <QuestionForm questions={group.questions} answers={answers} onChange={setAnswers} errors={errors} disabled={busy} />
-                {group.id === 'data' && (
-                  <BuilderKnowledgePicker selected={knowledgeBases} onChange={setKnowledgeBases} disabled={busy} />
+            {/* Clean 4-Tab Section Switcher */}
+            <div className="aib-stage2-subtabs" role="tablist" aria-label="Agent configuration sections">
+              {[
+                {
+                  id: 'models',
+                  num: '1',
+                  label: 'Showroom & Models',
+                  hint: `${step2Data.selectedModels?.length || 0} models`,
+                  hasErr: Boolean(errors.handoff_phone)
+                },
+                {
+                  id: 'playbook',
+                  num: '2',
+                  label: `${alpflowMeta.use_case} Details`,
+                  hint: `${(blueprint.questions || []).length} items`,
+                  hasErr: Boolean(Object.keys(errors).some(k => k !== 'handoff_phone'))
+                },
+                {
+                  id: 'flow',
+                  num: '3',
+                  label: 'Call Flow & Agent Name',
+                  hint: `${(step2Data.flowSteps || []).length} steps`
+                },
+                {
+                  id: 'fields',
+                  num: '4',
+                  label: 'Lead Data Fields',
+                  hint: `${(step2Data.variables || []).length} selected`
+                }
+              ].map((t) => {
+                const active = stage2Tab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => { setStage2Tab(t.id); window.scrollTo(0, 0); }}
+                    className={`aib-stage2-tab ${active ? 'is-active' : ''} ${t.hasErr ? 'has-error' : ''}`}
+                  >
+                    <span className="aib-stage2-tab-num">{t.num}</span>
+                    <div className="text-start min-w-0">
+                      <div className="aib-stage2-tab-title">{t.label}</div>
+                      <div className="aib-stage2-tab-hint">{t.hint}</div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* SUB-TAB 1: SHOWROOM, MODELS & VOICE */}
+            {stage2Tab === 'models' && (
+              <div className="d-grid gap-3">
+                <ModelPricingSelector
+                  oem={alpflowMeta.oem}
+                  showPricing={Boolean(blueprint.showModelPricing)}
+                  pricingLabel={blueprint.pricingLabel || 'Model Pricing'}
+                  segment={step2Data.segment}
+                  selectedModels={step2Data.selectedModels}
+                  priceMode={step2Data.priceMode}
+                  modelPrices={step2Data.modelPrices}
+                  onChange={patchStep2}
+                  disabled={busy}
+                />
+
+                <BranchHoursEditor
+                  dealerName={alpflowMeta.dealer_name}
+                  branches={step2Data.branches}
+                  hours={step2Data.hours}
+                  voice={step2Data.voice}
+                  simpleMode={simpleMode}
+                  onChange={patchStep2}
+                  disabled={busy}
+                />
+                {errors.handoff_phone && (
+                  <div className="alert alert-danger py-2 px-3 small mb-0" style={{ borderRadius: '10px' }}>
+                    {errors.handoff_phone}
+                  </div>
                 )}
               </div>
-            ))}
-          </div>
-        )}
+            )}
 
-        {step === 'followups' && (
-          <div className="card border-0 shadow-sm p-4" style={{ borderRadius: '16px' }}>
-            <h5 className="fw-bold text-dark mb-1">
-              A few details about {answerToText(UNIVERSAL_QUESTIONS.find((q) => q.id === 'business_name'), answers.business_name) || 'your business'}
-            </h5>
-            <p className="text-secondary small mb-4">These help the agent answer real customer questions without guessing.</p>
-            <QuestionForm questions={followUps} answers={followAnswers} onChange={setFollowAnswers} errors={errors} disabled={busy} />
-          </div>
-        )}
+            {/* SUB-TAB 4: LEAD DATA FIELDS */}
+            {stage2Tab === 'fields' && (
+              <VariablePicker
+                useCase={alpflowMeta.use_case}
+                variables={step2Data.variables || []}
+                onChange={patchStep2}
+                disabled={busy}
+              />
+            )}
 
-        {step === 'review' && (
-          <div className="d-grid gap-3">
-            <div className="card border-0 shadow-sm p-4" style={{ borderRadius: '16px' }}>
-              <h5 className="fw-bold text-dark mb-1">Ready to build</h5>
-              <p className="text-secondary small mb-3">
-                Check your answers. The agent will open in the editor once created and synced to Vistara (usually 30–60 seconds).
-              </p>
-              <dl className="aib-kv">
-                {reviewRows.map((row, index) => (
-                  <div key={index} style={{ display: 'contents' }}>
-                    <dt>{row.q}</dt>
-                    <dd>{row.a}</dd>
+            {/* SUB-TAB 2: USE-CASE DETAILS, KNOWLEDGE & EXTRA Q&A */}
+            {stage2Tab === 'playbook' && (
+              <div className="d-grid gap-3">
+                <section id="aib-step2-playbook" className="aib-step2-card">
+                  <div className="aib-section-head">
+                    <div className="aib-section-badge">
+                      <ListChecks size={15} />
+                    </div>
+                    <div>
+                      <h2 className="aib-section-title">{alpflowMeta.use_case} — Offer &amp; Policy Details</h2>
+                      <p className="aib-section-desc">
+                        Fill in what applies to your dealership. Everything is organized automatically for calls and Knowledge Search.
+                      </p>
+                    </div>
                   </div>
-                ))}
-              </dl>
-              <div className="d-flex gap-2 mt-4">
-                <button type="button" className="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" style={{ borderRadius: '8px' }} onClick={() => setStep('basics')}>
-                  <PencilLine size={13} /> Edit answers
-                </button>
-                {followUps.length > 0 && (
-                  <button type="button" className="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" style={{ borderRadius: '8px' }} onClick={() => setStep('followups')}>
-                    <PencilLine size={13} /> Edit details
+
+                  <div className="aib-clean-q-list">
+                    {(blueprint.questions || []).map((q) => {
+                      if (q.type === 'feedback_builder') {
+                        const fbList = Array.isArray(step2Data.useCaseAnswers?.[q.id])
+                          ? step2Data.useCaseAnswers[q.id]
+                          : getFeedbackPresets(alpflowMeta.use_case);
+                        return (
+                          <div key={q.id} id={`q-${q.id}`} className="aib-clean-q-item">
+                            <label className="aib-q-label mb-1">
+                              {q.label}
+                              {q.required && <span className="aib-q-req">*</span>}
+                            </label>
+                            {q.help && <p className="aib-q-help">{q.help}</p>}
+                            <FeedbackQuestionBuilder
+                              useCase={alpflowMeta.use_case}
+                              questions={fbList}
+                              onChange={(nextList) => updateUseCaseAnswer(q.id, nextList)}
+                              disabled={busy}
+                            />
+                            {errors[q.id] && <div className="aib-q-error">{errors[q.id]}</div>}
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div key={q.id} className="aib-clean-q-item">
+                          <QuestionField
+                            question={q}
+                            value={step2Data.useCaseAnswers?.[q.id]}
+                            error={errors[q.id]}
+                            disabled={busy}
+                            onChange={(val) => updateUseCaseAnswer(q.id, val)}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <BuilderKnowledgePicker selected={knowledgeBases} onChange={setKnowledgeBases} disabled={busy} />
+                </section>
+
+                {!simpleMode && (
+                  <CustomQaDrawer
+                    customQas={step2Data.customQas || []}
+                    onChange={(customQas) => patchStep2({ customQas })}
+                    disabled={busy}
+                  />
+                )}
+              </div>
+            )}
+
+            {/* SUB-TAB 3: CALL FLOW & PERSUASION */}
+            {stage2Tab === 'flow' && (
+              <FlowBuilder
+                useCase={alpflowMeta.use_case}
+                dealerName={alpflowMeta.dealer_name}
+                language={step2Data.voice?.language || 'Hindi'}
+                voiceGender={step2Data.voice?.voice_gender || 'female'}
+                variables={step2Data.variables || []}
+                flowMode={step2Data.flowMode || 'guided'}
+                pastedFlowText={step2Data.pastedFlowText || ''}
+                flowSteps={step2Data.flowSteps || []}
+                branchRules={step2Data.branchRules || []}
+                openingConfig={step2Data.openingConfig}
+                persuasionConfig={step2Data.persuasionConfig}
+                simpleMode={simpleMode}
+                onChange={patchStep2}
+                disabled={busy}
+              />
+            )}
+
+            {/* Section Stepper Strip Inside Stage 2 */}
+            <div className="aib-stage2-nav-bar">
+              <div>
+                {stage2Tab !== 'models' && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-light border"
+                    style={{ borderRadius: '9px', fontWeight: 600 }}
+                    onClick={() => {
+                      const order = ['models', 'playbook', 'flow', 'fields'];
+                      const prevIdx = order.indexOf(stage2Tab) - 1;
+                      if (prevIdx >= 0) setStage2Tab(order[prevIdx]);
+                      window.scrollTo(0, 0);
+                    }}
+                  >
+                    ← Previous Section
+                  </button>
+                )}
+              </div>
+              <div className="d-flex align-items-center gap-2">
+                {stage2Tab !== 'fields' && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-primary bg-white d-inline-flex align-items-center gap-1"
+                    style={{ borderRadius: '9px', fontWeight: 700 }}
+                    onClick={() => {
+                      const order = ['models', 'playbook', 'flow', 'fields'];
+                      const nextIdx = order.indexOf(stage2Tab) + 1;
+                      if (nextIdx < order.length) setStage2Tab(order[nextIdx]);
+                      window.scrollTo(0, 0);
+                    }}
+                  >
+                    Next: {stage2Tab === 'models' ? `${alpflowMeta.use_case} Details` : stage2Tab === 'playbook' ? 'Call Flow & Agent Name' : 'Lead Data Fields'}
+                    <ArrowRight size={14} />
                   </button>
                 )}
               </div>
             </div>
+          </div>
+        )}
 
-            <div className="alert alert-info d-flex align-items-center gap-2 mb-0" style={{ borderRadius: '12px' }}>
-              <Gift size={18} />
-              <div className="small">
-                {sessionActive ? 'This build session is active; retrying does not start another session.' : limitText}
+        {/* ── STEP 3: SCRIPT VS MAIN KNOWLEDGE BASE SPLIT REVIEW ── */}
+        {step === 'review' && (
+          <div className="d-grid gap-3">
+            <Step3ReviewStudio
+              alpflowMeta={alpflowMeta}
+              step2Data={step2Data}
+              step3Overrides={step3Overrides}
+              splitPreview={splitPreview}
+              knowledgeBases={knowledgeBases}
+              selectedUserLabel={selectedUserLabel}
+              callerIdSummary={callerIdSummary}
+              displayAgentName={displayAgentName}
+              onEditStep1={() => setStep('basics')}
+              onEditStep2={() => setStep('followups')}
+              onChangeOverrides={handleOverridesChange}
+              busy={busy}
+            />
+
+            {limitText && (
+              <div className="alert alert-info d-flex align-items-center gap-2 mb-0" style={{ borderRadius: '12px' }}>
+                <Gift size={18} />
+                <div className="small">
+                  {sessionActive ? 'This build session is active; retrying does not start another session.' : limitText}
+                </div>
               </div>
-            </div>
+            )}
 
             {failedJob && (
               <div className="alert alert-danger d-flex align-items-center gap-2 mb-0" style={{ borderRadius: '12px' }}>
@@ -614,12 +1234,13 @@ export default function AgentBuildWizard() {
           </div>
         )}
 
+        {/* ── STEP 4: BUILDING ── */}
         {step === 'building' && (
-          <div className="card border-0 shadow-sm p-4 p-md-5 text-center" style={{ borderRadius: '16px' }} aria-live="polite">
+          <div className="card border-0 shadow-sm p-4 p-md-5 text-center" style={{ borderRadius: '18px' }} aria-live="polite">
             {failedJob ? (
               <div>
                 <AlertCircle size={32} className="text-danger mb-2" />
-                <h5 className="fw-bold text-dark">We couldn’t build the agent</h5>
+                <h5 className="fw-bold text-dark">We couldn&apos;t build the agent</h5>
                 <p className="text-secondary small">{failedJob.error || 'Something went wrong. Please try again.'}</p>
                 <div className="d-flex justify-content-center gap-2 mt-3">
                   <button type="button" className="btn btn-primary d-inline-flex align-items-center gap-1" style={{ borderRadius: '10px' }} onClick={() => setStep('review')}>
@@ -683,15 +1304,15 @@ export default function AgentBuildWizard() {
                   </button>
                 </div>
                 <p className="text-muted mt-2 mb-0" style={{ fontSize: '0.76rem' }}>
-                  Anything you skip makes the agent say “the team will confirm” instead of guessing.
+                  Anything you skip makes the agent say &ldquo;the team will confirm&rdquo; instead of guessing.
                 </p>
               </div>
             ) : (
               <div>
                 <Sparkles size={30} style={{ color: '#EE5C06' }} />
                 <h5 className="fw-bold text-dark mt-2 mb-1">Building your agent…</h5>
-                <p className="text-secondary small mb-4">This usually takes under a minute. You can leave this page; the build keeps going.</p>
-                <ol className="list-unstyled d-grid gap-2 mx-auto text-start" style={{ maxWidth: 360 }}>
+                <p className="text-secondary small mb-4">Syncing RAG Knowledge Base and writing a concise voice script.</p>
+                <ol className="list-unstyled d-grid gap-2 mx-auto text-start" style={{ maxWidth: 420 }}>
                   {BUILD_STAGES.map((stage, index) => {
                     const position = stageIndex(job?.stage);
                     const state = index < position ? 'done' : index === position ? 'active' : 'todo';
@@ -723,53 +1344,56 @@ export default function AgentBuildWizard() {
       {step !== 'building' && (
         <footer className="build-footer">
           <div className="build-footer-inner">
-            <div>
+            <div className="d-flex align-items-center gap-2">
               {step !== 'basics' && (
                 <button
                   type="button"
                   className="btn btn-outline-secondary"
                   style={{ borderRadius: '10px', fontWeight: 600 }}
-                  onClick={() => setStep(step === 'review' ? (followUps.length ? 'followups' : 'basics') : 'basics')}
+                  onClick={() => setStep(step === 'review' ? 'followups' : 'basics')}
                   disabled={busy}
                 >
                   Back
                 </button>
               )}
+              {step === 'basics' && (
+                <span className="build-footer-note">
+                  {limitText ? `${limitText} · ` : ''}Draft auto-saved locally
+                </span>
+              )}
             </div>
             <div className="d-flex align-items-center gap-3">
-              {step === 'basics' && <span className="build-footer-note">{limitText ? `${limitText} ` : ''}Answers are saved locally on this browser.</span>}
               {step === 'basics' && (
                 <button
                   type="button"
-                  className="glass-btn-primary px-4 py-2"
-                  style={{ borderRadius: '10px', fontWeight: 700 }}
-                  onClick={goFollowUps}
+                  className="aib-primary-cta"
+                  onClick={goStep2}
                   disabled={busy || config?.enabled === false}
                 >
-                  {busy ? 'Preparing questions…' : 'Next'}
+                  <span>Continue</span>
+                  <ArrowRight size={16} />
                 </button>
               )}
               {step === 'followups' && (
                 <button
                   type="button"
-                  className="glass-btn-primary px-4 py-2"
-                  style={{ borderRadius: '10px', fontWeight: 700 }}
+                  className="aib-primary-cta"
                   onClick={goReview}
                   disabled={busy}
                 >
-                  {busy ? 'Checking details…' : 'Next'}
+                  <span>{busy ? 'Preparing Script & RAG Split…' : 'Review Script & KB Split'}</span>
+                  {!busy && <ArrowRight size={16} />}
                 </button>
               )}
               {step === 'review' && (
                 <button
                   type="button"
-                  className="glass-btn-primary px-4 py-2 d-inline-flex align-items-center gap-2"
-                  style={{ borderRadius: '10px', fontWeight: 700 }}
+                  className="aib-primary-cta"
                   onClick={startBuild}
                   disabled={busy || limitReached || config?.enabled === false}
                 >
                   <Sparkles size={15} />
-                  {busy ? 'Starting build…' : 'Build agent'}
+                  <span>{busy ? 'Starting build…' : 'Build Agent & Sync KB'}</span>
                 </button>
               )}
             </div>

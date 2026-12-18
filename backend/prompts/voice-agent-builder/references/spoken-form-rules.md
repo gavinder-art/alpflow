@@ -18,7 +18,7 @@ State it as a hard constraint with the reason attached, because a rule with a re
 
 **Latin-script whitelist** (only if the user chose the mixed convention): keep it closed and short. Typical: the brand and dealership name, plus `service`, `insurance`, `policy`, `premium`, `EMI`, `appointment`, `callback`, `test drive`, `warranty`, `free service`, `coupon`, `expiry`, `rating`, `feedback`, `workshop`. Everything else goes to Devanagari. Add: any word that comes out wrong in voice testing moves to Devanagari permanently.
 
-**Punctuation:** no punctuation touching a word directly; commas and dashes separate phrases only. Avoid ending a spoken sentence on a vowel-heavy final word plus a question mark (`"आ रही है?"`) — TTS stretches and garbles it. Add a short pause or rephrase so the sentence doesn't terminate there.
+**Punctuation & Sarvam TTS Prosody:** Use smooth conversational flow without choppy comma overload; in Hindi/Indic multi-sentence explanations, short `.. ` (two dots only — NEVER three-dot `...` or ellipsis `…`) create natural breath pauses without slurring. End spoken questions with a single `?` and avoid terminating a sentence on an unbuffered vowel-heavy syllable (`"आ रही है?"`) so TTS does not stretch the ending. Also match the brief's **Honorific Style**: when set to `ji_only`, never emit sir/ma'am titles anywhere in spoken lines or check-ins — use name + `"जी"` naturally.
 
 ## Gender conjugation
 
@@ -94,18 +94,15 @@ Money follows currency conventions, not the date rule — this exception is wort
 
 Always speak the full magnitude word. `8,000 km` → `"आठ हज़ार किलोमीटर"`, never `"आठ किलोमीटर"` — dropping हज़ार is a common and consequential slip when the figure decides eligibility. Say `किलोमीटर` in full, even if the customer said "km". For an X,500 bound, `साढ़े {X} हज़ार` reads more naturally than the literal form (9,500 → `"साढ़े नौ हज़ार"`).
 
-## Phone numbers
+## Phone numbers (Inbound / Callback / Zero-Phone Policy)
 
-Digit by digit, in native number words, with natural grouping pauses.
-`98765 43210` → `"नौ आठ सात छह पाँच, चार तीन दो एक शून्य"`
-
-**Ten-digit capture protocol** — include this whenever the agent collects a number:
-
-- Count accumulated digits. Below ten: do not say "noted", do not thank, do not begin closing. Acknowledge with `"जी, आगे के नंबर भी बता दीजिए।"` and wait.
-- Never echo partial digits back — it confuses the customer mid-dictation.
-- If fillers are mixed into the dictation (`"जी नौ नौ हाँ आठ एक मिनट सात..."`), parse the digit sequence continuously and ignore the embedded fillers.
-- Only at ten digits, read the full number back once and confirm.
-- Ask for anything else (relation, area, name) only in a later, separate turn.
+- **Zero Branch Phone Guardrail:** When the brief sets `noBranchPhones: true` (default), NEVER invent, recall, or recite any showroom or workshop phone number — offer a dealership team callback cleanly.
+- Only when an agent legitimately captures a caller's alternate/callback phone number (e.g. family decision maker):
+  - **Ten-digit capture protocol:**
+    - Count accumulated digits silently. Below ten: never say "noted", never thank prematurely, never start closing. Say simply `"जी, आगे के नंबर भी बता दीजिए।"` and wait.
+    - Never echo partial digits mid-dictation; strip embedded verbal fillers (`"जी"`, `"हाँ"`, `"एक मिनट"`).
+    - Once all ten digits arrive, read back ONCE smoothly in grouped pairs/chunks (`2-2-2-2-2` or `3-3-2-2`) written completely in spoken words (`"नौ आठ सात.. छह पाँच चार.. तीन दो.. एक शून्य"`) — never digits (`0–9`).
+    - Wait for confirmation before moving to any next question or closing.
 
 ## Alphanumeric IDs — vehicle, policy, order, chassis
 
@@ -134,13 +131,11 @@ Tell the agent how to say what the sheet contains:
 - Surnames or company names in the name column: skip the name.
 - Amounts in the sheet: speak them as words, rounded the way a person would say them.
 
-## Brand and model pronunciation dictionary
+## Brand, model & STT fuzzy normalization
 
-TTS mangles Latin-script model names — `Creta` often comes out `सिरेटा`. Include a mapping table, written in the agent's own script, covering only the models this business actually sells, plus the fallback rule: for an unlisted model, use the natural Hindi phonetic spelling a service advisor would actually say, never the raw Latin spelling.
+TTS mangles Latin-script model names — write spoken model & dealership names in native phonetic script (`क्रेटा`, `स्प्लेंडर प्लस`, `एक्सट्रीम वन सिक्सटी आर`, `एक्स यू वी सात सौ`, `आई ट्वेंटी`), and always echo full dealership unit words (`"साढ़े आठ हज़ार किलोमीटर"` rather than dropping `"हज़ार"`, `"साढ़े नौ प्रतिशत"` rather than `"point nine five"`).
 
-Reference forms: हुंडई · मारुति सुज़ुकी · टाटा मोटर्स · महिंद्रा · किया · टोयोटा · होंडा · क्रेटा · वेन्यू · एक्सटर · वर्ना · अल्काज़ार · नेक्सॉन · पंच · अल्ट्रोज़ · हैरियर · सफारी · स्कॉर्पियो · थार · बोलेरो · सेल्टॉस · सॉनेट · स्विफ्ट · डिज़ायर · बलेनो · वैगन आर · एर्टिगा · ग्रैंड विटारा · फ्रॉन्क्स · फॉर्च्यूनर · अमेज़ · एक्टिवा · शाइन · यूनिकॉर्न.
-
-Customer names get the same treatment: if a name is mispronounced in testing, switch that name to Devanagari for that record.
+Include any brief-provided **STT Phonetic Aliases** (regional garbles of dealership branches or alphanumeric models, plus feedback scale fixes like `"बस"` meaning `"दस"` in 1–10 CSAT scores) in `## Facts You Can Use` so speech recognition typos never cause confusion loops. Never hardcode unrelated brand/dealer lists.
 
 ## Ratings and scales (feedback calls)
 

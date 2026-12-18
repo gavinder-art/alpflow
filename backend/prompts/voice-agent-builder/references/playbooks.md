@@ -6,33 +6,42 @@ Suggested deliverables are post-call questions for the agent's Deliverables fiel
 
 ---
 
-## 1. Service reminder (2W / 3W / car / appliance)
-- **Goal:** a day (and optionally time) the customer will bring the vehicle, or a clear "already done / not now / sold".
-- **Greeting:** name + company + the vehicle and due date when the sheet has them + "which day suits you?".
-- **Flow:** (1) due service + vehicle/date → (2) day → (3) one value (warranty stays valid) → (4) one convenience (pickup/drop or Express service) → (5) nearest branch or AMC → (6) close with "request noted, the workshop will confirm" (no booking tool). Use only the value points the facts support; skip a step when its fact is missing.
-- **Rules:** do not ask "which day?" as the first turn when the sheet has the model or due date — state it first · one value + one question per turn · never read a sample date.
-- **Exits:** already serviced → where/when (one question), next service, close · sold / no vehicle → believe, close · "I'll come myself / I'll call" → close at once · two deferrals → close · busy → one callback time, close.
-- **Objections:** "running fine" → service checks parts before problems show · "hardly driven" → due on km or time, whichever first · "too far" → pickup only if the facts say so · hard expiry (free-service coupon) → state the last valid date, no booking past it.
-- **Data sanity:** last-service dates years old → do not read the year; vehicle number → spoken form from spoken-form-rules.
-- **Deliverables:** Visit date (date), Visit time (short), Outcome (fixed: booked / already serviced / not now / sold / wrong number), Reason if not now (short).
+## 1. Free Service Reminder (2W / 3W / 4W / Tractor)
+- **Goal:** preferred visit day (or day+time if configured), or clear status (`already done / sold / deferred`), captured cleanly without false confirmation.
+- **Greeting:** honours `openingConfig`: either `Direct Purpose Hook` (caller + dealer + vehicle/service type due + preferred day ask) or `Auto Greeting`. Keep past/unused years out of spoken dates.
+- **Flow:** (1) state due service (`{{service_type}}` / fallback) + vehicle + due date cleanly (limit line only if applicable/asked) → (2) ask preferred day (`day_only` default unless brief sets `day_and_time`) → (3) add ONE concrete hook matching brief/KB (OEM warranty validity + genuine engine oil/parts) → (4) mention convenience perks (`Express Bay`, `Service on Wheels`, or `Pickup/Drop`) ONLY if configured in KB → (5) ask/confirm nearest branch cleanly via KB (zero hardcoded phone numbers) → (6) close once (`"रिक्वेस्ट नोट कर ली है, टीम कन्फर्म करेगी"`) + `end_call`.
+- **Rules:** separate calendar dates (`"आठ दिसंबर"`) strictly from weekly-off weekday checks; check closed day ONLY if caller says a closed weekday · never invent working hours, pickup charges, or slot guarantees.
+- **Exits & Objections:** already serviced → ask where/when gently once, note it, close · sold / wrong vehicle → accept respectfully, close · `"running fine"` → preventive check saves major faults later · `"hardly driven"` → service intervals depend on months as well as km.
+- **Deliverables (silent, U12):** Call outcome (Goal), Vehicle / Service discussed, Preferred visit day & branch, Reason if declined/deferred.
 
-## 2. Sales follow-up on an enquiry (dealer leads)
-- **Goal:** a showroom visit day or a callback time; or a clear "already bought / not interested".
-- **Flow (consultative pace):** (1) permission greeting → (2) **one complete explanation turn**: the reason, one specific detail, and the relevant benefits together in ordinary spoken sentences (who already uses it and what they gain, what the product is, range/capacity, warranty — only facts the brief supports), ending with one interest question that **names the vehicle/product** ("तो क्या आप <vehicle> लेने की सोच रहे हैं?"), asked **only once** → (3) test-drive bridge: why driving it tells more than hearing about it, then ask whether they would like to try it — **not which day** → (4) only discovery whose answer changes the next step (buying timeline, old-vehicle exchange — "टीम शोरूम पर आपकी गाड़ी देखकर एक्सचेंज की सही कीमत बता पाएगी" in the call language — area when it affects the visit), one at a time, briefly acknowledged; no minimum count, no filler questions → (5) visit day ("आप शोरूम किस दिन आना पसंद करेंगे?"), then time only if not given ("उस दिन कितने बजे तक आ पाएँगे?") → (6) read back day + date + any time, warm close, "the team will call to confirm", never "booked".
-- **Flow (quick pace):** (1) "you enquired about <model if known>" → (2) one open question about what they need (only if model unknown) → (3) answer questions; price and specs **only when asked**, one idea per turn; explain with 2–3 short sentences when asked → (4) visit day → (5) close "noted, the team will be ready".
-- **Never:** a vague interest question that does not name the vehicle/product; the same interest question twice in different words; the visit day asked in the test-drive invitation turn; benefits drip-fed one per turn to stretch the call; a discovery question whose answer changes nothing.
-- **Hard rules that worked (0 false bookings):** never claim a booking; once a model is named, talk only about that model; never suggest a day the customer did not say; ask day, then time in the next turn.
-- **Exits:** bought elsewhere → congratulate, close · two "not now" → close · "send details" → only if the team really sends them.
-- **Objections:** "too expensive" → label it, offer that the showroom explains finance options, no figures not in facts · "just looking" → fine, offer the visit once · competitor → one fact from the facts list, no bashing.
-- **Deliverables:** Interested model (short), Visit/callback date (date), Time (short), Purchase timeline (fixed), Outcome (fixed).
+## 1a. Paid Service Reminder (Health-Discovery First + 7-Angle Value Bank)
+- **Goal:** understand vehicle condition first, share ONE tailored benefit, and lock a workshop visit day (never hiding that it is paid).
+- **Flow:** (1) state regular/paid service due + ask **how the vehicle is running** (health discovery first) → (2) reflect caller's words + pitch ONE fresh benefit from the **7-Angle Value Bank** (never repeat a benefit in the same call): *(a) Mileage & clean engine oil, (b) Preventing minor wear from turning costly, (c) Brake/clutch safety check, (d) Genuine OEM parts protection, (e) Smooth pickup & vibration-free ride, (f) Strong resale value, (g) Engine oil aging even on low km* → (3) give the **Honest Cost Line** (*workshop inspects and confirms estimate before any work starts; never invent ₹ quotes*) → (4) ask preferred day (`day_only` default) → (5) branch confirmation via KB + close + `end_call`.
+- **Objections:** `"local mechanic is cheaper"` → genuine parts & trained technicians preserve warranty/resale without bashing · `"cost concern / after salary"` → workshop gives estimate upfront first, invite to bring whenever convenient or note preferred day.
 
-## 3. Cold call / outbound prospecting (no prior enquiry)
-- **Goal:** permission for a follow-up (meeting, demo, details) from a qualified prospect.
-- **Opener:** reason first, honestly cold: who is calling, the company, who you help and the one-line value, then one discovery question. Never claim they enquired. **For a consultative B2B sale, use §11a instead: soft permission, value, interest check, demo bridge, discovery, meeting callback.**
-- **Flow (discovery-first, worked in audit):** (1) one discovery question about their current way → (2) mirror their key words back as a question, let them describe the pain → (3) one-line relevant value tied to their words → (4) ask for the next step once.
-- **Exits:** not relevant to them → thank, close · two no's → close · "send it first" → if the team sends, accept that as the next step; do not push a meeting.
-- **Never:** either/or discovery questions, percentages or savings claims not in facts, a pitch longer than one idea per turn.
-- **Deliverables:** Current solution (short), Pain point in their words (short), Next step agreed (fixed), Callback time (short).
+## 1b. Service-Offer / Mega Service Carnival
+- **Goal:** inform active workshop offer clearly (`discount %, free wash/checkup, validity end date`), tie to periodic inspection due, and note preferred visit day.
+- **Flow:** (1) concise warm greeting + state active workshop offer & checkup relevance in 2–3 short smooth sentences (`.. ` pauses, zero inflated promises) → (2) verify interest / answer specific offer doubts from `search_knowledge_base` → (3) ask preferred visit day (`day_only` default) + branch via KB → (4) close with one sentence noting valid date + `end_call`.
+- **Rules:** strictly enforce exact offer scope (`"up to X% discount on labour only"` — never say spare parts or total bill is discounted/free unless stated); state offer end date truthfully without false urgency.
+
+## 1c. Annual Maintenance Package (AMC / Shield Plan)
+- **Goal:** tight ~60–75 second pitch covering paid AMC/smart-card savings, or immediate shortcut if caller is already a member.
+- **Flow:** (1) explain package benefit & exact labour/oil savings concisely + ask if caller already has the plan → **Shortcut if `Already a Member`:** congratulate & skip pitch straight to scheduling next periodic maintenance day → (2) if not a member, map ONE saving matched to caller concern (labour savings, resale value, pan-network card) → (3) honest disclosure (`paid annual package; exact plan price shared at workshop`) → (4) ask preferred day to inspect/enquire → close + `end_call`.
+
+## 2. Sales follow-up, enquiry & showroom offers (2W / EV / 4W / CV / Tractor)
+- **Goal:** a qualified buyer interest/model & preferred showroom visit day (or team callback), or respectful capture of `"already bought / deferred"`.
+- **Flow (respect `openingConfig`):**
+  - If **`Direct Purpose Hook`:** confirm the inquired vehicle/segment directly in greeting, answer questions from KB, and qualify missing decision drivers.
+  - If **`Auto Consultative`:** (1) permission greeting → (2) ONE complete explanation turn naming the offer/vehicle + 2–3 concrete facts (range/mileage/payload/warranty per KB) ending with one interest question naming the model → (3) test-drive / showroom experience bridge (why seeing/driving beats phone talk; ask interest, never day in this turn) → (4) **Zero Filler Discovery** (ask ONLY questions whose answer changes recommendation or next step: **Model Lock** once buyer picks one, **Fuel Lock** once Petrol/Diesel/CNG/EV is named, budget/exchange/payload only when unknown) → (5) ask preferred day (`day_only` vs `day_and_time` per brief) → (6) read back day + branch + warm close saying request noted & team will confirm (`end_call`).
+- **Hard rules (0 false bookings):** never say `"booked / confirmed / पक्की कर दी"` · never guess unquoted on-road prices, EMI, exchange value, or delivery dates · no filler usage questions if daily km doesn't change the model.
+- **Dealership Objections & Exits:** `Already Bought Elsewhere` → congratulate genuinely, ask once if same brand or competitor + why calmly, close cleanly · `Dealer Trust Doubt` → 1-line authorized OEM dealer + team support assurance · `Competitor / Fuel Switch` → compare facts honestly from KB + invite for test ride without bashing · `Family / Decision-Maker` → offer team callback or capture alternate 10-digit number cleanly.
+- **Deliverables (silent, U12):** Call outcome (Goal), Interested model & fuel/variant, Preferred visit day & branch, Blocker / Reason if deferred.
+
+## 3. Cold call / outbound prospecting (vehicle offers & CV fleet)
+- **Goal:** qualify need / existing vehicle cleanly without lying about any enquiry, invite for no-obligation showroom/test-ride visit, or note team callback.
+- **Opener & Pivot:** state dealer name & purpose honestly (`"no fake enquiry claim"`). If caller says **`Already Have Vehicle`**, ask its current condition/age gently → pivot cleanly to free exchange valuation + running-cost benefits + no-obligation visit (`"जानकारी लेने में कोई खर्च नहीं"`).
+- **Exits:** two clear refusals → polite close · wants WhatsApp/brochure first → promise team will share ONLY if enabled in KB/deliverables.
+- **Deliverables (silent, U12):** Call outcome (Goal), Current vehicle / Need captured, Next step agreed, Reason if declined.
 
 ## 4. Order confirmation / COD verification
 - **Goal:** yes (keep the order) or no (cancel) and, if yes, that they will accept and pay at delivery.
@@ -54,22 +63,26 @@ Suggested deliverables are post-call questions for the agent's Deliverables fiel
 - **Flow:** (1) arriving today + amount + phone on → (2) one question about the address or who will receive it → (3) one value (usage help, guarantee or WhatsApp support) → (4) answer product questions in one short sentence each → (5) close. Never ask "anything else?" repeatedly.
 - **Deliverables:** Will receive today (boolean), Concern raised (short).
 
-## 7. Feedback / survey (post-delivery, post-service, CSAT)
-- **Goal:** answers to N short questions, and any complaint captured faithfully.
-- **Flow:** (1) purpose in one line, no permission gate → (2) questions one per turn, in a fixed order, each ≤ 12 words → (3) react briefly to striking answers ("दस में दस — सुनकर बहुत अच्छा लगा") → (4) one open question for anything else → (5) if the rating is low, ask one reason and offer a next step → (6) close.
-- **Rules:** rating scale direction stated with the question that uses it · an unclear rating gets one clarification, not "noted" · a complaint switches to the complaint handling (apologise once, team will call) · never a cheerful close after a complaint.
-- **Deliverables:** one per survey question (fixed or number), Complaint (short), Overall rating (number).
+## 7. Feedback / CSAT Survey (Sales & Service Feedback)
+- **Goal:** honest feedback across configured questions, zero sales pitch, zero rating coaching, faithful complaint/defect logging.
+- **Flow:** (1) warm purpose greeting, no sales hook → (2) if caller says *"मैंने सर्विस नहीं करवाई / गाड़ी ड्राइवर ले गया था"*, run **`Step 1B` Recovery:** ask gently if a family member or driver visited/took delivery, and invite quick feedback or politely note who can give it before hanging up → (3) ask configured feedback questions one at a time in natural spoken words (state scale direction only on the specific question that needs it) → (4) **Contradiction Tolerance:** if caller mentions a complaint yet gives high rating, note both calmly without arguing → (5) **Safety-Critical Defect Rule:** if caller reports brake failure, smoke, fuel leak, or stalling, warn warmly *"सुरक्षा के लिए जाँच होने तक गाड़ी न चलाएँ"* and escalate urgently with manager callback (`end_call`) → (6) **Separate Closings (`C1` Happy vs `C2` Complaint):** warm thank-you for happy calls; calm, non-defensive empathetic apology + callback assurance for complaints (`end_call`).
+- **STT Check:** capture rating fixes configured in `Facts` (e.g. `"बस"` = `"दस"` in 1–10 scales).
+- **Deliverables (silent, U12):** Call outcome (Goal, incl. Complaint), Feedback question ratings/answers, Defect / Urgency flag (`High - Safety` / `Normal`), Summary notes.
 
 ## 8. Booking / data verification
 - **Goal:** confirm N booking details (model, colour, variant, amount, city) and capture corrections.
 - **Rules:** never state a figure that is not in the call data · if the customer asks "why are you asking, you already have this" → explain in one line (to make sure the booking is correct) and continue only if they agree · "I don't know" accepted immediately · each detail asked at most twice · repeated calls complaint → apologise, close.
 - **Deliverables:** one per verified field (fixed: correct / corrected / unknown), Correction details (short).
 
-## 9. Inbound reception and routing
-- **Goal:** understand the caller's need and route it (transfer, or capture name + need for a callback).
-- **Flow:** (1) greeting with the business name and "how can I help?" → (2) one clarifying question if the intent is unclear → (3) direct transfer when they ask for a department or person (worked well) → otherwise capture the minimum: name, need, best time, one field per turn → close.
-- **Rules:** answer simple questions from facts (timings, address) · never read the current time aloud as a check · business-hours logic is silent · never promise an appointment without a tool.
-- **Deliverables:** Caller need (fixed by department), Caller name (short), Callback time (short).
+## 9. Inbound Dealership Reception & Helpline Triage
+- **Goal:** listen empathetically, identify the caller's exact need, answer directly via `search_knowledge_base` or brief facts, or capture minimum callback/transfer details — never sounding like an IVR menu.
+- **Priority Matrix (Highest Priority Wins):**
+  1. **Safety / Breakdown / Accident (`Flow A`):** check physical safety immediately (`"क्या आप सुरक्षित जगह पर हैं?"`), instruct `एक सौ बारह` if injury/danger, advise not riding on brake/fuel/smoke faults, capture location & vehicle cleanly, escalate urgently.
+  2. **Angry / Repeat Complaint / Wrong Bill (`Flow B`):** let them finish completely, name the specific grievance, apologize once without defending, capture vehicle/reference detail, promise team callback (`end_call` calmly).
+  3. **Service Booking / Workshop Delay / Bill Doubt (`Flows C–E`):** capture service issue + preferred day (respect `day_only`), answer workshop timing/address from `search_knowledge_base`, or log delay/bill callback cleanly.
+  4. **New Vehicle Enquiry / Offer / Test Ride / Exchange (`Flows F–H`):** follow Model Lock & Fuel Lock from KB; never invent exact quotes or convert support calls into unsolicited sales pitches.
+  5. **Spare Parts / Accessories / Finance / Insurance / Warranty / Pending RC & Keys (`Flows I–M`):** give truthful general policy or KB answers, never say `"ये मेरा काम नहीं"`, log exact part/document request for concerned department callback.
+- **Deliverables (silent, U12):** Caller need / Department, Caller name (ask once gently before close if `"Customer"`), Vehicle / Reference, Urgency (`High` / `Normal`), Next step.
 
 ## 9a. Inbound sales enquiries
 - **Goal:** answer the caller's product questions from the facts and capture a next step (visit day, callback time) plus their name and interest.
@@ -124,8 +137,13 @@ Use this when the brief's pace says **consultative sale**. It is for higher-cons
 - **Rules:** no demo day before interest, and no day ask in the bridge turn; never a vague interest question that does not name what is offered, and never the same interest question twice in different words; no survey mode and no filler discovery (a question whose answer changes nothing does not belong on the call); if the customer asks for a time or is in a hurry, move on; no "बताइए" ending; never say booked/confirmed; if they give a window ("कल शाम"), offer one specific time inside it and confirm; spoken lines in native script (Devanagari for Hindi), not Roman Hindi.
 - **Deliverables:** OEM/brand, vehicle category, monthly volume, current process, main pain, meeting day/time window, decision maker.
 
-## 12. Renewal / collections / reminders with a deadline
-- **Goal:** commitment to pay or renew by a date.
-- **Flow:** (1) renewal date/amount in one line → (2) one value (cover continues, price stays, easy payment) → (3) one question about how they want to pay or when → (4) confirm the next step → close.
-- **Rules:** state the due amount and date once, in words · no threats, no legal language, no penalty figures not in facts · "already paid" → believe, close · financial hardship → empathy, team will call, close · one value + one question per turn.
-- **Deliverables:** Will pay/renew (fixed), Promised date (date), Reason if not (short).
+## 12. Automotive Insurance Renewal, Collections & Deadline Reminders
+- **Goal:** check whether renewal is already done or pending, educate gently without fear tactics, and lock a showroom visit day or advisor callback with required documents.
+- **Flow:** (1) warm reminder naming vehicle & expiry date (or safe fallback if blank; omit old year) + check if already renewed or pending → (2) handle special cases cleanly:
+  - **Already Renewed / Vehicle Sold:** congratulate cleanly / stop pitching (`"वाहन बिक चुका है तो चिंता की बात नहीं"`), close warmly.
+  - **Wrong Expiry Record:** accept customer's policy date respectfully (`"मैं दोनों तारीख नोट कर लेती हूँ"`), proceed softly.
+  - **Already Lapsed Policy:** explain calm importance of avoiding gaps & inspection needs if applicable — zero fear-mongering or panic threats.
+  - **Online Cheaper Quote / Coverage Doubt:** explain calmly via KB that quotes depend on IDV, zero-dep/add-ons, and NCB (`never match or invent premium figures`), offer team comparison callback.
+- **Documents Checklist:** remind caller calmly to bring RC copy and previous policy copy for faster renewal (if applicable in brief/KB).
+- **Exits & Multi-Question Turns:** answer every question in a multi-question turn (e.g. docs + online payment + showroom address) before asking preferred day/callback.
+- **Deliverables (silent, U12):** Call outcome (Goal), Policy / Vehicle status (`Pending / Lapsed / Renewed elsewhere / Sold`), Cover preference / Objection, Preferred day or callback time.

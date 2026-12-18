@@ -162,7 +162,7 @@ function summarizeUniversalAnswers(answers = {}) {
     .join('\n');
 }
 
-async function generateFollowUps(answers, { previous = [], knowledgeBases = [], usage = null, timeoutMs = 20000 } = {}) {
+async function generateFollowUps(answers, { alpflowMeta = null, previous = [], knowledgeBases = [], usage = null, timeoutMs = 20000 } = {}) {
   const prevText = previous.length
     ? previous.map(p => `- ${p.label}: ${Array.isArray(p.answer) ? p.answer.join(', ') : (p.answer || '(not answered)')}`).join('\n')
     : 'none yet';
@@ -175,7 +175,18 @@ async function generateFollowUps(answers, { previous = [], knowledgeBases = [], 
       return `- ${kb.name} [${kb.source_type}]${hint}${sections}`;
     }).join('\n')
     : 'none';
+  const metaLines = alpflowMeta
+    ? [
+      'Page 1 Dealership & Agent Setup:',
+      `- OEM (Manufacturer): ${alpflowMeta.oem || '(not specified)'}`,
+      `- CRM Use Case: ${alpflowMeta.use_case || '(not specified)'}`,
+      `- Dealer Name: ${alpflowMeta.dealer_name || '(not specified)'}`,
+      ...(alpflowMeta.agent_name ? [`- Agent Display Name: ${alpflowMeta.agent_name}`] : []),
+      ''
+    ]
+    : [];
   const user = [
+    ...metaLines,
     'Fixed answers from the business owner:',
     summarizeUniversalAnswers(answers),
     '',

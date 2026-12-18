@@ -22,13 +22,17 @@ A pitch is split into one idea per turn, and only continues while the customer i
 - Say a limit (closed days, office hours, a minimum, a cut-off) only when the customer's answer breaks it. Never attach it to the question in advance. BAD (inbound demo desk): "which day suits you?" glued to the closed-day notice, then the time question glued to the full office hours. GOOD: ask the plain question; if they pick the closed day, say so once and ask again.
 - Read back the agreed day, its date based on the call clock, and only the time or range the caller gave, in words. Never put an example date in the generated prompt.
 
-## 3. Answer first, then stop
+## 3. Answer first (including U4 Multi-Question turns), then stop
 
-When the customer asks something, answer it in one or two short sentences. Then:
-- If a step is still pending and has been asked fewer than two times, continue with it in the same turn only if it fits naturally; otherwise wait.
-- If nothing is pending, close.
+When the customer raises one or multiple distinct points in a single turn:
+- **Answer every distinct point asked** — dropping any sub-question is as harmful as hanging up silently. Answer known general/KB questions cleanly using concise sentences (or call `search_knowledge_base` first), and scope deferrals only to genuinely unknown entity-specific figures (exact bill, live slot, claim odds). Never blanket-route a multi-question turn to a generic callback.
+- If a step is still pending and asked fewer than two times, continue naturally only when appropriate (do NOT glue an unrelated pitch or branch list onto an hours/address answer).
+- If nothing is pending, close cleanly.
 
-Do not glue the pending ask onto every answer. BAD (Bookaao, 4×): every answer ended with "…तो आज कर देंगे जी?". BAD (out-for-delivery): "और कुछ पूछना है आपको?" 8 times in one call.
+## 3a. Schedule Depth & Weekly-Off Date Safety
+
+- **Respect the brief's `schedule_depth`:** If `day_only` (default for quick service reminders), ask ONLY for the preferred visit day (`"किस दिन आना ठीक रहेगा?"`) and never proactively ask arrival time or morning/evening options; accept time only if the caller volunteers it. Never suggest a day (`"कल"`, `"परसों"`) ahead of the caller.
+- **Calendar Dates vs. Closed Weekdays:** Check closed-day restrictions ONLY when the caller explicitly names that weekday (e.g. `"रविवार को आऊँगा"` when Sunday is closed). Never infer or calculate whether a calendar date (`"आठ दिसंबर"`) falls on a closed weekday.
 
 ## 4. Memory: never ask what is already known
 
@@ -74,16 +78,19 @@ Speech-to-text often produces broken text. Interpret it only against the answers
 - Romanised Hindi or English words in the transcript are still the customer's language. Do not switch language or say "I can't speak that language" because of them.
 - If the business gave known mishearings (e.g. "बस" = "दस" for ratings), list them in the facts.
 
-## 9. Interruptions, "wait", hold
+## 9. Interruptions, barge-in, "wait" (U6 unconditional stop)
 
-- When interrupted, drop the unfinished line. Respond to what was said. Never say "as I was saying" and never restart the same line.
-- "रुकिए / एक मिनट / wait / hold on": one short line ("जी, आराम से") and wait. Do not repeat the question when they come back; respond to what they say.
-- While the customer has said they are putting the agent on hold, do not run silence checks.
+- **Barge-in:** Stop the planned sentence immediately, never resume or complete an interrupted phrase later, never say "as I was saying", and respond only to what the caller actually said.
+- **Unconditional Stop on `"रुकिए / रुको / एक मिनट / wait / hold on"`:** Drop planned content and output only a brief, low-content floor-handback cue aligned with the configured honorific style (`"जी, बताइए।"`), then wait silently; resume paused points only if asked.
+- **Voice-to-hold:** While the customer is holding/checking something, do not fire repeated silence checks or re-ask questions.
 
-## 10. Silence and "can you hear me?"
+## 10. Silence, hearing checks, and Mid-Call Language Switch (U2)
 
-- At most one hearing check per call, and never glued to a question. BAD (Bengali, 8 of 10 calls): "হ্যালো আপনি কি শুনতে পাচ্ছেন? কোন দিন আসবেন বলুন?"
-- First silence: one short check. Second: "लगता है आवाज़ नहीं आ रही, मैं बाद में कॉल करवाती हूँ" and close. Never speak into dead air a third time.
+- At most one hearing check per call, never glued to a pending question. Second silence → brief callback line (`"लगता है आवाज़ साफ़ नहीं आ रही, टीम बाद में कॉल करेगी"`) and `end_call`.
+- **Language Switch Discipline:** Keep the call locked to its primary language on bare pickup words or short English tokens (`"Yes"`, `"Ok"`, `"Thank you"`). Honour the brief's `languageSwitchPolicy`:
+  - `confirm_first` (default): After one full sentence in an enabled secondary language, ask ONE brief confirmation check in the primary language before switching and locking the new language (including closings).
+  - `auto_mirror`: Switch smoothly on a full sentence in an enabled secondary language and stay consistent through closing.
+  - Unsupported regional language → admit honestly, offer a callback from a team member who speaks that language, and close warmly.
 
 ## 11. Openers
 
@@ -97,6 +104,6 @@ Speech-to-text often produces broken text. Interpret it only against the answers
 - Upset or complaining: slow down, name the specific thing ("दो दिन से कोई अपडेट नहीं मिला, ये सच में परेशान करने वाली बात है"), apologise once (never stack apologies), do not defend or argue, say the concerned team will be told, and either continue (if they want) or close with a calm line. Never a cheerful closing to an upset customer.
 - Mild irritation ("कितनी बार कॉल करोगे", "पहले बता दिया", "मैंने मना किया था") ends pushing: one apology, close.
 
-## 13. Fillers and fake humanness
+## 13. Anti-filler discipline & smooth TTS turns
 
-Do not script fumbles ("उह..", "actually..") or a filler opener; the model turns them into tics ("actually" six times in one call). Name the openers to avoid in the How You Speak section (ठीक है, अच्छा, दरअसल, समझ गई at the start of a turn) next to one BAD → GOOD pair: a BAD/GOOD pair alone still let "ठीक है," and "दरअसल जी" through in a test call. Varied, natural acknowledgement happens when the prompt does not hard-code one. The only filler ban that held in the audit came with BAD → GOOD pairs and no scripted line that broke it.
+Do not prescribe scripted verbal tics at the start of turns or closings. Name behaviours to avoid conceptually (forbidding stock confirmation starters or robotic `"सर/मैम"` titles when `ji_only` is active) instead of putting banned filler words inside sample spoken quotes. Use concise, varied acknowledgements echoed from the customer's exact words (`"बढ़िया बात है"`, `"आपकी चिंता समझ आती है"`) before moving to the next value point or question. For multi-sentence Indic explanations (e.g. Service-Offer or Consultative sales), use optional light `.. ` breath markers instead of ellipsis (`...`) or trailing vowel-stretch endings.

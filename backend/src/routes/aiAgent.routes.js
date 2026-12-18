@@ -6,6 +6,9 @@ router.use(superAdminMiddleware);
 
 router.get('/config', aiAgentController.getConfig);
 router.post('/follow-ups', aiAgentController.postFollowUps);
+router.post('/split-preview', aiAgentController.postSplitPreview);
+router.post('/test-rag-preview', aiAgentController.postTestRagPreview);
+router.post('/test-rag-coverage', aiAgentController.postTestRagCoverage);
 router.post('/builds', aiAgentController.postBuild);
 router.get('/builds/active', aiAgentController.getActiveBuildJob);
 router.get('/builds/:jobId', aiAgentController.getBuildJob);

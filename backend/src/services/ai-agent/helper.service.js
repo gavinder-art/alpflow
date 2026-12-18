@@ -406,7 +406,8 @@ function buildUserMessage({ agent, request, history, mode, transcripts, lookedUp
     '## User request now',
     request,
     mode === 'check' ? '\n(Mode: Check this agent — report the most important problems with quotes; ask whether to fix them unless the user already asked you to fix.)' : '',
-    mode === 'fix_calls' ? '\n(Mode: Fix from my recent calls — score the transcripts, report the top repeated failures with counts and quotes, find their causes in the prompt, then ask whether to apply the fixes unless the user already asked you to fix.)' : '',
+    mode === 'fix_calls' ? '\n(Mode: Fix from my recent calls — score the transcripts, report the top repeated failures with counts and quotes. IMPORTANT RAG-FIRST RULE: if the failures are unanswered business questions like prices, offers, timings, addresses, eligibility, pickup fees, or documents, propose `kb_operations` (`update_faq` or `create_faq`) instead of bloating the prompt; reserve `prompt_edits` for flow, turn length, or objection handling. Ask before applying unless instructed.)' : '',
+    mode === 'learn_kb' ? '\n(Mode: Learn FAQs from recent calls — inspect customer questions in the transcripts that the agent deferred or answered vaguely. Extract recurring factual questions and propose `kb_operations` (`update_faq` on an existing FAQ KB or `create_faq` if none exists; reuse existing FAQ questions cleanly rather than duplicating). Do NOT stuff new FAQ blocks into `system_instruction`.)' : '',
     '',
     '## Agent configuration (read-only context)',
     `Name: ${agent.agent_name}`,
@@ -1147,10 +1148,11 @@ async function runHelper(job, { signal, setStage }) {
     agent.knowledge_bases = kbContext.attached;
     const mode = input.mode || 'chat';
     const request = String(input.message || '').slice(0, 4000);
-    const transcripts = mode === 'fix_calls' ? await loadRecentTranscripts(agent.id) : [];
-    if (mode === 'fix_calls' && !transcripts.length) {
+    const usesTranscripts = mode === 'fix_calls' || mode === 'learn_kb';
+    const transcripts = usesTranscripts ? await loadRecentTranscripts(agent.id) : [];
+    if (usesTranscripts && !transcripts.length) {
       return {
-        result: { action: 'answer', reply: 'This agent has no connected calls with transcripts yet, so there is nothing to learn from. Try "Check this agent" instead.' },
+        result: { action: 'answer', reply: 'This agent has no connected calls with transcripts yet, so there is nothing to learn from. Try "Check this agent" or run the Pre-Flight Call Simulator first.' },
         usage: usage.toJSON()
       };
     }
@@ -1402,6 +1404,8 @@ module.exports = {
   buildPhoneMatchVariants,
   extractPreLookupPhone,
   loadAgentForUser,
+  applyAgentUpdateAndSync,
+  toLinkPayload,
   lookupCallsForHelper,
   loadRecentTranscripts,
   evaluateProposal,

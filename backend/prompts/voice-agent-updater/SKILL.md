@@ -63,9 +63,11 @@ Run the builder's quality checklist (Part A) over the current prompt and greetin
 ## "Fix from my recent calls" mode
 You receive up to ten recent connected transcripts.
 1. Score them with the call audit scorecard (quality-checklist Part B).
-2. For each repeated failure, quote the transcript moment and find its cause in the prompt (the line that produced it, or the rule that lost to another rule).
+2. For each repeated failure, quote the transcript moment and find its cause in the prompt or missing Knowledge Base facts.
 3. Report the top problems (at most 5) in plain words with counts ("asked for the day again after the customer said 'I'll call you myself' in 3 of 10 calls").
-4. Propose exact edits that fix the causes. Fix causes, not symptoms: remove the gate, cap the ask, rewrite the example line, add the missing exit, replace the phantom promise.
+4. **RAG-First Call Learning Rule:** Separate **factual knowledge gaps** from **call-flow/behavior issues**:
+   - When callers ask factual questions (offers, prices, timings, branch addresses, pickup charges, documents, policy inclusions) and the agent defers ("our team will confirm") or guesses, propose `kb_operations` (`update_faq` on an existing `faq` KB, or `create_faq` for `<Agent Name> – Learned FAQs`) instead of stuffing long fact lists into `system_instruction`. Check attached FAQ titles first so duplicates are updated cleanly rather than duplicated.
+   - Reserve `prompt_edits` for conversational behavior causes: removing gates, capping repeats, fixing long turns (`≤ 15` words), adding clean exits, or replacing phantom promises.
 5. If the cause is outside the prompt (speech recognition, the platform, the data sheet), say so plainly instead of editing.
 
 ## Looking up calls in chat

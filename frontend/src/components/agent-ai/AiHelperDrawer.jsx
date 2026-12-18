@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Sparkles, X, Send, Undo2, Check, Stethoscope, PhoneCall, RefreshCw } from 'lucide-react';
+import { Sparkles, X, Send, Undo2, Check, Stethoscope, PhoneCall, RefreshCw, BookOpen } from 'lucide-react';
 import QuestionForm from './QuestionForm';
 import { useJobPoller } from './useJobPoller';
 import { aiRequest, newRequestId } from './api';
@@ -102,6 +102,8 @@ export default function AiHelperDrawer({
   onApplied,
   onClose,
   initialMessage = '',
+  initialMode = 'chat',
+  triggerKey = 0,
   docked = false
 }) {
   const navigate = useNavigate();
@@ -143,8 +145,13 @@ export default function AiHelperDrawer({
   }, [messages, busy]);
 
   useEffect(() => {
-    if (initialMessage) setInput(initialMessage);
-  }, [initialMessage]);
+    if (triggerKey && initialMode && initialMode !== 'chat') {
+      send(initialMessage || '', initialMode);
+    } else if (initialMessage) {
+      setInput(initialMessage);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialMessage, initialMode, triggerKey]);
 
   useEffect(() => {
     if (docked) return undefined;
@@ -198,7 +205,13 @@ export default function AiHelperDrawer({
       });
       return;
     }
-    const label = message || (mode === 'check' ? 'Check this agent for problems.' : 'Look at my recent calls and fix what is going wrong.');
+    const label = message || (
+      mode === 'check'
+        ? 'Check this agent for problems.'
+        : mode === 'learn_kb'
+          ? 'Learn missing FAQs from recent calls for the Knowledge Base.'
+          : 'Look at my recent calls and fix what is going wrong.'
+    );
     push({ role: 'user', kind: 'text', text: label });
     setInput('');
     setBusy(true);
@@ -383,6 +396,9 @@ export default function AiHelperDrawer({
           </button>
           <button type="button" onClick={() => send('', 'fix_calls')} disabled={busy}>
             <PhoneCall size={12} /> Fix from my recent calls
+          </button>
+          <button type="button" onClick={() => send('', 'learn_kb')} disabled={busy}>
+            <BookOpen size={12} /> Learn FAQs from calls
           </button>
         </div>
         <div className="aih-input">

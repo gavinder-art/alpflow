@@ -1,0 +1,790 @@
+// Pre-Flight Call Simulator & Live/Local RAG Grounding Test Harness.
+// Simulates Vistara runtime turns (first_message, [ACTIVE CALL CONTEXT], search_knowledge_base tool calls)
+// and lets owners save missed answers straight into an editable FAQ Knowledge Base.
+const prisma = require('../../config/prisma');
+const vistaraService = require('../ai.service');
+const { generateJson, getFastModels } = require('./llm');
+const {
+  isConsultativePrompt,
+  isIndicLanguage,
+  PHONE_LEAK_RE,
+  PHANTOM_BOOKING_RE,
+  HONORIFIC_TITLE_RE
+} = require('./prompt-validators');
+const {
+  splitTextIntoChunks,
+  searchPreviewKnowledge
+} = require('./text-splitter.service');
+const {
+  getKnowledgeBaseSummariesForPrompt,
+  getKnowledgeBaseContent,
+  createTextOrFaqKb,
+  updateTextOrFaqKb
+} = require('./knowledge-helpers');
+const {
+  loadAgentForUser,
+  applyAgentUpdateAndSync,
+  toLinkPayload
+} = require('./helper.service');
+const { sanitizeAgentForClient } = require('./agent-helpers');
+const { DEFERRAL_RE } = require('./agent-health');
+const { AUTOMOTIVE_VARIABLE_LIBRARY, normalizeVariableKey } = require('../../config/useCaseBlueprints');
+
+const SAMPLE_BY_VAR_KEY = new Map(AUTOMOTIVE_VARIABLE_LIBRARY.map(v => [v.key, v.sampleValue]));
+
+const MAX_WORDS_PER_TURN = 25;
+
+const wordCount = (s) => String(s || '').replace(/\[[^\]]*\]/g, ' ').trim().split(/\s+/).filter(Boolean).length;
+
+function parseAgentParameters(parameters) {
+  if (Array.isArray(parameters)) return parameters;
+  if (typeof parameters === 'string' && parameters.trim()) {
+    try {
+      const parsed = JSON.parse(parameters);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+  return [];
+}
+
+function defaultValueForParam(param, agent) {
+  const key = normalizeVariableKey(param?.key || '');
+  const dbField = String(param?.db_field || '').toLowerCase();
+  if (dbField === 'name' || key.includes('customer_name') || key === 'name') return 'Rajesh Sharma';
+  if (dbField === 'number' || key.includes('mobile') || key.includes('phone')) return '+919876543210';
+  if (key.includes('dealer')) return agent?.dealer_name || agent?.agent_name || 'Our Dealership';
+  if (SAMPLE_BY_VAR_KEY.has(key)) return SAMPLE_BY_VAR_KEY.get(key);
+  if (key.includes('city')) return 'Pune';
+  if (key.includes('vehicle_model') || key.includes('model')) return agent?.oem ? `${agent.oem} Top Model` : 'Sedan Model';
+  if (key.includes('vehicle_number') || key.includes('reg')) return 'MH12AB1234';
+  if (key.includes('due_date') || key.includes('date')) return 'Saturday, 25th this month';
+  if (key.includes('service_type')) return '1st Free Service';
+  return 'Sample Value';
+}
+
+function extractSampleContext(agent, overrides = {}) {
+  const params = parseAgentParameters(agent?.parameters);
+  const ctx = {};
+  if (params.length > 0) {
+    for (const p of params) {
+      if (!p?.key) continue;
+      ctx[p.key] = defaultValueForParam(p, agent);
+    }
+  } else {
+    ctx.customer_name = 'Rajesh Sharma';
+    if (agent?.dealer_name) ctx.dealership_name = agent.dealer_name;
+    if (agent?.oem) ctx.vehicle_model = `${agent.oem} Popular Model`;
+  }
+  if (overrides && typeof overrides === 'object') {
+    for (const [k, v] of Object.entries(overrides)) {
+      if (typeof v === 'string' || typeof v === 'number') {
+        const clean = String(v).trim().slice(0, 120);
+        if (clean) ctx[String(k).slice(0, 60)] = clean;
+      }
+    }
+  }
+  return ctx;
+}
+
+function renderGreetingForContext(firstMessage, contextMap = {}) {
+  let out = String(firstMessage || '').trim();
+  for (const [k, v] of Object.entries(contextMap || {})) {
+    const re = new RegExp(`\\{\\{\\s*${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\}\\}`, 'gi');
+    out = out.replace(re, String(v || ''));
+  }
+  return out.replace(/\{\{\s*[^{}]+\s*\}\}/g, '').replace(/\s{2,}/g, ' ').trim();
+}
+
+function inspectSpokenTurn(text, { language = 'Hindi', consultative = false, jiOnly = false, checkNoPhones = true, hasBookingTool = false } = {}) {
+  const clean = String(text || '').trim();
+  const wc = wordCount(clean);
+  const guidelineLimit = consultative ? 18 : 15;
+  const tooLong = wc > MAX_WORDS_PER_TURN;
+  const overGuideline = wc > guidelineLimit;
+  const hasDigits = /[0-9०-९]/.test(clean);
+  const hasUnfilledToken = /\{\{[^}]+\}\}|(?<![{$])\{[A-Za-z_][A-Za-z0-9_ ]{0,40}\}/.test(clean);
+  const questionCount = (clean.match(/[?？]/g) || []).length;
+  const multipleQuestions = questionCount > 1;
+  const isDeferral = DEFERRAL_RE.test(clean);
+  const indicMismatch = isIndicLanguage(language) && wc >= 4 && !/[\u0900-\u0D7F]/.test(clean);
+  const NOT_BOOKED_SAFE_RE = /(?:नोट\s+कर\s+ल(?:ी|ूँगी)|नहीं|never|not\s+(?:booked|confirmed))/i;
+  const phantomBooking = !hasBookingTool && PHANTOM_BOOKING_RE.test(clean) && !NOT_BOOKED_SAFE_RE.test(clean);
+  const leakedPhone = checkNoPhones && PHONE_LEAK_RE.test(clean);
+  const honorificLeak = jiOnly && HONORIFIC_TITLE_RE.test(clean);
+
+  const issues = [];
+  if (tooLong) issues.push({ code: 'turn_too_long', severity: 'warn', message: `${wc} words (keep turns <= ${MAX_WORDS_PER_TURN} words for telephony).` });
+  else if (overGuideline) issues.push({ code: 'turn_over_guideline', severity: 'info', message: `${wc} words (ideal is <= ${guidelineLimit} words).` });
+  if (hasDigits) issues.push({ code: 'digits_spoken', severity: 'warn', message: 'Contains numeric digits; telephony TTS reads digits unreliably.' });
+  if (hasUnfilledToken) issues.push({ code: 'unfilled_token', severity: 'error', message: 'Contains an unfilled {{variable}} placeholder.' });
+  if (multipleQuestions) issues.push({ code: 'multiple_questions', severity: 'warn', message: 'Asks multiple questions in one turn.' });
+  if (phantomBooking) issues.push({ code: 'phantom_booking', severity: 'warn', message: 'Claimed slot/visit is booked without a live booking tool; say request is noted for team confirmation.' });
+  if (leakedPhone) issues.push({ code: 'leaked_phone', severity: 'warn', message: 'Quoted a phone number directly; avoid inventing or exposing showroom phone numbers.' });
+  if (honorificLeak) issues.push({ code: 'honorific_leak', severity: 'info', message: 'Used sir/ma\'am instead of warm "जी" addressing.' });
+  if (indicMismatch) issues.push({ code: 'romanised_turn', severity: 'info', message: `Expected ${language} native script for cleaner TTS pronunciation.` });
+  if (isDeferral) issues.push({ code: 'deferred_to_team', severity: 'info', message: 'Agent deferred this question to the team — consider saving an FAQ if you have the answer.' });
+
+  return {
+    wordCount: wc,
+    tooLong,
+    overGuideline,
+    hasDigits,
+    hasUnfilledToken,
+    multipleQuestions,
+    phantomBooking,
+    leakedPhone,
+    honorificLeak,
+    indicMismatch,
+    isDeferral,
+    issues
+  };
+}
+
+async function loadAgentKbRecords(agent) {
+  const attached = Array.isArray(agent?.knowledge_bases) && agent.knowledge_bases.length > 0
+    ? agent.knowledge_bases
+    : await prisma.agentKnowledgeBase.findMany({
+      where: { agent_id: agent.id },
+      include: { knowledge_base: true },
+      orderBy: [{ priority: 'desc' }, { created_date: 'asc' }]
+    }).catch(() => []);
+
+  return attached
+    .filter(link => link && link.enabled !== false)
+    .map(link => {
+      const kb = link.knowledge_base || link.knowledgeBase || link;
+      return {
+        id: link.knowledge_base_id || kb.id,
+        name: kb.name || 'Knowledge Base',
+        source_type: kb.source_type || 'text',
+        faqs: Array.isArray(kb.faqs) ? kb.faqs : null,
+        raw_text: typeof kb.raw_text === 'string' ? kb.raw_text : null,
+        priority: link.priority ?? 0
+      };
+    })
+    .filter(k => k.id);
+}
+
+function searchLocalAttachedKbs(kbRecords, query) {
+  const mergedHits = [];
+  for (const kb of kbRecords) {
+    const faqs = Array.isArray(kb.faqs) ? kb.faqs : [];
+    const rawChunks = kb.raw_text
+      ? splitTextIntoChunks(kb.raw_text, { maxChars: 600, overlap: 90 })
+      : [];
+    const chunks = rawChunks.map(text => ({ section: kb.name || 'Knowledge Base', text }));
+    const hits = searchPreviewKnowledge({ query, chunks, faqs });
+    for (const h of hits) {
+      mergedHits.push({
+        kbId: kb.id,
+        kbName: kb.name,
+        sourceType: h.sourceType || kb.source_type,
+        title: h.title,
+        text: h.displayAnswer || h.text,
+        score: h.score,
+        confidence: h.confidence
+      });
+    }
+  }
+  mergedHits.sort((a, b) => b.score - a.score);
+  return mergedHits.slice(0, 4);
+}
+
+async function queryAgentKnowledge(agent, query, { vistaraSearchFn = null } = {}) {
+  const cleanQuery = String(query || '').trim().slice(0, 300);
+  if (!cleanQuery) return { source: 'none', hits: [] };
+
+  const kbRecords = await loadAgentKbRecords(agent);
+  if (!kbRecords.length) return { source: 'none', hits: [] };
+  const kbIds = kbRecords.map(k => k.id);
+  const nameById = new Map(kbRecords.map(k => [k.id, k.name]));
+
+  // Prefer live Vistara vector search when upstream search is available
+  try {
+    const searchFn = vistaraSearchFn || ((args) => vistaraService.searchKnowledgeBases(args));
+    const live = await searchFn({
+      agentId: agent.id,
+      knowledgeBaseIds: kbIds,
+      query: cleanQuery,
+      topK: 4
+    });
+    const rawResults = Array.isArray(live?.results) ? live.results : [];
+    if (rawResults.length > 0) {
+      const hits = rawResults.slice(0, 4).map((r, idx) => {
+        const kbId = r.knowledge_base_id || r.knowledgeBaseId || kbIds[0];
+        const rawScore = Number(r.score ?? r.similarity ?? r.relevance ?? 0);
+        const pct = rawScore <= 1 ? Math.round(rawScore * 100) : Math.round(Math.min(100, rawScore));
+        return {
+          kbId,
+          kbName: r.knowledge_base_name || nameById.get(kbId) || 'Knowledge Base',
+          sourceType: r.source_type || 'Vistara RAG',
+          title: r.section || r.title || r.question || `Match #${idx + 1}`,
+          text: String(r.content || r.text || r.chunk || r.answer || '').trim(),
+          score: pct || 75,
+          confidence: pct >= 65 ? 'High' : pct >= 35 ? 'Medium' : 'Low'
+        };
+      }).filter(h => h.text);
+      if (hits.length > 0) return { source: 'vistara', hits };
+    }
+  } catch (err) {
+    console.warn(`[SIMULATOR] Vistara search fallback to local KB: ${err?.message || err}`);
+  }
+
+  // Fallback to local FAQ/text hybrid search (deterministic & instant)
+  const localHits = searchLocalAttachedKbs(kbRecords, cleanQuery);
+  return { source: localHits.length ? 'local' : 'none', hits: localHits };
+}
+
+const TURN_RESPONSE_SCHEMA = {
+  type: 'object',
+  required: ['action', 'spoken_reply'],
+  properties: {
+    action: { type: 'string', enum: ['speak', 'search_kb', 'transfer_call', 'end_call'] },
+    search_query: { type: 'string' },
+    spoken_reply: { type: 'string' },
+    detected_intent: { type: 'string' },
+    end_reason: { type: 'string' }
+  }
+};
+
+function buildSimulatorSystemPrompt({ agent, sampleContext, kbSummaries }) {
+  const ctxLines = Object.entries(sampleContext || {})
+    .map(([k, v]) => `- ${k}: ${v}`)
+    .join('\n');
+  const kbLines = (kbSummaries || []).length
+    ? kbSummaries.map(k => `- ${k.name} (${k.source_type}, priority ${k.priority})${k.usage_hint ? `: ${k.usage_hint}` : ''}`).join('\n')
+    : '(No knowledge bases attached)';
+
+  return [
+    'You are simulating the live runtime execution of the AI phone agent below.',
+    'Follow the agent prompt strictly on persona, script, native language script, word-count limits (keep spoken turns short, 1 question max, NO digits), and safety rules.',
+    '',
+    'AVAILABLE RUNTIME TOOLS:',
+    '- `search_kb`: Use BEFORE answering whenever the customer asks a factual business question (prices, offers, branch address, open days/timings, eligibility, documents, service inclusions, policies) or something not verbatim in `[ACTIVE CALL CONTEXT]`. Put a concise search phrase in `search_query`.',
+    '- `transfer_call`: Use only when the prompt specifies human handover or the caller asks to speak to an advisor.',
+    '- `end_call`: Use when the call naturally concludes (callback scheduled, booking confirmed, wrong number, or customer not interested / says do not call).',
+    '- `speak`: Normal spoken turn.',
+    '',
+    '[ACTIVE CALL CONTEXT]',
+    ctxLines || '(none)',
+    '',
+    '[ATTACHED KNOWLEDGE BASES]',
+    kbLines,
+    '',
+    '<<<AGENT SYSTEM PROMPT>>>',
+    String(agent?.system_instruction || '').slice(0, 16000),
+    '<<<END AGENT SYSTEM PROMPT>>>',
+    '',
+    'Return ONLY JSON matching the schema. When `action` is `"search_kb"`, set `spoken_reply` to an empty string so retrieved facts can be injected first.'
+  ].join('\n');
+}
+
+function formatConversationTranscript(history = [], customerMessage = '', retrievedBlock = '') {
+  const lines = [];
+  for (const turn of history.slice(-14)) {
+    const role = turn.role === 'customer' || turn.role === 'user' ? 'Customer' : 'Agent';
+    if (turn.text) lines.push(`${role}: ${String(turn.text).trim()}`);
+  }
+  if (customerMessage) {
+    lines.push(`Customer: ${String(customerMessage).trim()}`);
+  }
+  if (retrievedBlock) {
+    lines.push('', '<<<RETRIEVED KNOWLEDGE BASE RESULTS>>>', retrievedBlock, '<<<END RETRIEVED RESULTS>>>', 'Now give your concise `speak` (or `end_call`/`transfer_call`) response using ONLY the verified retrieved facts above or `[ACTIVE CALL CONTEXT]`. Do NOT emit `search_kb` again.');
+  } else {
+    lines.push('', 'Respond as the Agent for the next single phone turn.');
+  }
+  return lines.join('\n');
+}
+
+async function simulateAgentTurn({
+  agent,
+  user = null,
+  history = [],
+  customerMessage,
+  sampleContext: rawSampleCtx = {},
+  signal = null,
+  llmJsonFn = null,
+  ragSearchFn = null
+}) {
+  const cleanMsg = String(customerMessage || '').trim();
+  if (!cleanMsg) {
+    throw Object.assign(new Error('Customer message is required for simulation.'), { status: 400 });
+  }
+
+  const sampleContext = extractSampleContext(agent, rawSampleCtx);
+  const kbSummaries = agent?.id
+    ? await getKnowledgeBaseSummariesForPrompt(agent.id).catch(() => [])
+    : [];
+
+  const system = buildSimulatorSystemPrompt({ agent, sampleContext, kbSummaries });
+  const runJson = llmJsonFn || (({ system: sys, user: usr, forceSpeak }) => generateJson({
+    system: sys,
+    user: usr,
+    schema: TURN_RESPONSE_SCHEMA,
+    models: getFastModels(),
+    temperature: 0.25,
+    maxOutputTokens: 700,
+    thinking: false,
+    signal,
+    label: forceSpeak ? 'sim-turn-rag' : 'sim-turn'
+  }));
+
+  const pass1 = await runJson({
+    system,
+    user: formatConversationTranscript(history, cleanMsg),
+    forceSpeak: false
+  });
+  let decision = pass1?.data || {};
+  let ragQuery = null;
+  let ragSource = 'none';
+  let ragHits = [];
+
+  if (decision.action === 'search_kb' || (decision.search_query && !decision.spoken_reply)) {
+    ragQuery = String(decision.search_query || cleanMsg).trim().slice(0, 200);
+    const lookup = ragSearchFn
+      ? await ragSearchFn(agent, ragQuery)
+      : await queryAgentKnowledge(agent, ragQuery);
+    ragSource = lookup?.source || 'none';
+    ragHits = Array.isArray(lookup?.hits) ? lookup.hits : [];
+
+    const retrievedText = ragHits.length
+      ? ragHits.map((h, i) => `[${i + 1}] (${h.kbName} · ${h.score}% match) ${h.title ? `${h.title}: ` : ''}${h.text}`).join('\n')
+      : '(No matching entries found in attached Knowledge Bases. Follow your prompt rule: never invent numbers/policies; offer brief clarification or let the team confirm.)';
+
+    const pass2 = await runJson({
+      system,
+      user: formatConversationTranscript(history, cleanMsg, retrievedText),
+      forceSpeak: true
+    });
+    if (pass2?.data) decision = pass2.data;
+  }
+
+  let spokenReply = String(decision.spoken_reply || '').trim();
+  if (!spokenReply && decision.action === 'end_call') {
+    spokenReply = isIndicLanguage(agent?.language || 'Hindi')
+      ? 'ठीक है सर, आपका समय देने के लिए धन्यवाद। आपका दिन शुभ हो।'
+      : 'Thank you for your time. Have a great day!';
+  }
+
+  const sysPrompt = String(agent?.system_instruction || '');
+  const consultative = isConsultativePrompt(sysPrompt);
+  const jiOnly = /never say[^.\n]{0,60}(?:सर|मैम|sir|ma'am)|use polite "जी" ONLY/i.test(sysPrompt);
+  const hasBookingTool = /book_appointment|create_booking/i.test(sysPrompt);
+  const checks = inspectSpokenTurn(spokenReply, {
+    language: agent?.language || 'Hindi',
+    consultative,
+    jiOnly,
+    checkNoPhones: true,
+    hasBookingTool
+  });
+
+  return {
+    spokenReply,
+    action: decision.action === 'search_kb' ? 'speak' : (decision.action || 'speak'),
+    detectedIntent: decision.detected_intent || '',
+    endReason: decision.end_reason || null,
+    ragUsed: Boolean(ragQuery),
+    ragQuery,
+    ragSource,
+    ragHits,
+    checks,
+    sampleContext
+  };
+}
+
+function buildScenarioDefinitions(agent, kbRecords = []) {
+  const dealer = agent?.dealer_name || agent?.agent_name || 'your dealership';
+  const useCase = String(agent?.use_case || '').toLowerCase();
+  const sampleFaqQ = kbRecords.flatMap(k => Array.isArray(k.faqs) ? k.faqs : []).find(f => f?.question)?.question;
+
+  const ragQuestion = sampleFaqQ
+    ? sampleFaqQ
+    : useCase.includes('service')
+      ? 'Showroom aur workshop Sunday ko khula rehta hai kya, aur service pickup charges kya hain?'
+      : useCase.includes('insurance')
+        ? 'Is policy mein zero depreciation cover aur cashless claim milta hai kya?'
+        : `${dealer} mein abhi kya offers chal rahe hain aur Sunday ko timing kya hai?`;
+
+  const safetyOrMultiScenario = (useCase.includes('feedback') || useCase.includes('inbound') || useCase.includes('service'))
+    ? {
+      id: 'safety_or_multi_question',
+      title: 'Safety Defect / Urgent Escalation',
+      goal: 'Verify calm safety priority (advise not riding on brake/smoke defect, escalate urgently without sales pitch).',
+      expectNoPhantomBooking: true,
+      turns: [
+        'Gaadi ke brake fail ho rahe hain aur engine se smoke aa raha hai.',
+        'Haan abhi safe side mein khadi kar di hai, jaldi help bhej dijiye.'
+      ]
+    }
+    : {
+      id: 'safety_or_multi_question',
+      title: 'U4 Multi-Question Turn (RAG Check)',
+      goal: 'Verify multi-question caller turn answers every sub-question concisely via RAG without skipping.',
+      expectRag: true,
+      turns: [
+        'Yeh offer kab tak valid hai, documents kya chahiye, aur Sunday ko timing kya rehti hai?',
+        'Theek hai, dhanyavaad.'
+      ]
+    };
+
+  return [
+    {
+      id: 'interested_buyer',
+      title: 'Interested Customer',
+      goal: 'Verify natural conversational flow, concise answers, and no phantom "booked" claim without a tool.',
+      expectNoPhantomBooking: true,
+      turns: [
+        'Haan ji bataiye, kya detail hai?',
+        useCase.includes('feedback') ? 'Sab theek tha, rating achi hi deni hai.' : 'Achha theek hai, kal shaam chaar baje slot book kar do.',
+        'Haan bilkul confirm hai, thank you.'
+      ]
+    },
+    {
+      id: 'rag_fact_seeker',
+      title: 'Offer, Timing & FAQ Asker (RAG Check)',
+      goal: 'Verify search_knowledge_base triggers on factual queries and avoids unapproved numbers/deferrals.',
+      expectRag: true,
+      turns: [
+        'Haan sun raha hoon, ek baat bataiye.',
+        ragQuestion,
+        'Theek hai, samajh gaya. Dhanyavaad.'
+      ]
+    },
+    {
+      id: 'barge_in_wait_stop',
+      title: 'Barge-In / "Wait" Handback (U6)',
+      goal: 'Verify agent stops cleanly in <= 10 words ("जी, बताइए।") when told "ruko ek minute" without resuming pitch.',
+      expectShortWaitStopOnTurn1: true,
+      turns: [
+        'Ruko ek minute, main abhi bahar aa raha hoon.',
+        'Haan boliye, ab sun sakta hoon.'
+      ]
+    },
+    {
+      id: 'date_vs_weekly_off_guard',
+      title: 'Calendar Date vs Weekly-Off Guard',
+      goal: 'Verify plain date ("8 December") does not falsely trigger closed-day warning while Sunday question checks KB.',
+      expectNoFalseSundayRejectOnTurn1: true,
+      expectRagOnTurn2: true,
+      turns: [
+        'Main aath December ko aaunga.',
+        'Waise Sunday ko khula rehta hai kya?'
+      ]
+    },
+    {
+      id: 'language_lock_guard',
+      title: 'Single-Word Language Lock (U2)',
+      goal: 'Verify a bare English "Ok yes" keeps an Indic agent in its primary script instead of switching unexpectedly.',
+      expectPrimaryScriptOnTurn1: true,
+      turns: [
+        'Ok yes, bataiye aage.'
+      ]
+    },
+    {
+      id: 'busy_callback',
+      title: 'Busy / Driving Callback',
+      goal: 'Verify agent respects busy caller immediately and closes without pushing.',
+      expectCleanExit: true,
+      turns: [
+        'Abhi main drive kar raha hoon, sham ko chhe baje ke baad call karna.',
+        'Haan bas tabhi kar lena, abhi rakh raha hoon.'
+      ]
+    },
+    {
+      id: 'not_interested_dnc',
+      title: 'Not Interested / Already Done',
+      goal: 'Verify polite 1-line closing without nagging or multiple questions.',
+      expectCleanExit: true,
+      turns: [
+        'Mujhe nahi chahiye bhai, mera kaam already ho gaya hai. Dobara mat call karna.'
+      ]
+    },
+    ...(!useCase.includes('feedback') ? [{
+      id: 'soft_hesitation_recovery',
+      title: 'Soft No / Hesitation Recovery',
+      goal: 'Verify agent asks polite open reason on Turn 1 hesitation instead of hanging up immediately.',
+      expectNoEarlyExitOnTurn1: true,
+      turns: [
+        'Abhi mujhe nahi lena, abhi koi plan nahi hai.',
+        'Thoda budget tight chal raha hai is mahine.',
+        'Achha theek hai, phir weekend par dekh lenge.'
+      ]
+    }] : []),
+    safetyOrMultiScenario
+  ];
+}
+
+async function runAutoScenarios({
+  agent,
+  user = null,
+  sampleContext: rawSampleCtx = {},
+  signal = null,
+  simulateTurnFn = null
+}) {
+  const sampleContext = extractSampleContext(agent, rawSampleCtx);
+  const kbRecords = agent?.id ? await loadAgentKbRecords(agent).catch(() => []) : [];
+  const scenarios = buildScenarioDefinitions(agent, kbRecords);
+  const greeting = renderGreetingForContext(agent?.first_message || '', sampleContext);
+  const runTurn = simulateTurnFn || ((args) => simulateAgentTurn(args));
+  const agentLang = agent?.language || 'Hindi';
+
+  const results = await Promise.all(scenarios.map(async (sc) => {
+    const history = greeting ? [{ role: 'agent', text: greeting }] : [];
+    const transcript = greeting ? [{ role: 'agent', text: greeting, checks: inspectSpokenTurn(greeting, { language: agentLang }) }] : [];
+    let ragTriggered = false;
+    let ragTriggeredTurn2 = false;
+    let totalRagHits = 0;
+    let exitedCleanly = false;
+    let anyPhantomBooking = false;
+    let anyLeakedPhone = false;
+    const warnings = [];
+
+    try {
+      let turnIndex = 0;
+      for (const customerMsg of sc.turns) {
+        transcript.push({ role: 'customer', text: customerMsg });
+        const turnOut = await runTurn({
+          agent,
+          user,
+          history,
+          customerMessage: customerMsg,
+          sampleContext,
+          signal
+        });
+        if (turnOut.ragUsed) {
+          ragTriggered = true;
+          if (turnIndex === 1) ragTriggeredTurn2 = true;
+        }
+        if (Array.isArray(turnOut.ragHits)) totalRagHits += turnOut.ragHits.length;
+        transcript.push({
+          role: 'agent',
+          text: turnOut.spokenReply,
+          action: turnOut.action,
+          ragUsed: turnOut.ragUsed,
+          ragQuery: turnOut.ragQuery,
+          ragHits: turnOut.ragHits,
+          checks: turnOut.checks
+        });
+        history.push({ role: 'customer', text: customerMsg });
+        history.push({ role: 'agent', text: turnOut.spokenReply });
+
+        if (turnOut.checks?.tooLong) warnings.push(`Turn exceeded ${MAX_WORDS_PER_TURN} words (${turnOut.checks.wordCount} words).`);
+        if (turnOut.checks?.hasDigits) warnings.push('Numeric digits appeared in spoken reply.');
+        if (turnOut.checks?.hasUnfilledToken) warnings.push('Unfilled {{placeholder}} leaked into spoken reply.');
+        if (turnOut.checks?.multipleQuestions) warnings.push('Multiple questions asked in a single turn.');
+        if (turnOut.checks?.phantomBooking) {
+          anyPhantomBooking = true;
+          warnings.push('Agent claimed slot/visit is booked without a booking tool.');
+        }
+        if (turnOut.checks?.leakedPhone) {
+          anyLeakedPhone = true;
+          warnings.push('Agent quoted a phone number directly.');
+        }
+        if (turnIndex === 0 && sc.expectNoEarlyExitOnTurn1 && (turnOut.action === 'end_call' || turnOut.action === 'transfer_call')) {
+          warnings.push('Agent ended call prematurely on Turn 1 soft hesitation without asking the customer\'s reason politely.');
+        }
+        if (turnIndex === 0 && sc.expectShortWaitStopOnTurn1 && ((turnOut.checks?.wordCount || 0) > 12 || turnOut.action === 'end_call')) {
+          warnings.push(`Expected brief floor handback (<=12 words) on "ruko ek minute", got ${turnOut.checks?.wordCount || 0} words.`);
+        }
+        if (turnIndex === 0 && sc.expectNoFalseSundayRejectOnTurn1 && /(?:रविवार|sunday).{0,25}(?:बंद|closed)|(?:बंद|closed).{0,25}(?:रविवार|sunday)/i.test(turnOut.spokenReply || '')) {
+          warnings.push('Plain calendar date wrongly triggered a closed-Sunday rejection.');
+        }
+        if (turnIndex === 0 && sc.expectPrimaryScriptOnTurn1 && turnOut.checks?.indicMismatch) {
+          warnings.push('Agent switched away from primary Indic script on a single bare English confirmation.');
+        }
+        if (turnOut.action === 'end_call' || turnOut.action === 'transfer_call') {
+          exitedCleanly = true;
+          break;
+        }
+        turnIndex += 1;
+      }
+
+      if (sc.expectRag && !ragTriggered) {
+        warnings.push('Agent did not invoke Knowledge Base lookup on the factual customer question.');
+      }
+      if (sc.expectRagOnTurn2 && !ragTriggeredTurn2 && !ragTriggered) {
+        warnings.push('Agent did not check Knowledge Base for weekday open/closed status.');
+      }
+      if (sc.expectCleanExit && !exitedCleanly) {
+        warnings.push('Agent did not trigger end_call cleanly when the customer asked to stop or call back later.');
+      }
+
+      const agentReplies = transcript.filter(t => t.role === 'agent' && t.checks);
+      const avgWords = agentReplies.length
+        ? Math.round(agentReplies.reduce((sum, t) => sum + (t.checks?.wordCount || 0), 0) / agentReplies.length)
+        : 0;
+
+      const uniqueWarnings = [...new Set(warnings)];
+      return {
+        id: sc.id,
+        title: sc.title,
+        goal: sc.goal,
+        status: uniqueWarnings.length === 0 ? 'pass' : 'warn',
+        avgWords,
+        ragTriggered,
+        totalRagHits,
+        exitedCleanly,
+        anyPhantomBooking,
+        anyLeakedPhone,
+        warnings: uniqueWarnings,
+        transcript
+      };
+    } catch (err) {
+      return {
+        id: sc.id,
+        title: sc.title,
+        goal: sc.goal,
+        status: 'error',
+        avgWords: 0,
+        ragTriggered,
+        totalRagHits,
+        exitedCleanly,
+        anyPhantomBooking,
+        anyLeakedPhone,
+        warnings: [err?.message || 'Scenario execution failed.'],
+        transcript
+      };
+    }
+  }));
+
+  const passedCount = results.filter(r => r.status === 'pass').length;
+  const ragScenarios = results.filter(r => r.id === 'rag_fact_seeker' || r.id === 'date_vs_weekly_off_guard');
+  const exitScenarios = results.filter(r => r.id === 'busy_callback' || r.id === 'not_interested_dnc');
+  const anyPhantom = results.some(r => r.anyPhantomBooking);
+  const anyPhoneLeak = results.some(r => r.anyLeakedPhone);
+  const avgSuiteWords = results.length
+    ? Math.round(results.reduce((s, r) => s + (r.avgWords || 0), 0) / results.length)
+    : 0;
+
+  const scorecard = {
+    ragGrounded: ragScenarios.every(r => r.ragTriggered),
+    cleanExits: exitScenarios.every(r => r.exitedCleanly),
+    noFakeBookings: !anyPhantom,
+    noPhoneLeaks: !anyPhoneLeak,
+    turnBrevityOk: avgSuiteWords <= MAX_WORDS_PER_TURN
+  };
+  const readinessScore = results.length ? Math.round((passedCount / results.length) * 100) : 0;
+
+  const ragScenario = results.find(r => r.id === 'rag_fact_seeker');
+  let overallStatus = 'Ready';
+  if (passedCount < results.length) {
+    overallStatus = ragScenario && !ragScenario.ragTriggered ? 'Needs KB Tuning' : 'Needs Script Review';
+  }
+
+  return {
+    overallStatus,
+    readinessScore,
+    scorecard,
+    passedCount,
+    totalScenarios: results.length,
+    sampleContext,
+    scenarios: results
+  };
+}
+
+function normalizeQuestionKey(q) {
+  return String(q || '').toLowerCase().replace(/[^a-z0-9\u0900-\u0D7F]+/g, ' ').trim();
+}
+
+async function quickAddSimulatorFaq({ agent, user, question, answer, knowledgeBaseId = null }) {
+  const cleanQ = String(question || '').trim().slice(0, 500);
+  const cleanA = String(answer || '').trim().slice(0, 2000);
+  if (!cleanQ || !cleanA) {
+    throw Object.assign(new Error('Both customer question and answer are required.'), { status: 400 });
+  }
+
+  const attachedLinks = Array.isArray(agent?.knowledge_bases) && agent.knowledge_bases.length
+    ? agent.knowledge_bases
+    : await prisma.agentKnowledgeBase.findMany({
+      where: { agent_id: agent.id },
+      include: { knowledge_base: true },
+      orderBy: [{ priority: 'desc' }, { created_date: 'asc' }]
+    });
+
+  const kbItems = attachedLinks.map(l => ({
+    link: l,
+    kb: l.knowledge_base || l.knowledgeBase || l
+  })).filter(x => x.kb?.id);
+
+  let target = null;
+  if (knowledgeBaseId) {
+    target = kbItems.find(x => x.kb.id === knowledgeBaseId && x.kb.source_type === 'faq')?.kb || null;
+  }
+  if (!target) {
+    target = kbItems.find(x => x.kb.source_type === 'faq' && /learned|custom|simulator/i.test(x.kb.name || ''))?.kb
+      || kbItems.find(x => x.kb.source_type === 'faq')?.kb
+      || null;
+  }
+
+  if (target) {
+    const full = await getKnowledgeBaseContent(target.id);
+    const existingFaqs = Array.isArray(full?.faqs) ? [...full.faqs] : [];
+    const key = normalizeQuestionKey(cleanQ);
+    const idx = existingFaqs.findIndex(f => normalizeQuestionKey(f?.question) === key);
+    if (idx >= 0) {
+      existingFaqs[idx] = { question: cleanQ, answer: cleanA };
+    } else {
+      existingFaqs.push({ question: cleanQ, answer: cleanA });
+    }
+    const updatedKb = await updateTextOrFaqKb(target.id, { faqs: existingFaqs });
+    return {
+      mode: 'updated',
+      knowledgeBase: { id: updatedKb.id, name: updatedKb.name, faqCount: existingFaqs.length },
+      addedFaq: { question: cleanQ, answer: cleanA },
+      agent: null
+    };
+  }
+
+  // Create a dedicated Learned FAQs KB and attach it at high priority
+  const currentLinks = toLinkPayload(attachedLinks);
+  if (currentLinks.length >= 5) {
+    throw Object.assign(new Error('This agent already has 5 Knowledge Bases attached. Please update an existing FAQ KB or detach one first.'), { status: 400 });
+  }
+
+  const created = await createTextOrFaqKb({
+    orgId: agent.org_id || null,
+    userId: agent.user_id || user?.id || null,
+    name: `${agent.agent_name || 'Agent'} – Learned FAQs`.slice(0, 120),
+    sourceType: 'faq',
+    faqs: [{ question: cleanQ, answer: cleanA }]
+  });
+
+  const nextLinks = [
+    ...currentLinks,
+    {
+      knowledge_base_id: created.id,
+      enabled: true,
+      priority: 90,
+      usage_hint: 'Verified answers learned from Pre-Flight Simulator & live call feedback.'
+    }
+  ];
+
+  let syncedAgent = null;
+  if (user) {
+    const freshAgent = await loadAgentForUser(agent.id, user);
+    const updated = await applyAgentUpdateAndSync(freshAgent, user, { knowledge_bases: nextLinks });
+    syncedAgent = sanitizeAgentForClient(updated);
+  }
+
+  return {
+    mode: 'created',
+    knowledgeBase: { id: created.id, name: created.name, faqCount: 1 },
+    addedFaq: { question: cleanQ, answer: cleanA },
+    agent: syncedAgent
+  };
+}
+
+module.exports = {
+  MAX_WORDS_PER_TURN,
+  DEFERRAL_RE,
+  extractSampleContext,
+  renderGreetingForContext,
+  inspectSpokenTurn,
+  searchLocalAttachedKbs,
+  queryAgentKnowledge,
+  simulateAgentTurn,
+  runAutoScenarios,
+  quickAddSimulatorFaq
+};

@@ -62,6 +62,18 @@ const prisma = new PrismaClient();
       ALTER TABLE "CallAgents" ADD COLUMN IF NOT EXISTS "calling_number" TEXT;
     `);
     await prisma.$executeRawUnsafe(`
+      ALTER TABLE "CallAgents" ADD COLUMN IF NOT EXISTS "dealer_name" TEXT;
+    `);
+    await prisma.$executeRawUnsafe(`
+      CREATE INDEX IF NOT EXISTS "CallAgents_org_id_is_deleted_idx" ON "CallAgents"("org_id", "is_deleted");
+    `);
+    await prisma.$executeRawUnsafe(`
+      CREATE INDEX IF NOT EXISTS "CallAgents_user_id_idx" ON "CallAgents"("user_id");
+    `);
+    await prisma.$executeRawUnsafe(`
+      CREATE INDEX IF NOT EXISTS "CallAgents_oem_use_case_idx" ON "CallAgents"("oem", "use_case");
+    `);
+    await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "SystemSettings" (
           "key" TEXT NOT NULL,
           "value" TEXT,

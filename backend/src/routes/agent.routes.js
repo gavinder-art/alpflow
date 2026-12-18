@@ -17,5 +17,8 @@ router.post('/:id/ai-helper/:requestId/confirm', superAdminMiddleware, aiAgentCo
 router.get('/:id/health', superAdminMiddleware, aiAgentController.getHealth);
 router.get('/:id/versions', superAdminMiddleware, aiAgentController.getVersions);
 router.post('/:id/versions/:versionId/restore', superAdminMiddleware, aiAgentController.postRestoreVersion);
+router.post('/:id/simulate-turn', superAdminMiddleware, aiAgentController.postSimulateTurn);
+router.post('/:id/simulate-suite', superAdminMiddleware, aiAgentController.postSimulateSuite);
+router.post('/:id/simulate-faq', superAdminMiddleware, aiAgentController.postSimulateFaq);
 
 module.exports = router;

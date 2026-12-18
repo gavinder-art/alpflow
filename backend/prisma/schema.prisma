@@ -122,6 +122,7 @@ model CallAgent {
   deliverables       Json?         @default("[]")
   oem                String?
   use_case           String?
+  dealer_name        String?
   created_at         DateTime      @default(now())
   updated_at         DateTime      @default(now()) @updatedAt
   is_deleted         Boolean       @default(false)
@@ -133,6 +134,9 @@ model CallAgent {
   aiJobs             AiJob[]
   promptVersions     AgentPromptVersion[]
 
+  @@index([org_id, is_deleted])
+  @@index([user_id])
+  @@index([oem, use_case])
   @@map("CallAgents")
 }
 

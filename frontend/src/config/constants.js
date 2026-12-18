@@ -24,10 +24,12 @@ export const AGENT_USE_CASES = [
   'Sales-Lost leads',
   'Free Service',
   'Paid Service',
+  'Service-Offer',
   'Service-Lost customer',
   'Service-Feedback',
   'Annual Maintenance',
   'Insurance Renewal',
+  'Inbound Helpline / Reception',
   'Other'
 ];
 

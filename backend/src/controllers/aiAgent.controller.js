@@ -1,8 +1,8 @@
 // Controller for AI Agent Builder (/api/ai-agent/*) and AI Edit Helper (/api/agent/:id/ai-helper*).
 // All endpoints are restricted to SUPERADMIN users.
-const { UNIVERSAL_QUESTIONS, answerProblems } = require('../config/agentBuilderQuestions');
+const { UNIVERSAL_QUESTIONS, answerProblems, inferSetupDefaults } = require('../config/agentBuilderQuestions');
 const { generateFollowUps } = require('../services/ai-agent/questions.service');
-const { runBuild, runBuildResume } = require('../services/ai-agent/builder.service');
+const { runBuild, runBuildResume, evaluatePreviewRagCoverage } = require('../services/ai-agent/builder.service');
 const { createJob, runJob, getJobForUser, getActiveBuild, updateJob, publicJob } = require('../services/ai-agent/jobs.service');
 const {
   getAiAgentSettings,
@@ -25,9 +25,15 @@ const {
 const { agentContentRevision } = require('../services/ai-agent/agent-helpers');
 const { getAgentHealth } = require('../services/ai-agent/agent-health');
 const { resolveOwnedKnowledgeBases, getKnowledgeBaseSummariesForPrompt } = require('../services/ai-agent/knowledge-helpers');
+const { classifyAndBuildKnowledgePayload, searchPreviewKnowledge } = require('../services/ai-agent/text-splitter.service');
+const {
+  simulateAgentTurn,
+  runAutoScenarios,
+  quickAddSimulatorFaq
+} = require('../services/ai-agent/simulator.service');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const HELPER_MODES = new Set(['chat', 'check', 'fix_calls']);
+const HELPER_MODES = new Set(['chat', 'check', 'fix_calls', 'learn_kb']);
 
 const sendError = (res, err, fallback) => {
   const status = err?.status || 500;
@@ -66,21 +72,64 @@ const getConfig = async (req, res) => {
   }
 };
 
+function parseAlpflowMeta(raw = {}, { requireDealerName = false } = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const oem = String(src.oem || '').trim().slice(0, 80);
+  const use_case = String(src.use_case || '').trim().slice(0, 80);
+  const dealer_name = String(src.dealer_name || '').trim().slice(0, 120);
+  const calling_number_type = src.calling_number_type === 'dedicated' ? 'dedicated' : 'general';
+  const calling_number = calling_number_type === 'dedicated' && src.calling_number
+    ? String(src.calling_number).trim().slice(0, 30)
+    : null;
+
+  if (!oem) return { error: 'OEM is required.' };
+  if (!use_case) return { error: 'Use Case is required.' };
+  if (requireDealerName && !dealer_name) return { error: 'Dealer Name is required.' };
+  if (calling_number_type === 'dedicated' && !calling_number) {
+    return { error: 'Dedicated calling number is required when Dedicated mode is selected.' };
+  }
+
+  return {
+    meta: {
+      oem,
+      use_case,
+      dealer_name,
+      agent_name: typeof src.agent_name === 'string' ? src.agent_name.trim().slice(0, 100) : '',
+      user_id: typeof src.user_id === 'string' && src.user_id.trim() ? src.user_id.trim() : null,
+      org_id: typeof src.org_id === 'string' && src.org_id.trim() ? src.org_id.trim() : null,
+      calling_number_type,
+      calling_number
+    }
+  };
+}
+
 const postFollowUps = async (req, res) => {
   try {
     if (!(await ensureEnabled(res))) return;
-    const answers = req.body?.answers && typeof req.body.answers === 'object' ? req.body.answers : {};
-    const problems = answerProblems(UNIVERSAL_QUESTIONS, answers);
-    if (Object.keys(problems).length) {
-      return res.status(400).json({ error: 'Please complete the highlighted questions first.', missing: Object.keys(problems), problems });
+    const rawAnswers = req.body?.answers && typeof req.body.answers === 'object' ? req.body.answers : {};
+    const hasAlpflowMeta = req.body?.alpflowMeta && typeof req.body.alpflowMeta === 'object';
+
+    let alpflowMeta = null;
+    let answers = rawAnswers;
+    if (hasAlpflowMeta) {
+      const parsed = parseAlpflowMeta(req.body.alpflowMeta, { requireDealerName: true });
+      if (parsed.error) return res.status(400).json({ error: parsed.error });
+      alpflowMeta = parsed.meta;
+      answers = inferSetupDefaults(alpflowMeta, rawAnswers);
+    } else {
+      const problems = answerProblems(UNIVERSAL_QUESTIONS, rawAnswers);
+      if (Object.keys(problems).length) {
+        return res.status(400).json({ error: 'Please complete the highlighted questions first.', missing: Object.keys(problems), problems });
+      }
     }
+
     const previous = Array.isArray(req.body?.previous) ? req.body.previous.slice(0, 12) : [];
     const rawKb = req.body?.knowledge_bases ?? req.body?.knowledgeBases;
     const kbLinks = await resolveOwnedKnowledgeBases(rawKb, req.user);
     const kbSummaries = kbLinks.length ? await getKnowledgeBaseSummariesForPrompt(kbLinks).catch(() => []) : [];
     const { session } = await getOrStartSession(req.user, 'build');
     const usage = createUsageTracker();
-    const result = await generateFollowUps(answers, { previous, knowledgeBases: kbSummaries, usage });
+    const result = await generateFollowUps(answers, { alpflowMeta, previous, knowledgeBases: kbSummaries, usage });
     await addSessionUsage(session.id, usage.toJSON());
     return res.json({ ...result, session: publicSession(session) });
   } catch (err) {
@@ -88,31 +137,66 @@ const postFollowUps = async (req, res) => {
   }
 };
 
+const postSplitPreview = async (req, res) => {
+  try {
+    const parsed = parseAlpflowMeta(req.body?.alpflowMeta, { requireDealerName: true });
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const step2Data = req.body?.step2Data && typeof req.body.step2Data === 'object' ? req.body.step2Data : {};
+    const step3Overrides = req.body?.step3Overrides && typeof req.body.step3Overrides === 'object' ? req.body.step3Overrides : null;
+    const split = classifyAndBuildKnowledgePayload({ alpflowMeta: parsed.meta, step2Data, step3Overrides });
+    return res.json(split);
+  } catch (err) {
+    return sendError(res, err, 'Failed to build script & knowledge base preview');
+  }
+};
+
+const postTestRagPreview = async (req, res) => {
+  try {
+    const query = String(req.body?.query || '').trim().slice(0, 300);
+    if (!query) return res.status(400).json({ error: 'Please enter a customer test question.' });
+    const parsed = parseAlpflowMeta(req.body?.alpflowMeta, { requireDealerName: true });
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const step2Data = req.body?.step2Data && typeof req.body.step2Data === 'object' ? req.body.step2Data : {};
+    const step3Overrides = req.body?.step3Overrides && typeof req.body.step3Overrides === 'object' ? req.body.step3Overrides : null;
+    const { kbData } = classifyAndBuildKnowledgePayload({ alpflowMeta: parsed.meta, step2Data, step3Overrides });
+    const matches = searchPreviewKnowledge({ query, chunks: kbData.chunks, faqs: kbData.faqs });
+    return res.json({ query, matches, chunkCount: kbData.chunks.length, faqCount: kbData.faqs.length });
+  } catch (err) {
+    return sendError(res, err, 'Failed to run RAG preview search');
+  }
+};
+
+const postTestRagCoverage = async (req, res) => {
+  try {
+    const parsed = parseAlpflowMeta(req.body?.alpflowMeta, { requireDealerName: true });
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const step2Data = req.body?.step2Data && typeof req.body.step2Data === 'object' ? req.body.step2Data : {};
+    const step3Overrides = req.body?.step3Overrides && typeof req.body.step3Overrides === 'object' ? req.body.step3Overrides : null;
+    const { kbData } = classifyAndBuildKnowledgePayload({ alpflowMeta: parsed.meta, step2Data, step3Overrides });
+    const coverage = evaluatePreviewRagCoverage({ kbData, step2Data, alpflowMeta: parsed.meta });
+    return res.json({ ...coverage, chunkCount: kbData.chunks.length, faqCount: kbData.faqs.length });
+  } catch (err) {
+    return sendError(res, err, 'Failed to run RAG coverage check');
+  }
+};
+
 const postBuild = async (req, res) => {
   try {
     if (!(await ensureEnabled(res))) return;
-    const answers = req.body?.answers && typeof req.body.answers === 'object' ? req.body.answers : {};
+    const rawAnswers = req.body?.answers && typeof req.body.answers === 'object' ? req.body.answers : {};
+    const step2Data = req.body?.step2Data && typeof req.body.step2Data === 'object' ? req.body.step2Data : null;
+    const step3Overrides = req.body?.step3Overrides && typeof req.body.step3Overrides === 'object' ? req.body.step3Overrides : null;
+    const parsed = parseAlpflowMeta(req.body?.alpflowMeta, { requireDealerName: !rawAnswers.business_name });
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const alpflowMeta = parsed.meta;
+
+    const voiceOverrides = step2Data?.voice && typeof step2Data.voice === 'object' ? step2Data.voice : {};
+    const mergedRaw = { ...rawAnswers, ...voiceOverrides };
+    const answers = inferSetupDefaults(alpflowMeta, mergedRaw);
     const problems = answerProblems(UNIVERSAL_QUESTIONS, answers);
     if (Object.keys(problems).length) {
       return res.status(400).json({ error: 'Please complete the highlighted questions first.', missing: Object.keys(problems), problems });
     }
-    const alpflowMetaRaw = req.body?.alpflowMeta && typeof req.body.alpflowMeta === 'object' ? req.body.alpflowMeta : {};
-    const oem = String(alpflowMetaRaw.oem || '').trim();
-    const use_case = String(alpflowMetaRaw.use_case || '').trim();
-    if (!oem) return res.status(400).json({ error: 'OEM is required.' });
-    if (!use_case) return res.status(400).json({ error: 'Use Case is required.' });
-
-    const alpflowMeta = {
-      oem,
-      use_case,
-      agent_name: typeof alpflowMetaRaw.agent_name === 'string' ? alpflowMetaRaw.agent_name.trim().slice(0, 100) : '',
-      user_id: typeof alpflowMetaRaw.user_id === 'string' && alpflowMetaRaw.user_id.trim() ? alpflowMetaRaw.user_id.trim() : null,
-      org_id: typeof alpflowMetaRaw.org_id === 'string' && alpflowMetaRaw.org_id.trim() ? alpflowMetaRaw.org_id.trim() : null,
-      calling_number_type: alpflowMetaRaw.calling_number_type === 'dedicated' ? 'dedicated' : 'general',
-      calling_number: alpflowMetaRaw.calling_number_type === 'dedicated' && alpflowMetaRaw.calling_number
-        ? String(alpflowMetaRaw.calling_number).trim()
-        : null
-    };
 
     const followUps = (Array.isArray(req.body?.followUps) ? req.body.followUps : []).slice(0, 12).map(f => ({
       id: String(f?.id || '').slice(0, 60),
@@ -131,7 +215,7 @@ const postBuild = async (req, res) => {
       userId: req.user.id,
       kind: 'build',
       sessionId: session.id,
-      input: { answers: cleanAnswers, followUps, knowledgeBases, alpflowMeta },
+      input: { answers: cleanAnswers, followUps, knowledgeBases, alpflowMeta, step2Data, step3Overrides },
       clientRequestId: clientRequestIdOf(req)
     });
     if (!reused) runJob(job, runBuild);
@@ -207,7 +291,11 @@ const postHelper = async (req, res) => {
       sessionId: session.id,
       kind: 'edit',
       input: {
-        message: message || (mode === 'check' ? 'Check this agent.' : 'Look at my recent calls and fix what is going wrong.'),
+        message: message || (mode === 'check'
+          ? 'Check this agent.'
+          : mode === 'learn_kb'
+            ? 'Review my recent calls for unanswered customer questions and propose FAQ Knowledge Base additions.'
+            : 'Look at my recent calls and fix what is going wrong.'),
         history,
         mode,
         userRole: req.user.role,
@@ -291,6 +379,84 @@ const postEndSession = async (req, res) => {
   }
 };
 
+const postSimulateTurn = async (req, res) => {
+  try {
+    const agent = await loadAgentForUser(req.params.id, req.user);
+    const draft = req.body?.draft && typeof req.body.draft === 'object' ? req.body.draft : null;
+    const simAgent = draft
+      ? {
+        ...agent,
+        ...(typeof draft.system_instruction === 'string' && draft.system_instruction.trim() ? { system_instruction: draft.system_instruction } : {}),
+        ...(typeof draft.first_message === 'string' && draft.first_message.trim() ? { first_message: draft.first_message } : {}),
+        ...(typeof draft.language === 'string' && draft.language.trim() ? { language: draft.language } : {})
+      }
+      : agent;
+    const history = (Array.isArray(req.body?.history) ? req.body.history : []).slice(-14).map(h => ({
+      role: h?.role === 'customer' || h?.role === 'user' ? 'customer' : 'agent',
+      text: String(h?.text || '').slice(0, 1500)
+    }));
+    const customerMessage = String(req.body?.customerMessage || '').trim().slice(0, 1000);
+    if (!customerMessage) return res.status(400).json({ error: 'Please type a customer reply to simulate.' });
+    const sampleContext = req.body?.sampleContext && typeof req.body.sampleContext === 'object' ? req.body.sampleContext : {};
+    const out = await simulateAgentTurn({
+      agent: simAgent,
+      user: req.user,
+      history,
+      customerMessage,
+      sampleContext
+    });
+    return res.json(out);
+  } catch (err) {
+    return sendError(res, err, 'Failed to simulate agent turn');
+  }
+};
+
+const postSimulateSuite = async (req, res) => {
+  try {
+    const agent = await loadAgentForUser(req.params.id, req.user);
+    const draft = req.body?.draft && typeof req.body.draft === 'object' ? req.body.draft : null;
+    const simAgent = draft
+      ? {
+        ...agent,
+        ...(typeof draft.system_instruction === 'string' && draft.system_instruction.trim() ? { system_instruction: draft.system_instruction } : {}),
+        ...(typeof draft.first_message === 'string' && draft.first_message.trim() ? { first_message: draft.first_message } : {}),
+        ...(typeof draft.language === 'string' && draft.language.trim() ? { language: draft.language } : {})
+      }
+      : agent;
+    const sampleContext = req.body?.sampleContext && typeof req.body.sampleContext === 'object' ? req.body.sampleContext : {};
+    const out = await runAutoScenarios({
+      agent: simAgent,
+      user: req.user,
+      sampleContext
+    });
+    return res.json(out);
+  } catch (err) {
+    return sendError(res, err, 'Failed to run pre-flight simulation scenarios');
+  }
+};
+
+const postSimulateFaq = async (req, res) => {
+  try {
+    const agent = await loadAgentForUser(req.params.id, req.user);
+    const question = String(req.body?.question || '').trim().slice(0, 500);
+    const answer = String(req.body?.answer || '').trim().slice(0, 2000);
+    const knowledgeBaseId = typeof req.body?.knowledgeBaseId === 'string' ? req.body.knowledgeBaseId.trim() : null;
+    if (!question || !answer) {
+      return res.status(400).json({ error: 'Both customer question and answer are required.' });
+    }
+    const out = await quickAddSimulatorFaq({
+      agent,
+      user: req.user,
+      question,
+      answer,
+      knowledgeBaseId
+    });
+    return res.json(out);
+  } catch (err) {
+    return sendError(res, err, 'Failed to save FAQ to Knowledge Base');
+  }
+};
+
 const getAdminSessions = async (req, res) => {
   try {
     const days = Math.min(90, Math.max(1, parseInt(req.query.days, 10) || 7));
@@ -303,6 +469,9 @@ const getAdminSessions = async (req, res) => {
 module.exports = {
   getConfig,
   postFollowUps,
+  postSplitPreview,
+  postTestRagPreview,
+  postTestRagCoverage,
   postBuild,
   getActiveBuildJob,
   getBuildJob,
@@ -314,5 +483,8 @@ module.exports = {
   getHealth,
   postRestoreVersion,
   postEndSession,
+  postSimulateTurn,
+  postSimulateSuite,
+  postSimulateFaq,
   getAdminSessions
 };

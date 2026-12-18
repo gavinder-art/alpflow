@@ -6,7 +6,8 @@ const prisma = require('../../config/prisma');
 const vistaraService = require('../ai.service');
 const { generateJson, getFastModels, createUsageTracker } = require('./llm');
 const { generateAgentPrompt } = require('../agent-prompt-generator.service');
-const { getKnowledgeBaseSummariesForPrompt } = require('./knowledge-helpers');
+const { getKnowledgeBaseSummariesForPrompt, createTextOrFaqKb } = require('./knowledge-helpers');
+const { classifyAndBuildKnowledgePayload, searchPreviewKnowledge } = require('./text-splitter.service');
 const { endSession } = require('./sessions.service');
 const { checkAgentText, PROMPT_HARD_LIMIT } = require('./prompt-validators');
 const { confirmedAnswer, ownerFactReference } = require('./brief-facts');
@@ -69,16 +70,18 @@ function parseDataColumns(raw) {
   return { columns: [...new Set(columns)], notes: notes.join('; ') };
 }
 
-function buildParametersFromColumns(columns = []) {
+function buildParametersFromColumns(columns = [], variables = []) {
   const params = [
     { id: 'param_customer_name', label: 'Customer Name', key: 'customer_name', required: true, db_field: 'name' },
     { id: 'param_mobile_number', label: 'Mobile Number', key: 'mobile_number', required: true, db_field: 'number' }
   ];
+  const varByLabel = new Map((variables || []).filter(v => v?.label && v?.key).map(v => [String(v.label).trim().toLowerCase(), v]));
   const seenKeys = new Set(['customer_name', 'mobile_number']);
   for (let i = 0; i < columns.length; i++) {
     const label = String(columns[i] || '').trim();
     if (!label) continue;
-    const key = label.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').replace(/_+/g, '_');
+    const matched = varByLabel.get(label.toLowerCase());
+    const key = matched?.key || label.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').replace(/_+/g, '_');
     if (!key || seenKeys.has(key)) continue;
     seenKeys.add(key);
     params.push({
@@ -92,7 +95,7 @@ function buildParametersFromColumns(columns = []) {
   return params;
 }
 
-function buildBriefFromAnswers(answers = {}, followUps = [], knowledgeBases = []) {
+function buildBriefFromAnswers(answers = {}, followUps = [], knowledgeBases = [], alpflowMeta = {}) {
   const direction = directionOf(answers) || 'outbound';
   const { ids: jobIds, other: otherJob } = selectedJobs(answers);
   const jobLabelById = Object.fromEntries(jobOptionsFor(answers).map(o => [o.value, o.label]));
@@ -120,8 +123,12 @@ function buildBriefFromAnswers(answers = {}, followUps = [], knowledgeBases = []
       when: 'the customer asks for a person or a question needs a human'
     });
   }
+  const dealerName = String(alpflowMeta?.dealer_name || '').trim() || text(answers, 'business_name');
   return {
-    company: text(answers, 'business_name'),
+    company: dealerName,
+    dealerName,
+    oem: String(alpflowMeta?.oem || '').trim(),
+    crmUseCase: String(alpflowMeta?.use_case || '').trim(),
     businessDescription: text(answers, 'business_description'),
     industry: text(answers, 'industry'),
     useCase: jobs.map(j => j.label).join('; '),
@@ -256,6 +263,39 @@ function cleanPlannedDeliverables(brief, list) {
   return ensureOutcomeOptions(dropKnownColumnQuestions(deliverables, brief.dataColumns));
 }
 
+function mergeFeedbackDeliverables(deliverables, brief) {
+  if (!Array.isArray(brief?.feedbackQuestions) || !brief.feedbackQuestions.length) return deliverables;
+  const existing = Array.isArray(deliverables) ? deliverables : [];
+  const outcome = existing.find(d => d.isGoal) || {
+    id: Date.now(),
+    question: 'Call outcome',
+    type: 'fixed',
+    options: 'Completed, Partial feedback, Callback requested, Wrong number, Do not call, Complaint',
+    description: 'Overall outcome of the feedback call',
+    isGoal: true,
+    goalValue: 'Completed'
+  };
+
+  const mapped = brief.feedbackQuestions.slice(0, 6).map((fb, idx) => {
+    const qText = String(fb.question || '').trim().slice(0, 80);
+    if (fb.type === 'rating_5') {
+      return { id: Date.now() + 10 + idx, question: qText, type: 'fixed', options: '1, 2, 3, 4, 5', description: 'Customer rating out of 5', isGoal: false, goalValue: '' };
+    }
+    if (fb.type === 'rating_10') {
+      return { id: Date.now() + 10 + idx, question: qText, type: 'fixed', options: '1, 2, 3, 4, 5, 6, 7, 8, 9, 10', description: 'Customer rating out of 10', isGoal: false, goalValue: '' };
+    }
+    if (fb.type === 'yes_no') {
+      return { id: Date.now() + 10 + idx, question: qText, type: 'fixed', options: 'Yes, No', description: 'Yes or No response', isGoal: false, goalValue: '' };
+    }
+    if (fb.type === 'choice' && fb.options) {
+      return { id: Date.now() + 10 + idx, question: qText, type: 'fixed', options: cleanDeliverableOptions(fb.options), description: 'Selected category', isGoal: false, goalValue: '' };
+    }
+    return { id: Date.now() + 10 + idx, question: qText, type: 'short', options: '', description: 'Customer open feedback', isGoal: false, goalValue: '' };
+  }).filter(d => d.question);
+
+  return ensureOutcomeOptions([outcome, ...mapped].slice(0, 8));
+}
+
 function alignDemoGoal(deliverables, brief) {
   if (!brief?.demoBooking || !Array.isArray(deliverables) || !deliverables.length) return deliverables;
   const out = deliverables.map(d => ({ ...d }));
@@ -300,13 +340,98 @@ const PLAN_SCHEMA = {
   required: ['agent_record_name', 'deliverables']
 };
 
+function defaultU12FallbackDeliverables(brief = {}) {
+  const uc = String(brief.crmUseCase || brief.useCase || '').toLowerCase();
+  const baseOutcome = ensureOutcomeOptions([{
+    id: Date.now(),
+    question: 'Call outcome',
+    type: 'fixed',
+    options: brief.callDirection === 'inbound'
+      ? 'Need handled, Callback needed, Transferred, Wrong number, Complaint, Do not call'
+      : 'Success, Not interested, Callback requested, Already done, Wrong number, Complaint, Do not call',
+    description: 'Overall U12 outcome of the call',
+    isGoal: true,
+    goalValue: brief.callDirection === 'inbound' ? 'Need handled' : 'Success'
+  }]);
+  const extras = [
+    {
+      id: Date.now() + 1,
+      question: 'Model or case discussed',
+      type: 'short',
+      options: '',
+      description: 'Vehicle model, service type, or inquiry topic discussed (or not specified)',
+      isGoal: false,
+      goalValue: ''
+    },
+    {
+      id: Date.now() + 2,
+      question: 'Reason captured or blocker',
+      type: 'short',
+      options: '',
+      description: 'Customer objection, refusal reason, or deferral note (never invented)',
+      isGoal: false,
+      goalValue: ''
+    },
+    {
+      id: Date.now() + 3,
+      question: 'Next step and preferred day',
+      type: 'short',
+      options: '',
+      description: 'Preferred visit day, workshop branch, or callback window',
+      isGoal: false,
+      goalValue: ''
+    }
+  ];
+  if (uc.includes('insurance')) {
+    extras.push({
+      id: Date.now() + 4,
+      question: 'Policy renewal status',
+      type: 'fixed',
+      options: 'Pending renewal, Lapsed, Renewed elsewhere, Vehicle sold, Needs quote',
+      description: 'Current insurance policy state reported by customer',
+      isGoal: false,
+      goalValue: ''
+    });
+  } else if (uc.includes('feedback') || uc.includes('inbound')) {
+    extras.push({
+      id: Date.now() + 4,
+      question: 'Safety or complaint urgency',
+      type: 'fixed',
+      options: 'High - Safety defect, Medium - Complaint, Normal',
+      description: 'Urgency level for workshop manager or advisor escalation',
+      isGoal: false,
+      goalValue: ''
+    });
+  } else if (uc.includes('service-offer') || uc.includes('annual')) {
+    extras.push({
+      id: Date.now() + 4,
+      question: 'Offer or AMC plan status',
+      type: 'fixed',
+      options: 'Interested in offer, Already member, Needs callback, Declined',
+      description: 'Customer interest or active membership status',
+      isGoal: false,
+      goalValue: ''
+    });
+  }
+  return ensureOutcomeOptions([...baseOutcome, ...extras].slice(0, 8));
+}
+
 async function planAgent(brief, { signal, usage }) {
   try {
     const { data } = await generateJson({
-      system: `You plan post-call data capture for AI phone agents. Deliverables are short questions an analyst answers from the call transcript after the call (the live agent also sees them). Rules: 2–6 deliverables; each question under 80 characters; "fixed" type needs 2–8 comma-separated options; "short" is free text. Mark exactly one deliverable as the goal (is_goal true) with goal_value set to the option that means success. Include an outcome deliverable with options covering success, not interested, busy/callback, wrong number, already done, do-not-call and complaint (for inbound calls: need handled, transferred, callback needed, complaint noted, do-not-call, other). agent_record_name: under 60 characters, e.g. "Kadam Bajaj — Service Reminder".
-Capture what the call produces, not what is already known. Options are separated by commas, so one option never contains a comma or a slash ("Busy - call later", not "Busy/callback"). For a demo or meeting booking (demoBooking true), the goal option is the demo day and time noted.`,
+      system: `You plan silent U12 post-call CRM deliverables for AI automotive phone agents. Deliverables are short questions an analyst extracts from the transcript AFTER the call (never read aloud as JSON tags). Rules: 3–6 deliverables; each question under 80 characters; "fixed" type needs 2–8 comma-separated options; "short" is free text.
+Include:
+1. Exactly one goal deliverable ("Call outcome", is_goal true) with goal_value set to the success option, covering success, not interested, already done, callback requested, wrong number, do-not-call, and complaint.
+2. Item or model discussed (if not already in campaign sheet), Reason captured / blocker (especially when askReasonOnNo is true), and Next step / preferred visit day & branch.
+3. Add domain-specific fixed extractors when applicable:
+   - Insurance-Renewal: Policy renewal status (Pending renewal, Lapsed, Renewed elsewhere, Vehicle sold, Needs quote)
+   - Service-Offer or Annual Maintenance: Offer or AMC plan status (Interested, Already member, Needs info, Declined)
+   - Feedback or Inbound Helpline: Safety or complaint urgency (High - Safety defect, Medium - Complaint, Normal)
+Capture what the call produces, never what is already known in dataColumns. Never use commas or slashes inside a single option ("Busy - call later", not "Busy/callback"). agent_record_name: under 60 characters, e.g. "Kadam Bajaj — Service Reminder".`,
       user: JSON.stringify({
         company: brief.company,
+        oem: brief.oem,
+        crmUseCase: brief.crmUseCase,
         callDirection: brief.callDirection,
         jobs: brief.jobs,
         successOutcomes: brief.successOutcomes,
@@ -315,6 +440,8 @@ Capture what the call produces, not what is already known. Options are separated
         hasTransfer: (brief.transfers || []).length > 0,
         hasKnowledgeBase: (brief.knowledgeBases || []).length > 0,
         demoBooking: Boolean(brief.demoBooking),
+        askReasonOnNo: Boolean(brief.persuasionConfig?.askReasonOnNo),
+        feedbackQuestions: Array.isArray(brief.feedbackQuestions) ? brief.feedbackQuestions.map(q => ({ type: q.type, question: q.question, options: q.options })) : [],
         followUps: brief.followUps
       }),
       schema: PLAN_SCHEMA,
@@ -327,17 +454,16 @@ Capture what the call produces, not what is already known. Options are separated
       usage,
       label: 'plan'
     });
-    const deliverables = alignDemoGoal(cleanPlannedDeliverables(brief, data?.deliverables), brief);
+    const deliverables = mergeFeedbackDeliverables(
+      alignDemoGoal(cleanPlannedDeliverables(brief, data?.deliverables), brief),
+      brief
+    );
     return { recordName: String(data?.agent_record_name || '').trim().slice(0, 90), deliverables };
   } catch (err) {
     console.warn(`[AI-AGENT BUILD] plan fallback: ${err.message}`);
     return {
       recordName: '',
-      deliverables: ensureOutcomeOptions([{
-        id: Date.now(), question: 'Call outcome', type: 'fixed',
-        options: 'Success, Not interested, Callback requested, Wrong number, Already done',
-        description: 'Overall result of the call', isGoal: true, goalValue: 'Success'
-      }])
+      deliverables: defaultU12FallbackDeliverables(brief)
     };
   }
 }
@@ -394,11 +520,18 @@ function mergeQuestions(gaps = [], fills = [], cap = 3) {
 }
 
 function replaceToFill(systemInstruction, questions = [], answers = {}, brief = {}) {
+  const hasKb = Array.isArray(brief?.knowledgeBases) && brief.knowledgeBases.length > 0;
   return String(systemInstruction || '').replace(/\[TO FILL\s*[—–-]?\s*([^\]]*)\]/gi, (match, raw) => {
     const topic = cleanTopic(raw);
     const q = questions.find(x => x.topic.toLowerCase() === topic.toLowerCase());
     const answer = q ? String(answers[q.id] || '').trim() : '';
-    return answer || confirmedAnswer(topic, brief) || (topic ? `the team will confirm any unverified detail about ${topic}` : 'the team will confirm');
+    if (answer) return answer;
+    const confirmed = confirmedAnswer(topic, brief);
+    if (confirmed) return confirmed;
+    if (hasKb && KB_OR_PRICE_TOPIC_RE.test(topic)) {
+      return `search_knowledge_base for ${topic} (if not found, say the team will confirm)`;
+    }
+    return topic ? `the team will confirm any unverified detail about ${topic}` : 'the team will confirm';
   });
 }
 
@@ -409,8 +542,183 @@ function addSkippedRules(systemInstruction, questions = [], answers = {}) {
   return systemInstruction.length + note.length <= PROMPT_HARD_LIMIT ? systemInstruction + note : systemInstruction;
 }
 
+const KB_OR_PRICE_TOPIC_RE = /\b(price|prices|pricing|cost|rate|emi|address|location|branch|branches|timing|timings|hours|open|closed|sunday|offer|offers|discount|validity|scheme|model|models|variant|stock|pickup|drop|amc|insurance|warranty|include|inclusions|faq)\b/i;
+
+function filterKbCoveredToFill(questions = [], brief = {}) {
+  const hasKb = Array.isArray(brief.knowledgeBases) && brief.knowledgeBases.length > 0;
+  const noPrice = Boolean(brief.noPriceQuote);
+  if (!hasKb && !noPrice) return questions;
+  return (questions || []).filter((q) => {
+    const topic = String(q?.topic || '').trim();
+    if (noPrice && /\b(price|prices|pricing|cost|rate|emi|quote|amount)\b/i.test(topic)) return false;
+    if (hasKb && KB_OR_PRICE_TOPIC_RE.test(topic)) return false;
+    return true;
+  });
+}
+
 function unansweredBuildQuestions(questions, brief) {
-  return questions.filter(q => !confirmedAnswer(q.topic, brief));
+  return filterKbCoveredToFill(questions, brief).filter(q => !confirmedAnswer(q.topic, brief));
+}
+
+function buildStructuredCoverageProbes({ kbData = null, step2Data = null, alpflowMeta = {} } = {}) {
+  const probes = [];
+  const dealer = String(alpflowMeta?.dealer_name || '').trim() || 'showroom';
+  const useCase = String(alpflowMeta?.use_case || '').trim();
+  const uc = useCase.toLowerCase();
+  const branches = Array.isArray(step2Data?.branches) ? step2Data.branches.filter(b => b?.address || b?.city || b?.name) : [];
+
+  if (branches.length) {
+    probes.push({
+      category: 'Branch Address',
+      query: `Where is ${dealer} located and what is the address?`
+    });
+  }
+  probes.push({
+    category: 'Open Days & Timings',
+    query: `What are ${dealer} opening days and timings? Open on Sunday?`
+  });
+
+  const firstModel = Array.isArray(step2Data?.selectedModels) ? step2Data.selectedModels.find(Boolean) : '';
+  if (firstModel) {
+    probes.push({
+      category: 'Model Price & Stock',
+      query: `Is ${firstModel} available and what is its price?`
+    });
+  }
+
+  // Use-case-critical probe
+  if (uc.includes('service-offer') || (uc.includes('sales') && uc.includes('offer'))) {
+    probes.push({
+      category: 'Offer & Validity',
+      query: uc.includes('service-offer')
+        ? `Abhi service offer discount kya hai aur offer kab tak valid hai?`
+        : `Abhi kya offer chal raha hai aur last date kab tak hai?`
+    });
+  } else if (uc.includes('insurance')) {
+    probes.push({
+      category: 'Insurance Docs & Claim',
+      query: `Insurance renewal ke liye documents RC old policy aur cashless IDV kaise milta hai?`
+    });
+  } else if (uc.includes('annual')) {
+    probes.push({
+      category: 'AMC Package Benefits',
+      query: `AMC Joyride package mein kya benefits aur savings milti hai?`
+    });
+  } else if (uc.includes('paid') || uc.includes('free service') || uc.includes('lost')) {
+    probes.push({
+      category: 'Pickup & Workshop Perks',
+      query: `Workshop pickup drop ya express service facility milti hai kya?`
+    });
+  } else if (uc.includes('inbound')) {
+    probes.push({
+      category: 'Helpline & Parts Support',
+      query: `Showroom breakdown support, spare parts, ya service helpline kaise milegi?`
+    });
+  } else if (uc.includes('sales')) {
+    probes.push({
+      category: 'EMI & Exchange',
+      query: `Kya EMI loan finance aur old vehicle exchange milta hai?`
+    });
+  }
+
+  const extraFaq = Array.isArray(kbData?.faqs)
+    ? kbData.faqs.find(f => f?.question && !/located|address|sunday|opening days|available at/i.test(f.question))
+    : null;
+  if (extraFaq?.question && !probes.some(p => p.query === extraFaq.question)) {
+    probes.push({
+      category: 'Use-Case / Custom FAQ',
+      query: extraFaq.question
+    });
+  }
+
+  // Cross-script native probe so Indic retrieval is verified automatically
+  probes.push({
+    category: 'Hindi / Cross-Script',
+    query: 'रविवार को खुला रहता है क्या?'
+  });
+
+  const seen = new Set();
+  return probes.filter((p) => {
+    const k = p.query.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  }).slice(0, 6);
+}
+
+function buildVerificationQueries({ kbData = null, step2Data = null, alpflowMeta = {} } = {}) {
+  return buildStructuredCoverageProbes({ kbData, step2Data, alpflowMeta }).map(p => p.query);
+}
+
+function evaluatePreviewRagCoverage({ kbData = null, step2Data = null, alpflowMeta = {}, searchFn = searchPreviewKnowledge } = {}) {
+  const probes = buildStructuredCoverageProbes({ kbData, step2Data, alpflowMeta });
+  const chunks = Array.isArray(kbData?.chunks) ? kbData.chunks : [];
+  const faqs = Array.isArray(kbData?.faqs) ? kbData.faqs : [];
+
+  const evaluated = probes.map((probe) => {
+    const matches = searchFn({ query: probe.query, chunks, faqs }) || [];
+    const top = matches[0] || null;
+    const topScore = top ? Number(top.score || 0) : 0;
+    const matched = Boolean(top && topScore >= 35);
+    return {
+      category: probe.category,
+      query: probe.query,
+      matched,
+      topScore,
+      topConfidence: top?.confidence || 'Missing',
+      topMatch: top ? { sourceType: top.sourceType, title: top.title, displayAnswer: top.displayAnswer } : null
+    };
+  });
+
+  const passedCount = evaluated.filter(e => e.matched).length;
+  const totalCount = evaluated.length;
+  const coveragePct = totalCount ? Math.round((passedCount / totalCount) * 100) : 0;
+  return { passedCount, totalCount, coveragePct, probes: evaluated };
+}
+
+async function verifyLiveKnowledgeRetrieval({
+  agentId,
+  kbData = null,
+  alpflowMeta = {},
+  step2Data = null,
+  searchFn = vistaraService.searchKnowledgeBases
+} = {}) {
+  const queries = buildVerificationQueries({ kbData, step2Data, alpflowMeta });
+  if (!agentId || !queries.length || typeof searchFn !== 'function') {
+    return { checked: false, passed: 0, total: 0, pendingIndexing: false, queries: [] };
+  }
+
+  const runBatch = async () => Promise.all(queries.map(async (query) => {
+    try {
+      const res = await searchFn({ agentId, query, bypassCache: true });
+      const results = Array.isArray(res?.results)
+        ? res.results
+        : (Array.isArray(res?.matches) ? res.matches : (Array.isArray(res?.chunks) ? res.chunks : []));
+      const top = results[0] || null;
+      const topScore = top?.score ?? top?.similarity ?? null;
+      const topSnippet = String(top?.content || top?.text || top?.answer || '').trim().slice(0, 140);
+      return { query, hitCount: results.length, topScore, topSnippet, ok: results.length > 0 };
+    } catch (err) {
+      return { query, hitCount: 0, topScore: null, topSnippet: '', ok: false, error: err.message };
+    }
+  }));
+
+  let results = await runBatch();
+  let passed = results.filter(r => r.ok).length;
+  if (passed === 0 && process.env.NODE_ENV !== 'test') {
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    results = await runBatch();
+    passed = results.filter(r => r.ok).length;
+  }
+
+  const pendingIndexing = passed === 0 && results.some(r => !r.error);
+  return {
+    checked: true,
+    passed,
+    total: queries.length,
+    pendingIndexing,
+    queries: results
+  };
 }
 
 function resolveDraftPlaceholders(prompt, factReference, questions, answers, brief) {
@@ -438,6 +746,18 @@ async function resolveUniqueAgentName(baseName, targetOrgId) {
   return `${trimmed.slice(0, 75)}-${Date.now().toString().slice(-4)}`;
 }
 
+function normalizeAllowedGreetingVariables(columns = []) {
+  const out = new Set(['customer_name', 'mobile_number']);
+  for (const col of columns || []) {
+    const label = String(col || '').trim();
+    if (!label) continue;
+    out.add(label.toLowerCase());
+    const key = label.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').replace(/_+/g, '_');
+    if (key) out.add(key);
+  }
+  return [...out];
+}
+
 async function saveBuiltAgent({
   job,
   brief,
@@ -447,17 +767,31 @@ async function saveBuiltAgent({
   usage,
   setStage,
   knowledgeBases = [],
-  alpflowMeta = {}
+  alpflowMeta = {},
+  kbData = null,
+  step2Data = null
 }) {
   await setStage('saving');
+  const ragMode = Array.isArray(knowledgeBases) && knowledgeBases.length > 0;
   const checks = checkAgentText({
     systemInstruction,
     firstMessage: greeting,
     language: brief.language,
     direction: brief.callDirection,
-    allowedVariables: brief.dataColumns,
+    allowedVariables: normalizeAllowedGreetingVariables([
+      ...(brief.dataColumns || []),
+      ...(brief.greetingVariables || [])
+    ]),
     additionalLanguages: brief.additionalLanguages,
-    consultative: brief.consultative
+    consultative: brief.consultative,
+    ragMode,
+    noPriceQuote: Boolean(brief.noPriceQuote),
+    noBranchPhones: Boolean(brief.noBranchPhones),
+    allowedTransferPhones: (brief.transfers || []).map(t => t.phone).filter(Boolean),
+    honorificStyle: brief.honorificStyle || 'ji_only',
+    scheduleDepth: brief.scheduleDepth || 'day_only',
+    hasBookingTool: Boolean(brief.hasBookingTool),
+    openingMode: brief.openingConfig?.mode || 'auto_recommended'
   });
   if (!checks.ok) {
     const err = new Error(`Final agent did not pass checks: ${checks.errors.map(issue => issue.code).join(', ')}`);
@@ -477,13 +811,14 @@ async function saveBuiltAgent({
     targetOrgId = creator?.org_id || null;
   }
 
-  const desiredName = String(alpflowMeta.agent_name || '').trim() || plan.recordName || `${brief.company || 'New'} — ${brief.useCase || 'Agent'}`.slice(0, 100);
+  const fallbackName = [String(alpflowMeta.dealer_name || brief.company || '').trim(), String(alpflowMeta.use_case || brief.useCase || '').trim()].filter(Boolean).join(' — ') || 'New AI Agent';
+  const desiredName = String(alpflowMeta.agent_name || '').trim() || plan.recordName || fallbackName.slice(0, 100);
   const uniqueName = await resolveUniqueAgentName(desiredName, targetOrgId);
   const voice = defaultVoice(brief.voiceGender);
   const maxDuration = maxMinutesFor(brief.jobIds);
   const finalDeliverables = ensureSystemDeliverables(plan.deliverables || []);
   const { goal_key, goal_value } = extractGoalFromDeliverables(finalDeliverables);
-  const parameters = buildParametersFromColumns(brief.dataColumns);
+  const parameters = buildParametersFromColumns(brief.dataColumns, brief.variables);
   const providerKbPayload = Array.isArray(knowledgeBases) && knowledgeBases.length
     ? toProviderKnowledgePayload(knowledgeBases)
     : undefined;
@@ -545,12 +880,21 @@ async function saveBuiltAgent({
       max_call_duration: maxDuration,
       deliverables: finalDeliverables,
       oem: String(alpflowMeta.oem || 'Other').trim(),
-      use_case: String(alpflowMeta.use_case || 'Other').trim()
+      use_case: String(alpflowMeta.use_case || 'Other').trim(),
+      dealer_name: alpflowMeta.dealer_name ? String(alpflowMeta.dealer_name).trim().slice(0, 120) : null
     }
   });
 
+  let ragVerification = null;
   if (Array.isArray(knowledgeBases) && knowledgeBases.length) {
     await syncAgentKnowledgeBasesLocal(agent.id, knowledgeBases);
+    await setStage('verifying_rag');
+    ragVerification = await verifyLiveKnowledgeRetrieval({
+      agentId: agent.id,
+      kbData,
+      alpflowMeta,
+      step2Data
+    }).catch(() => null);
   }
 
   await prisma.agentPromptVersion.create({
@@ -583,24 +927,185 @@ async function saveBuiltAgent({
       callPurpose: brief.callPurpose,
       warnings: [
         ...(checks?.warnings || []).map(w => w.message),
-        ...transferRouteWarnings(brief)
+        ...transferRouteWarnings(brief),
+        ...(ragVerification?.checked && ragVerification.pendingIndexing
+          ? ['Knowledge Bases were attached and are still indexing on Vistara — test retrieval in the Knowledge Base tab shortly.']
+          : [])
       ].slice(0, 8),
-      chars: systemInstruction.length
+      chars: systemInstruction.length,
+      ragMode,
+      knowledgeBaseCount: Array.isArray(knowledgeBases) ? knowledgeBases.length : 0,
+      ragVerification
     }
   };
 }
 
+async function prepareBuildContext({ job, answers, followUps, knowledgeBases = [], alpflowMeta = {}, step2Data = null, step3Overrides = null, extraFollowUps = [], existingAutoKbs = null }) {
+  let mergedAnswers = { ...answers };
+  let mergedFollowUps = [...followUps, ...extraFollowUps];
+  let combinedKnowledgeBases = Array.isArray(knowledgeBases) ? [...knowledgeBases] : [];
+  let autoKnowledgeBases = Array.isArray(existingAutoKbs) ? [...existingAutoKbs] : [];
+  let split = null;
+
+  if (step2Data && typeof step2Data === 'object') {
+    split = classifyAndBuildKnowledgePayload({ alpflowMeta, step2Data, step3Overrides });
+    const { scriptData, kbData } = split;
+
+    mergedAnswers = {
+      ...mergedAnswers,
+      language: scriptData.language || mergedAnswers.language,
+      additional_languages: scriptData.additionalLanguages,
+      voice_gender: scriptData.voiceGender || mergedAnswers.voice_gender,
+      tone: scriptData.tone || mergedAnswers.tone,
+      handoff: scriptData.handoff || mergedAnswers.handoff,
+      ...(scriptData.handoffPhone ? { handoff_phone: scriptData.handoffPhone } : {}),
+      ...(scriptData.handoffDepartment ? { handoff_department: scriptData.handoffDepartment } : {}),
+      data_columns: (Array.isArray(scriptData.variableLines) && scriptData.variableLines.length
+        ? scriptData.variableLines
+        : scriptData.dataColumns).join('\n')
+    };
+
+    const step2ScriptFollowUps = scriptData.scriptRules.map(r => ({
+      id: `s2_${r.id}`,
+      label: r.label,
+      answer: r.answer
+    }));
+    const feedbackFollowUps = scriptData.feedbackQuestions.map((fb, idx) => ({
+      id: `fb_${fb.id || idx + 1}`,
+      label: `Feedback Q${idx + 1} (${fb.type})`,
+      answer: `${fb.question}${fb.options ? ` [Options: ${fb.options}]` : ''}${fb.branchRule ? ` — Rule: ${fb.branchRule}` : ''}`
+    }));
+    mergedFollowUps = [...step2ScriptFollowUps, ...feedbackFollowUps, ...mergedFollowUps];
+
+    // Auto-create up to 2 scoped Knowledge Bases (Text Facts + FAQ Pairs) if slots remain (< 5)
+    if (!existingAutoKbs && combinedKnowledgeBases.length < 5) {
+      let targetOrgId = alpflowMeta?.org_id || null;
+      if (!targetOrgId && alpflowMeta?.user_id) {
+        const mapped = await prisma.user.findUnique({ where: { id: alpflowMeta.user_id }, select: { org_id: true } }).catch(() => null);
+        if (mapped?.org_id) targetOrgId = mapped.org_id;
+      }
+      if (!targetOrgId && job?.user_id) {
+        const creator = await prisma.user.findUnique({ where: { id: job.user_id }, select: { org_id: true } }).catch(() => null);
+        targetOrgId = creator?.org_id || null;
+      }
+
+      if (kbData.rawText && combinedKnowledgeBases.length + autoKnowledgeBases.length < 5) {
+        try {
+          const textKb = await createTextOrFaqKb({
+            orgId: targetOrgId,
+            userId: job?.user_id || null,
+            name: `${scriptData.dealerName} — ${scriptData.useCase} Facts`,
+            sourceType: 'text',
+            text: kbData.rawText
+          });
+          if (textKb?.id) {
+            autoKnowledgeBases.push({
+              knowledge_base_id: textKb.id,
+              enabled: true,
+              priority: 5,
+              usage_hint: kbData.usageHint
+            });
+          }
+        } catch (err) {
+          console.warn(`[AI-AGENT BUILD] Auto text KB sync skipped (fallback to inline facts): ${err.message}`);
+        }
+      }
+
+      if (kbData.faqs.length && combinedKnowledgeBases.length + autoKnowledgeBases.length < 5) {
+        try {
+          const faqKb = await createTextOrFaqKb({
+            orgId: targetOrgId,
+            userId: job?.user_id || null,
+            name: `${scriptData.dealerName} — ${scriptData.useCase} FAQs`,
+            sourceType: 'faq',
+            faqs: kbData.faqs
+          });
+          if (faqKb?.id) {
+            autoKnowledgeBases.push({
+              knowledge_base_id: faqKb.id,
+              enabled: true,
+              priority: 4,
+              usage_hint: `Search exact FAQs for ${scriptData.dealerName} (${scriptData.useCase}): branch locations, timings, prices, offers, and customer answers.`
+            });
+          }
+        } catch (err) {
+          console.warn(`[AI-AGENT BUILD] Auto FAQ KB sync skipped: ${err.message}`);
+        }
+      }
+    }
+
+    combinedKnowledgeBases = [...combinedKnowledgeBases, ...autoKnowledgeBases].slice(0, 5);
+  }
+
+  const kbSummaries = combinedKnowledgeBases.length
+    ? await getKnowledgeBaseSummariesForPrompt(combinedKnowledgeBases).catch(() => [])
+    : [];
+
+  const brief = buildBriefFromAnswers(mergedAnswers, mergedFollowUps, kbSummaries, alpflowMeta);
+
+  if (split) {
+    // Keep prompt lean when RAG KBs are attached; fall back to full kbText if Vistara KB creation failed
+    const hasAttachedKb = kbSummaries.length > 0 || autoKnowledgeBases.length > 0;
+    brief.facts = hasAttachedKb
+      ? split.scriptData.scriptAnchors.join('\n')
+      : [split.scriptData.priceGuardrail, split.kbData.rawText].filter(Boolean).join('\n\n');
+    if (split.scriptData.feedbackQuestions.length) {
+      brief.feedbackQuestions = split.scriptData.feedbackQuestions;
+    }
+    if (Array.isArray(split.scriptData.variables) && split.scriptData.variables.length) {
+      brief.variables = split.scriptData.variables;
+    }
+    if (Array.isArray(split.scriptData.greetingVariables) && split.scriptData.greetingVariables.length) {
+      brief.greetingVariables = split.scriptData.greetingVariables;
+    }
+    if (Array.isArray(split.scriptData.flowSteps) && split.scriptData.flowSteps.length) {
+      brief.customFlowSteps = split.scriptData.flowSteps;
+    }
+    if (Array.isArray(split.scriptData.branchRules) && split.scriptData.branchRules.length) {
+      brief.customBranchRules = split.scriptData.branchRules;
+    }
+    if (split.scriptData.openingConfig) {
+      brief.openingConfig = split.scriptData.openingConfig;
+    }
+    if (split.scriptData.personaName) {
+      brief.personaName = split.scriptData.personaName;
+    }
+    if (split.scriptData.persuasionConfig) {
+      brief.persuasionConfig = split.scriptData.persuasionConfig;
+    }
+    brief.flowMode = split.scriptData.flowMode || 'guided';
+    brief.pastedFlowText = split.scriptData.pastedFlowText || '';
+    brief.pastedFlowGoals = Array.isArray(split.scriptData.pastedFlowGoals) ? split.scriptData.pastedFlowGoals : [];
+    brief.tailoredObjectionsCount = Number(split.scriptData.tailoredObjectionsCount || 0);
+    brief.noBranchPhones = Boolean(split.scriptData.noBranchPhones);
+    brief.honorificStyle = split.scriptData.honorificStyle || 'ji_only';
+    brief.scheduleDepth = split.scriptData.scheduleDepth || 'day_only';
+    brief.languageSwitchPolicy = split.scriptData.languageSwitchPolicy || 'confirm_first';
+    brief.scheduleRuleNote = split.scriptData.scheduleRuleNote || '';
+    brief.sttAliases = Array.isArray(split.scriptData.sttAliases) ? split.scriptData.sttAliases : [];
+    brief.unknownTopics = Array.isArray(split.scriptData.unknownTopics) ? split.scriptData.unknownTopics : [];
+    brief.hasBookingTool = false;
+    brief.noPriceQuote = Boolean(!split.scriptData.hasAnySharedPrice && split.scriptData.priceGuardrail);
+  }
+
+  const factReference = ownerFactReference(brief, extraFollowUps);
+  return { brief, factReference, combinedKnowledgeBases, autoKnowledgeBases, kbData: split?.kbData || null };
+}
+
 async function runBuild(job, { signal, setStage }) {
   const usage = createUsageTracker();
-  const { answers = {}, followUps = [], knowledgeBases = [], alpflowMeta = {} } = job.input || {};
-  const kbSummaries = Array.isArray(knowledgeBases) && knowledgeBases.length
-    ? await getKnowledgeBaseSummariesForPrompt(knowledgeBases).catch(() => [])
-    : [];
-  const brief = buildBriefFromAnswers(answers, followUps, kbSummaries);
-  const factReference = ownerFactReference(brief);
+  const { answers = {}, followUps = [], knowledgeBases = [], alpflowMeta = {}, step2Data = null, step3Overrides = null } = job.input || {};
 
   try {
     await setStage('planning');
+    const {
+      brief,
+      factReference,
+      combinedKnowledgeBases,
+      autoKnowledgeBases,
+      kbData
+    } = await prepareBuildContext({ job, answers, followUps, knowledgeBases, alpflowMeta, step2Data, step3Overrides });
+
     const plan = await planAgent(brief, { signal, usage });
     brief.deliverables = plan.deliverables;
 
@@ -623,6 +1128,8 @@ async function runBuild(job, { signal, setStage }) {
           partial: {
             plan,
             brief,
+            autoKnowledgeBases,
+            kbData,
             generated: {
               systemInstruction: generated.systemInstruction,
               firstMessage: generated.firstMessage,
@@ -644,8 +1151,10 @@ async function runBuild(job, { signal, setStage }) {
       greeting: generated.firstMessage,
       usage,
       setStage,
-      knowledgeBases,
-      alpflowMeta
+      knowledgeBases: combinedKnowledgeBases,
+      alpflowMeta,
+      kbData,
+      step2Data
     });
   } catch (err) {
     err.usage = usage.toJSON();
@@ -658,18 +1167,29 @@ async function runBuildResume(job, { signal, setStage }) {
   const usage = createUsageTracker();
   const partial = job.result?.partial;
   if (!partial) return runBuild(job, { signal, setStage });
-  const { answers = {}, followUps = [], knowledgeBases = [], alpflowMeta = {} } = job.input || {};
+  const { answers = {}, followUps = [], knowledgeBases = [], alpflowMeta = {}, step2Data = null, step3Overrides = null } = job.input || {};
   const simAnswers = job.input?.simulationAnswers || {};
   const questions = Array.isArray(partial.questions) ? partial.questions : [];
   const answered = questions.filter(q => String(simAnswers[q.id] || '').trim());
 
   try {
-    const kbSummaries = Array.isArray(knowledgeBases) && knowledgeBases.length
-      ? await getKnowledgeBaseSummariesForPrompt(knowledgeBases).catch(() => [])
-      : [];
     const answerFollowUps = answered.map(q => ({ id: q.id, label: q.topic, answer: String(simAnswers[q.id]).slice(0, 3000) }));
-    const brief = buildBriefFromAnswers(answers, [...followUps, ...answerFollowUps], kbSummaries);
-    const factReference = ownerFactReference(brief, answerFollowUps);
+    const {
+      brief,
+      factReference,
+      combinedKnowledgeBases,
+      kbData
+    } = await prepareBuildContext({
+      job,
+      answers,
+      followUps,
+      knowledgeBases,
+      alpflowMeta,
+      step2Data,
+      step3Overrides,
+      extraFollowUps: answerFollowUps,
+      existingAutoKbs: partial.autoKnowledgeBases || null
+    });
     brief.deliverables = partial.plan?.deliverables || [];
 
     await setStage('writing');
@@ -685,8 +1205,10 @@ async function runBuildResume(job, { signal, setStage }) {
       greeting: generated.firstMessage,
       usage,
       setStage,
-      knowledgeBases,
-      alpflowMeta
+      knowledgeBases: combinedKnowledgeBases,
+      alpflowMeta,
+      kbData: kbData || partial.kbData || null,
+      step2Data
     });
   } catch (err) {
     err.usage = usage.toJSON();
@@ -706,13 +1228,20 @@ module.exports = {
   ensureOutcomeOptions,
   dropKnownColumnQuestions,
   cleanPlannedDeliverables,
+  mergeFeedbackDeliverables,
   alignDemoGoal,
+  defaultU12FallbackDeliverables,
   planAgent,
   transferRouteWarnings,
   toFillQuestions,
+  filterKbCoveredToFill,
   mergeQuestions,
   replaceToFill,
   unansweredBuildQuestions,
+  buildStructuredCoverageProbes,
+  buildVerificationQueries,
+  evaluatePreviewRagCoverage,
+  verifyLiveKnowledgeRetrieval,
   runBuild,
   runBuildResume
 };

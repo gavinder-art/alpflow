@@ -320,3 +320,47 @@ export function answerProblems(questions, answers) {
 export function missingRequired(questions, answers) {
   return Object.keys(answerProblems(questions, answers));
 }
+
+export const USE_CASE_SETUP_MAP = {
+  'Sales-Cold calling': { jobIds: ['cold_call'], call_direction: 'outbound', pace: 'consultative', success_outcomes: ['lead_qualified', 'visit_date'], call_reason: 'Calling prospects to introduce dealership offerings and qualify buying interest.' },
+  'Sales-offer': { jobIds: ['sales_followup'], call_direction: 'outbound', pace: 'consultative', success_outcomes: ['visit_date', 'callback_time'], call_reason: 'Calling prospective buyers to share active dealership sales offers and invite them for a visit or test drive.' },
+  'Sales-lead inquiry': { jobIds: ['sales_followup'], call_direction: 'outbound', pace: 'consultative', success_outcomes: ['visit_date', 'lead_qualified'], call_reason: 'Following up on a customer vehicle inquiry to answer key questions and book a showroom visit.' },
+  'Sales-Feedback': { jobIds: ['feedback_survey'], call_direction: 'outbound', pace: 'quick', success_outcomes: ['feedback'], call_reason: 'Collecting post-purchase or showroom visit feedback from recent customers.' },
+  'Sales-Lost leads': { jobIds: ['sales_followup'], call_direction: 'outbound', pace: 'consultative', success_outcomes: ['callback_time', 'lead_qualified'], call_reason: 'Re-engaging past sales leads to understand their current buying status and share updated options.' },
+  'Free Service': { jobIds: ['service_reminder'], call_direction: 'outbound', pace: 'quick', success_outcomes: ['visit_date', 'confirm_yes_no'], call_reason: 'Reminding customers that their free periodic service is due and helping schedule a workshop slot.' },
+  'Paid Service': { jobIds: ['service_reminder'], call_direction: 'outbound', pace: 'quick', success_outcomes: ['visit_date', 'confirm_yes_no'], call_reason: 'Reminding customers about their due paid maintenance service, checking vehicle condition first, and scheduling a workshop appointment.' },
+  'Service-Offer': { jobIds: ['service_reminder'], call_direction: 'outbound', pace: 'quick', success_outcomes: ['visit_date', 'callback_time'], call_reason: 'Calling service customers to share active workshop carnival/discount offers with service due reminders and book a visit.' },
+  'Service-Lost customer': { jobIds: ['service_reminder'], call_direction: 'outbound', pace: 'quick', success_outcomes: ['visit_date', 'feedback'], call_reason: 'Reconnecting with customers who missed recent service cycles to win them back to the workshop.' },
+  'Service-Feedback': { jobIds: ['feedback_survey'], call_direction: 'outbound', pace: 'quick', success_outcomes: ['feedback'], call_reason: 'Collecting customer satisfaction feedback after a completed vehicle service.' },
+  'Annual Maintenance': { jobIds: ['renewal_collections'], call_direction: 'outbound', pace: 'quick', success_outcomes: ['payment_commitment', 'callback_time'], call_reason: 'Calling customers whose annual maintenance contract is due for renewal.' },
+  'Insurance Renewal': { jobIds: ['renewal_collections'], call_direction: 'outbound', pace: 'quick', success_outcomes: ['payment_commitment', 'callback_time'], call_reason: 'Reminding customers about their upcoming vehicle insurance renewal and sharing renewal benefits.' },
+  'Inbound Helpline / Reception': { jobIds: ['inbound_reception', 'inbound_sales', 'inbound_service', 'inbound_support'], call_direction: 'inbound', pace: 'caller_led', success_outcomes: ['need_noted', 'callback_time'], call_reason: 'Answering incoming customer calls across sales, service booking, job status, spare parts, complaints, and safety emergencies.' },
+  'Other': { jobIds: ['sales_followup'], call_direction: 'outbound', pace: 'caller_led', success_outcomes: ['info_delivered'], call_reason: 'Calling customers on behalf of the dealership for their requested campaign purpose.' },
+};
+
+export function inferSetupDefaults(meta = {}, baseAnswers = {}) {
+  const oem = String(meta.oem || '').trim();
+  const useCase = String(meta.use_case || '').trim();
+  const dealerName = String(meta.dealer_name || '').trim();
+  const mapped = USE_CASE_SETUP_MAP[useCase] || USE_CASE_SETUP_MAP.Other;
+  const industry = oem && oem.toLowerCase() !== 'other' ? 'automobile' : (baseAnswers.industry || 'automobile');
+  const defaultDesc = dealerName
+    ? `Authorised ${oem && oem !== 'Other' ? `${oem} ` : ''}dealership (${dealerName}) handling ${useCase || 'customer'} calls.`
+    : '';
+
+  return {
+    call_direction: mapped.call_direction,
+    language: 'Hindi',
+    voice_gender: 'female',
+    tone: 'warm',
+    handoff: 'team_callback',
+    ...baseAnswers,
+    business_name: dealerName || baseAnswers.business_name || '',
+    business_description: baseAnswers.business_description || defaultDesc,
+    industry,
+    use_case: Array.isArray(baseAnswers.use_case) && baseAnswers.use_case.length ? baseAnswers.use_case : mapped.jobIds,
+    call_reason: baseAnswers.call_reason || mapped.call_reason,
+    success_outcomes: Array.isArray(baseAnswers.success_outcomes) && baseAnswers.success_outcomes.length ? baseAnswers.success_outcomes : mapped.success_outcomes,
+    pace: baseAnswers.pace || mapped.pace,
+  };
+}

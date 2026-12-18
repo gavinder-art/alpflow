@@ -6,14 +6,17 @@ Two parts. **Part A** checks a prompt before it ships (run it on every draft; fi
 
 ### Structure and size
 - [ ] Exactly the 11 required `##` headings, in order, nothing else at `##` level.
-- [ ] 6,000–12,000 characters (hard limit 20,000). No generic rule modules, no duplicated rules, no restated checklists.
+- [ ] Target **5,500–6,500 chars** in RAG-First mode (up to 7,500 for consultative sales, hard limit 10,000); **6,000–12,000 chars** when inline (hard limit 20,000). No generic rule dumps or contradictions.
+- [ ] Zero branch/workshop phone numbers anywhere in the prompt when `Zero Branch Phone Numbers` is enabled (and no live transfer number configured).
+- [ ] Zero phantom booking claims (`"booked"`, `"confirmed"`, `"पक्की कर दी"`) when no booking tool is configured.
+- [ ] Respects **Honorific Style** (`ji_only` has zero sir/ma'am titles in spoken lines) and **Schedule Depth** (`day_only` asks day cleanly without guessing time/daypart).
 - [ ] No `{{token}}` and no `{single_brace}` token anywhere in the system prompt. Call data referenced by column label in words.
 - [ ] No `[TO FILL]` unless the fact was genuinely not provided (then it is flagged to the user).
 - [ ] No HTML, stray `**`, or broken markdown from copy-paste.
 
 ### Greeting
 - [ ] Same persona name, company and reason as the prompt.
-- [ ] ≤ 25 words, ends with exactly one easy question, no "can you hear me". Quick/service greetings: no permission question. Consultative sale greetings: name + company + one short permission line only; do **not** mention the product, service, use case, demo or reason before they agree.
+- [ ] Respects **Opening Mode** (`Direct Purpose Hook` states enquiry/service reason in greeting; `Auto Consultative` uses soft permission only; `Custom Opener` honours owner draft). ≤ 25 words, ends with one easy question.
 - [ ] Native script for the agent's language (no romanised Hindi/Marathi/etc.).
 - [ ] Still grammatical with `{{customer_name}}` deleted.
 - [ ] Introduces who and why (not a name-check-only greeting).
@@ -42,7 +45,11 @@ Two parts. **Part A** checks a prompt before it ships (run it on every draft; fi
 - [ ] Read back the chosen day, its date from the call clock, and the caller's time or range. No obsolete date lists or sample dates.
 - [ ] Universal off-script set present: voicemail/IVR (with Devanagari cue spellings), busy, wrong person/data mismatch, unclear audio, already done, complaint/refund/legal, mild irritation, "are you a bot" (honest, then stop), do-not-call, other language, asks for a person.
 - [ ] "What You Can and Cannot Do" matches the configured actions, attached knowledge bases (`search_knowledge_base`), and transfers exactly; a configured transfer is never denied.
-- [ ] One closing per outcome; closing spoken and `end_call` in the same turn; calm closing for upset customers.
+- [ ] **U4 Multi-Question Answer-All Rule** & **U6 Unconditional `"रुको / एक मिनट"` Stop** (`"जी, बताइए।"`).
+- [ ] **Weekly-Off Date Protection:** Calendar dates never confused with closed weekdays; weekly-off checks fire only when caller speaks that closed weekday name.
+- [ ] **U2 Language Switch Policy (`Confirm First` vs `Auto Mirror`):** single `"Ok / Yes"` words never trigger a language switch.
+- [ ] Dynamic **STT Phonetic Aliases** included in `## Facts You Can Use` for configured branch names, selected OEM models, or feedback rating quirks.
+- [ ] No banned stock filler starters right at closing or turn start; happy vs complaint closings clearly separated, closing + `end_call` in same turn.
 
 ### Consultative sale checks (only when the brief says consultative sale)
 - [ ] Opens with a short permission line, then reason and the relevant benefits together in one complete explanation turn — not a demo day, and not one benefit drip-fed per turn.
