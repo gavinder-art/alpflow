@@ -689,20 +689,33 @@ async function generateAgentPrompt(rawBrief, { signal = null, usage = null, onSt
           }
         }
       }
+      const lockedCustomGreeting = (b.openingConfig?.mode === 'custom_opener' && typeof b.openingConfig?.customLine === 'string')
+        ? b.openingConfig.customLine.trim()
+        : '';
       const gr = typeof criticResult.greeting_replacement === 'string'
         ? normalizeSpokenBrand(criticResult.greeting_replacement.trim().replace(/^["“]|["”]$/g, ''), b.language)
         : '';
-      if (gr && gr !== greeting) {
+      if (!lockedCustomGreeting && gr && gr !== greeting) {
         const candidate = runChecks(prompt, gr, b, draftLimit);
         if (candidate.errors.length <= checks.errors.length) {
           greeting = gr;
           checks = candidate;
         }
       }
+      if (lockedCustomGreeting) {
+        greeting = lockedCustomGreeting;
+        checks = runChecks(prompt, greeting, b, draftLimit);
+      }
     } catch (err) {
       console.warn(`[AGENT PROMPT GEN] critic skipped: ${err.message}`);
     }
 
+    const lockedOwnerGreeting = (b.openingConfig?.mode === 'custom_opener' && typeof b.openingConfig?.customLine === 'string')
+      ? b.openingConfig.customLine.trim()
+      : '';
+    if (lockedOwnerGreeting) {
+      greeting = lockedOwnerGreeting;
+    }
     const cleanedPrompt = cleanCoreRulesFormatting(prompt);
     last = { systemInstruction: `${cleanedPrompt}${factReference}`, firstMessage: greeting, checks, critic: criticResult, model, usage: tracker.toJSON() };
     const summary = `chars=${last.systemInstruction.length} errors=${checks.errors.map(e => e.code).join(',') || 'none'} warnings=${checks.warnings.map(w => w.code).join(',') || 'none'}`;

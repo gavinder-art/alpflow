@@ -199,6 +199,7 @@ export default function AgentBuildWizard() {
 
   const [step, setStep] = useState('basics');
   const [stage2Tab, setStage2Tab] = useState('models'); // 'models' | 'playbook' | 'flow' | 'fields'
+  const [editingAgentId, setEditingAgentId] = useState(null);
   const [simpleMode, setSimpleMode] = useState(true);
   const [alpflowMeta, setAlpflowMeta] = useState(DEFAULT_META);
   const [step2Data, setStep2Data] = useState(() => createInitialStep2Data(DEFAULT_META));
@@ -244,6 +245,7 @@ export default function AgentBuildWizard() {
     const params = new URLSearchParams(window.location.search || '');
     const fromAgentId = params.get('fromAgent');
     if (fromAgentId) {
+      setEditingAgentId(fromAgentId);
       aiRequest(`/api/ai-agent/agents/${encodeURIComponent(fromAgentId)}/builder-draft`)
         .then((res) => {
           if (res?.found && res.input?.alpflowMeta) {
@@ -573,6 +575,7 @@ export default function AgentBuildWizard() {
           alpflowMeta,
           step2Data,
           step3Overrides,
+          ...(editingAgentId ? { agentId: editingAgentId } : {}),
           clientRequestId: requestId
         }
       });
@@ -1457,7 +1460,11 @@ export default function AgentBuildWizard() {
                   disabled={busy || limitReached || config?.enabled === false}
                 >
                   <Sparkles size={15} />
-                  <span>{busy ? 'Starting build…' : 'Build Agent & Sync KB'}</span>
+                  <span>
+                    {busy
+                      ? (editingAgentId ? 'Updating agent…' : 'Starting build…')
+                      : (editingAgentId ? 'Update Agent & Sync KB' : 'Build Agent & Sync KB')}
+                  </span>
                 </button>
               )}
             </div>

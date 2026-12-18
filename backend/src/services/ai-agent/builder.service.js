@@ -811,9 +811,16 @@ async function saveBuiltAgent({
     targetOrgId = creator?.org_id || null;
   }
 
+  const editAgentId = job?.agent_id || job?.input?.targetAgentId || null;
+  const existingAgentRecord = editAgentId
+    ? await prisma.callAgent.findUnique({ where: { id: editAgentId }, select: { id: true, agent_name: true } })
+    : null;
+
   const fallbackName = [String(alpflowMeta.dealer_name || brief.company || '').trim(), String(alpflowMeta.use_case || brief.useCase || '').trim()].filter(Boolean).join(' — ') || 'New AI Agent';
   const desiredName = String(alpflowMeta.agent_name || '').trim() || plan.recordName || fallbackName.slice(0, 100);
-  const uniqueName = await resolveUniqueAgentName(desiredName, targetOrgId);
+  const uniqueName = (existingAgentRecord && desiredName === existingAgentRecord.agent_name)
+    ? existingAgentRecord.agent_name
+    : await resolveUniqueAgentName(desiredName, targetOrgId);
   const voice = defaultVoice(brief.voiceGender);
   const maxDuration = maxMinutesFor(brief.jobIds);
   const finalDeliverables = ensureSystemDeliverables(plan.deliverables || []);
@@ -830,8 +837,7 @@ async function saveBuiltAgent({
     numbers: [{ id: Date.now() + 100 + i, label: t.label, phone_number: t.phone }]
   }));
 
-  // Provision on Vistara AI first so we receive its canonical agent UUID
-  const vistaraRes = await vistaraService.createAgent({
+  const agentProviderPayload = {
     name: uniqueName,
     system_instruction: systemInstruction,
     first_message: greeting,
@@ -846,11 +852,18 @@ async function saveBuiltAgent({
     ...(providerKbPayload !== undefined ? { knowledge_bases: providerKbPayload } : {}),
     status: 'active',
     webhook_url: vistaraService.getWebhookUrl()
-  });
+  };
 
-  const targetAgentId = vistaraRes?.agent?.id || vistaraRes?.id || vistaraRes?.data?.id;
-  if (!targetAgentId) {
-    throw new Error('Voice provider did not return an agent ID.');
+  let targetAgentId = existingAgentRecord?.id || null;
+  if (targetAgentId) {
+    await vistaraService.updateAgent(targetAgentId, agentProviderPayload);
+  } else {
+    // Provision on Vistara AI first so we receive its canonical agent UUID
+    const vistaraRes = await vistaraService.createAgent(agentProviderPayload);
+    targetAgentId = vistaraRes?.agent?.id || vistaraRes?.id || vistaraRes?.data?.id;
+    if (!targetAgentId) {
+      throw new Error('Voice provider did not return an agent ID.');
+    }
   }
 
   const callingNumberType = alpflowMeta.calling_number_type === 'dedicated' ? 'dedicated' : 'general';
@@ -858,32 +871,33 @@ async function saveBuiltAgent({
     ? String(alpflowMeta.calling_number).trim()
     : null;
 
-  const agent = await prisma.callAgent.create({
-    data: {
-      id: targetAgentId,
-      org_id: targetOrgId,
-      agent_name: uniqueName,
-      description: brief.businessDescription ? brief.businessDescription.slice(0, 500) : null,
-      parameters,
-      goal_key,
-      goal_value,
-      user_id: mappedUserId || null,
-      system_instruction: systemInstruction,
-      first_message: greeting,
-      language: brief.language,
-      additional_languages: brief.additionalLanguages || [],
-      voice,
-      calling_method: 'traditional',
-      calling_number_type: callingNumberType,
-      calling_number: callingNumber,
-      tts_pace: 1.05,
-      max_call_duration: maxDuration,
-      deliverables: finalDeliverables,
-      oem: String(alpflowMeta.oem || 'Other').trim(),
-      use_case: String(alpflowMeta.use_case || 'Other').trim(),
-      dealer_name: alpflowMeta.dealer_name ? String(alpflowMeta.dealer_name).trim().slice(0, 120) : null
-    }
-  });
+  const agentDbData = {
+    org_id: targetOrgId,
+    agent_name: uniqueName,
+    description: brief.businessDescription ? brief.businessDescription.slice(0, 500) : null,
+    parameters,
+    goal_key,
+    goal_value,
+    user_id: mappedUserId || null,
+    system_instruction: systemInstruction,
+    first_message: greeting,
+    language: brief.language,
+    additional_languages: brief.additionalLanguages || [],
+    voice,
+    calling_method: 'traditional',
+    calling_number_type: callingNumberType,
+    calling_number: callingNumber,
+    tts_pace: 1.05,
+    max_call_duration: maxDuration,
+    deliverables: finalDeliverables,
+    oem: String(alpflowMeta.oem || 'Other').trim(),
+    use_case: String(alpflowMeta.use_case || 'Other').trim(),
+    dealer_name: alpflowMeta.dealer_name ? String(alpflowMeta.dealer_name).trim().slice(0, 120) : null
+  };
+
+  const agent = existingAgentRecord
+    ? await prisma.callAgent.update({ where: { id: targetAgentId }, data: agentDbData })
+    : await prisma.callAgent.create({ data: { id: targetAgentId, ...agentDbData } });
 
   let ragVerification = null;
   if (Array.isArray(knowledgeBases) && knowledgeBases.length) {
@@ -1152,13 +1166,16 @@ async function runBuild(job, { signal, setStage }) {
       };
     }
 
+    const lockedCustomGreeting = (brief.openingConfig?.mode === 'custom_opener' && typeof brief.openingConfig?.customLine === 'string')
+      ? brief.openingConfig.customLine.trim()
+      : '';
     const finalPrompt = resolveDraftPlaceholders(generated.systemInstruction, factReference, questions, {}, brief);
     return saveBuiltAgent({
       job,
       brief,
       plan,
       systemInstruction: finalPrompt,
-      greeting: generated.firstMessage,
+      greeting: lockedCustomGreeting || generated.firstMessage,
       usage,
       setStage,
       knowledgeBases: combinedKnowledgeBases,

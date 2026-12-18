@@ -210,13 +210,21 @@ const postBuild = async (req, res) => {
     ]));
     const rawKb = req.body?.knowledge_bases ?? req.body?.knowledgeBases;
     const knowledgeBases = await resolveOwnedKnowledgeBases(rawKb, req.user);
+    const requestedAgentId = typeof req.body?.agentId === 'string' && UUID_RE.test(req.body.agentId)
+      ? req.body.agentId
+      : null;
+    if (requestedAgentId) {
+      const existing = await prisma.callAgent.findUnique({ where: { id: requestedAgentId }, select: { id: true } });
+      if (!existing) return res.status(404).json({ error: 'Target agent to update was not found.' });
+    }
 
     const { session } = await getOrStartSession(req.user, 'build');
     const { job, reused } = await createJob({
       userId: req.user.id,
+      agentId: requestedAgentId,
       kind: 'build',
       sessionId: session.id,
-      input: { answers: cleanAnswers, followUps, knowledgeBases, alpflowMeta, step2Data, step3Overrides },
+      input: { answers: cleanAnswers, followUps, knowledgeBases, alpflowMeta, step2Data, step3Overrides, targetAgentId: requestedAgentId },
       clientRequestId: clientRequestIdOf(req)
     });
     if (!reused) runJob(job, runBuild);

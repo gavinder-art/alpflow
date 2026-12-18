@@ -242,6 +242,10 @@ function extractPastedFlowAndObjections({ pastedFlowText = '', noBranchPhones = 
   const TRIGGER_SPLIT_RE = /\s*(?:->|=>|→|:)\s*/;
 
   for (const line of lines) {
+    // Skip pure markdown headings like "## CONVERSATION FLOW" or "### ब्रांच" so they don't become fake numbered steps
+    if (/^#{1,6}\s+/.test(line) && !line.includes(':') && line.length < 70) {
+      continue;
+    }
     const cleanLine = line.replace(/^[-*•\d.)]+\s*/, '').trim();
     if (!cleanLine) continue;
 
@@ -251,7 +255,7 @@ function extractPastedFlowAndObjections({ pastedFlowText = '', noBranchPhones = 
         ? [cleanLine.slice(0, idxArrow), cleanLine.slice(idxArrow).replace(/^(?:->|=>|→)\s*/, '')]
         : cleanLine.split(TRIGGER_SPLIT_RE);
       const trigger = cleanStr((parts[0] || '').replace(OBJECTION_LINE_RE, '').replace(/^[\s:-]+/, '')).slice(0, 180);
-      const response = cleanStr(parts.slice(1).join(': ')).slice(0, 320);
+      const response = cleanStr(parts.slice(1).join(': ')).slice(0, 360);
       if (trigger && response) {
         pastedObjections.push({ trigger, response });
         continue;
@@ -260,7 +264,7 @@ function extractPastedFlowAndObjections({ pastedFlowText = '', noBranchPhones = 
 
     if (pastedFlowGoals.length < 10) {
       const stepMatch = cleanLine.match(/^(?:step|turn|phase|stage|goal)\s*\d*\s*[:.-]?\s*(.+)$/i);
-      const body = cleanStr(stepMatch ? stepMatch[1] : cleanLine).slice(0, 260);
+      const body = cleanStr(stepMatch ? stepMatch[1] : cleanLine).slice(0, 450);
       if (body.length >= 6) {
         pastedFlowGoals.push(body);
       }
