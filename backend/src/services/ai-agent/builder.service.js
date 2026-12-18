@@ -1077,6 +1077,16 @@ async function prepareBuildContext({ job, answers, followUps, knowledgeBases = [
     brief.pastedFlowText = split.scriptData.pastedFlowText || '';
     brief.pastedFlowGoals = Array.isArray(split.scriptData.pastedFlowGoals) ? split.scriptData.pastedFlowGoals : [];
     brief.tailoredObjectionsCount = Number(split.scriptData.tailoredObjectionsCount || 0);
+    brief.objectionFamily = split.scriptData.objectionFamily || 'sales';
+    brief.customOverridesCount = Number(split.scriptData.customOverridesCount || 0);
+    brief.overriddenDefaultsCount = Number(split.scriptData.overriddenDefaultsCount || 0);
+    if (brief.flowMode === 'pasted' && split.scriptData.detectedOpeningLine && (!brief.openingConfig || brief.openingConfig.mode === 'auto_recommended')) {
+      brief.openingConfig = {
+        ...(brief.openingConfig || {}),
+        mode: 'custom_opener',
+        customLine: split.scriptData.detectedOpeningLine
+      };
+    }
     brief.noBranchPhones = Boolean(split.scriptData.noBranchPhones);
     brief.honorificStyle = split.scriptData.honorificStyle || 'ji_only';
     brief.scheduleDepth = split.scriptData.scheduleDepth || 'day_only';

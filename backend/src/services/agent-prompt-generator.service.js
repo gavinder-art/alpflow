@@ -399,6 +399,11 @@ function formatBrief(rawBrief, { feedback = '' } = {}) {
     '- If the facts give opening days or hours, any booking or visit step must refuse closed days and out-of-hours times only when the caller\'s answer breaks it.',
     '- When a day is part of success, the closing repeats the day the caller chose and its date, and the time, in words. Ask with an open question ("which day suits you?"), never a yes/no question.',
     '- If the Customer Name line holds a real person\'s name, the agent uses it and never asks for the name. Only the word "Customer", empty or gibberish means unknown.',
+    b.callDirection !== 'inbound'
+      ? '- Outbound Identity Lock (HARD): Never ask the customer to repeat their name or phone number on an outbound call when Customer Name or the dialed number is already in context, unless the caller explicitly says wrong number or someone else.'
+      : '',
+    '- Anti-repetition & Natural Tone: Never repeat the same acknowledgment phrase (such as "समझ गई") on consecutive turns. Use everyday spoken language — never formal/translated words like "यात्रा में होने की वजह से" (say "बाहर होने की वजह से" instead).',
+    '- Formatting inside "## Core Rules": Put every rule on its own separate bullet line starting with "- ". Never jam multiple sentences together without spaces or newlines (never ".Ask" or ".Health").',
     isIndicLang(b.language)
       ? `- In spoken lines write the business and brand names in ${b.language} script (phonetic spelling), and list them in the pronunciation list.`
       : '',
@@ -698,7 +703,8 @@ async function generateAgentPrompt(rawBrief, { signal = null, usage = null, onSt
       console.warn(`[AGENT PROMPT GEN] critic skipped: ${err.message}`);
     }
 
-    last = { systemInstruction: `${prompt}${factReference}`, firstMessage: greeting, checks, critic: criticResult, model, usage: tracker.toJSON() };
+    const cleanedPrompt = cleanCoreRulesFormatting(prompt);
+    last = { systemInstruction: `${cleanedPrompt}${factReference}`, firstMessage: greeting, checks, critic: criticResult, model, usage: tracker.toJSON() };
     const summary = `chars=${last.systemInstruction.length} errors=${checks.errors.map(e => e.code).join(',') || 'none'} warnings=${checks.warnings.map(w => w.code).join(',') || 'none'}`;
     if (checks.ok) {
       console.log(`[AGENT PROMPT GEN] ok model=${model} attempt=${attempt} ${summary} ms=${Date.now() - started}`);
@@ -713,11 +719,29 @@ async function generateAgentPrompt(rawBrief, { signal = null, usage = null, onSt
   throw err;
 }
 
+function cleanCoreRulesFormatting(markdown = '') {
+  const text = String(markdown || '');
+  if (!text) return text;
+  // Format jammed sentences inside "## Core Rules" cleanly onto separate bullet lines
+  return text.replace(/(##\s*Core Rules\s*\r?\n)([\s\S]*?)(?=\r?\n##\s|$)/i, (_, header, body) => {
+    const normalized = String(body || '')
+      // Insert space + newline before capital-letter sentence glued right after a period (e.g. "confirms.Ask")
+      .replace(/([a-z0-9)])\.([A-Z])/g, '$1.\n- $2')
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean)
+      .map(line => (line.startsWith('-') || line.startsWith('*') ? line : `- ${line}`))
+      .join('\n');
+    return `${header}${normalized}\n`;
+  });
+}
+
 module.exports = {
   getBuilderSkillText,
   getQuestionBankText,
   inferPace,
   normalizeBrief,
   formatBrief,
+  cleanCoreRulesFormatting,
   generateAgentPrompt
 };

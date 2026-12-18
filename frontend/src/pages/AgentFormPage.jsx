@@ -1008,6 +1008,16 @@ export default function AgentFormPage() {
                 <History size={16} />
                 History
               </button>
+              <button
+                type="button"
+                className="btn btn-outline-warning text-dark d-inline-flex align-items-center gap-2"
+                onClick={() => navigate(id ? `/admin/agents/create?fromAgent=${id}` : '/admin/agents/create')}
+                style={{ borderRadius: '10px', fontWeight: 700, fontSize: '0.85rem', padding: '9px 14px' }}
+                title="Open AI Agent Builder with this agent's saved setup"
+              >
+                <Bot size={16} color="#EE5C06" />
+                Agent Builder
+              </button>
             </>
           )}
           {isEditMode && (currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN') && (

@@ -112,9 +112,20 @@ const TARGET_BADGE = {
   both: { text: 'Script + KB', cls: 'is-both' }
 };
 
+const USE_CASE_DISPLAY_LABELS = {
+  'Service-Offer': 'Service Offer',
+  'Sales-offer': 'Sales Offer',
+  'Sales-Cold calling': 'Sales — Cold Calling',
+  'Sales-lead inquiry': 'Sales — Lead Inquiry',
+  'Sales-Feedback': 'Sales — Feedback (PSF)',
+  'Sales-Lost leads': 'Sales — Lost Leads',
+  'Service-Lost customer': 'Service — Lost Customer',
+  'Service-Feedback': 'Service — Feedback (PSF)'
+};
+
 const USE_CASE_OPTIONS = AGENT_USE_CASES.map((u) => ({
   value: u,
-  label: u,
+  label: USE_CASE_DISPLAY_LABELS[u] || u,
   badge: USE_CASE_BADGES[u] || 'Custom'
 }));
 
@@ -230,6 +241,45 @@ export default function AgentBuildWizard() {
   }, []);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search || '');
+    const fromAgentId = params.get('fromAgent');
+    if (fromAgentId) {
+      aiRequest(`/api/ai-agent/agents/${encodeURIComponent(fromAgentId)}/builder-draft`)
+        .then((res) => {
+          if (res?.found && res.input?.alpflowMeta) {
+            const loadedMeta = { ...DEFAULT_META, ...res.input.alpflowMeta };
+            setAlpflowMeta(loadedMeta);
+            const defaults = createInitialStep2Data(loadedMeta);
+            if (res.input.step2Data && typeof res.input.step2Data === 'object') {
+              setStep2Data({
+                ...defaults,
+                ...res.input.step2Data,
+                voice: { ...defaults.voice, ...(res.input.step2Data.voice || {}) }
+              });
+            } else {
+              setStep2Data(defaults);
+            }
+            if (res.input.step3Overrides) setStep3Overrides(res.input.step3Overrides);
+            if (Array.isArray(res.input.knowledge_bases)) setKnowledgeBases(res.input.knowledge_bases);
+            setStep('followups');
+            setMessage({
+              kind: 'info',
+              text: `Loaded saved inputs for "${loadedMeta.agent_name || loadedMeta.dealer_name || 'agent'}". Edit anything you need — nothing was reset.`
+            });
+          } else if (res?.fallbackMeta) {
+            const loadedMeta = { ...DEFAULT_META, ...res.fallbackMeta };
+            setAlpflowMeta(loadedMeta);
+            setStep2Data(createInitialStep2Data(loadedMeta));
+            setMessage({
+              kind: 'info',
+              text: 'Loaded basic details from this manually created agent. Complete any extra details to rebuild with AI.'
+            });
+          }
+        })
+        .catch(() => {});
+      return;
+    }
+
     const draft = safeStorage.get(draftKey);
     if (draft?.alpflowMeta) {
       setAlpflowMeta({ ...DEFAULT_META, ...draft.alpflowMeta });
@@ -415,6 +465,11 @@ export default function AgentBuildWizard() {
     }
 
     setErrors(errs);
+    if (step2Data.flowMode === 'pasted' && String(step2Data.pastedFlowText || '').trim().length >= 20) {
+      setErrors({});
+      setMessage(null);
+      return true;
+    }
     if (Object.keys(errs).length) {
       const firstKey = Object.keys(errs)[0];
       const targetTab = firstKey === 'handoff_phone' ? 'models' : 'playbook';
@@ -587,8 +642,8 @@ export default function AgentBuildWizard() {
     : 'General / Default Caller ID';
 
   const dealerPlaceholder = alpflowMeta.oem && alpflowMeta.oem !== 'Other'
-    ? `e.g. Kadam ${alpflowMeta.oem}`
-    : 'e.g. Kadam Motors';
+    ? `e.g. Your ${alpflowMeta.oem} Dealership`
+    : 'e.g. Your Dealership Name';
 
   const nextStepHint = USE_CASE_NEXT_HINTS[alpflowMeta.use_case]
     || 'Select an OEM, Use Case, and Dealer Name to tailor the next questions for your voice agent.';
@@ -918,9 +973,24 @@ export default function AgentBuildWizard() {
                 <div className="aib-preview-next">
                   <div className="aib-preview-next-head">
                     <ShieldCheck size={15} />
-                    <span>Adaptive Step 2 Preview</span>
+                    <span>Setup Checklist</span>
                   </div>
-                  <p className="aib-preview-next-text">{nextStepHint}</p>
+                  <div className="d-grid gap-2 mt-2 small">
+                    {[
+                      { label: 'OEM Selected', ok: Boolean(alpflowMeta.oem) },
+                      { label: 'Use Case Selected', ok: Boolean(alpflowMeta.use_case) },
+                      { label: 'Dealer Name Added', ok: Boolean(alpflowMeta.dealer_name?.trim()) },
+                      { label: 'Caller ID Configured', ok: alpflowMeta.calling_number_type !== 'dedicated' || Boolean(alpflowMeta.calling_number?.trim()) }
+                    ].map((item) => (
+                      <div key={item.label} className="d-flex align-items-center justify-content-between px-2 py-1 rounded-2" style={{ background: item.ok ? '#ECFDF3' : '#F8FAFC', border: `1px solid ${item.ok ? '#BBF7D0' : '#E2E8F0'}` }}>
+                        <span className={item.ok ? 'text-success fw-semibold' : 'text-secondary'}>{item.label}</span>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 700, color: item.ok ? '#15803D' : '#94A3B8' }}>
+                          {item.ok ? '✓ Ready' : 'Pending'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="aib-preview-next-text mt-2 mb-0">{nextStepHint}</p>
                 </div>
               </div>
             </aside>
@@ -948,6 +1018,19 @@ export default function AgentBuildWizard() {
               <div className="d-flex flex-wrap align-items-center gap-2">
                 <button
                   type="button"
+                  className={`btn btn-sm d-inline-flex align-items-center gap-1 ${step2Data.flowMode === 'pasted' && stage2Tab === 'flow' ? 'btn-primary' : 'btn-outline-warning text-dark'}`}
+                  style={{ borderRadius: '9px', fontSize: '0.76rem', fontWeight: 700 }}
+                  onClick={() => {
+                    updateStep2({ flowMode: 'pasted' });
+                    setStage2Tab('flow');
+                  }}
+                  disabled={busy}
+                  title="Skip form boxes: paste a staged call script and auto-build everything"
+                >
+                  <Sparkles size={13} /> Express Script Mode
+                </button>
+                <button
+                  type="button"
                   className="btn btn-sm btn-light border d-inline-flex align-items-center gap-1"
                   style={{ borderRadius: '9px', fontSize: '0.76rem', fontWeight: 600 }}
                   onClick={fillSampleDealershipData}
@@ -956,25 +1039,6 @@ export default function AgentBuildWizard() {
                 >
                   <Wand2 size={13} color="#EE5C06" /> Fill Sample Data
                 </button>
-                <div className="aib-var-tabs" role="group" aria-label="Setup complexity mode">
-                  <button
-                    type="button"
-                    onClick={() => setSimpleMode(true)}
-                    className={`aib-var-tab ${simpleMode ? 'is-active' : ''}`}
-                    style={{ fontSize: '0.74rem', padding: '4px 10px' }}
-                  >
-                    Simple Setup
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSimpleMode(false)}
-                    className={`aib-var-tab ${!simpleMode ? 'is-active' : ''}`}
-                    style={{ fontSize: '0.74rem', padding: '4px 10px' }}
-                  >
-                    <SlidersHorizontal size={11} className="me-1" />
-                    Advanced Controls
-                  </button>
-                </div>
               </div>
             </div>
 

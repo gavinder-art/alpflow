@@ -26,17 +26,94 @@ export default function BranchHoursEditor({
   ), [openAll, hours.openDays]);
   const closedDays = DAYS_OF_WEEK.filter((d) => !openDays.includes(d));
 
+  const defaultOpenDays = useMemo(() => (
+    openAll ? [...DAYS_OF_WEEK] : (Array.isArray(hours.openDays) && hours.openDays.length ? hours.openDays : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'])
+  ), [openAll, hours.openDays]);
+
+  const getBranchSchedule = (b = {}) => {
+    const bOpenAll = typeof b.openAllDays === 'boolean' ? b.openAllDays : openAll;
+    const bOpenDays = bOpenAll
+      ? [...DAYS_OF_WEEK]
+      : (Array.isArray(b.openDays) && b.openDays.length ? b.openDays : defaultOpenDays);
+    const bClosedDays = DAYS_OF_WEEK.filter((d) => !bOpenDays.includes(d));
+    return {
+      openAllDays: bOpenAll,
+      openDays: bOpenDays,
+      closedDays: bClosedDays,
+      openTime: b.openTime || hours.openTime || '09:30 AM',
+      closeTime: b.closeTime || hours.closeTime || '06:30 PM',
+      note: b.note ?? hours.note ?? ''
+    };
+  };
+
   const updateBranch = (idx, patch) => {
     const next = branches.map((b, i) => (i === idx ? { ...b, ...patch } : b));
-    onChange({ branches: next });
+    const payload = { branches: next };
+    if (idx === 0) {
+      const s0 = getBranchSchedule(next[0]);
+      payload.hours = {
+        ...hours,
+        openAllDays: s0.openAllDays,
+        openDays: s0.openDays,
+        openTime: s0.openTime,
+        closeTime: s0.closeTime,
+        note: s0.note
+      };
+    }
+    onChange(payload);
+  };
+
+  const toggleBranchDay = (idx, day) => {
+    if (disabled) return;
+    const cur = getBranchSchedule(branches[idx]);
+    const exists = cur.openDays.includes(day);
+    const nextDays = exists
+      ? cur.openDays.filter((d) => d !== day)
+      : DAYS_OF_WEEK.filter((d) => d === day || cur.openDays.includes(d));
+    if (!nextDays.length) return;
+    const closed = DAYS_OF_WEEK.filter((d) => !nextDays.includes(d));
+    updateBranch(idx, {
+      openAllDays: nextDays.length === 7,
+      openDays: nextDays,
+      closedDaysOverride: closed.length ? `Closed ${closed.join(', ')}` : 'Open All 7 Days'
+    });
+  };
+
+  const toggleBranchAllSeven = (idx) => {
+    if (disabled) return;
+    const cur = getBranchSchedule(branches[idx]);
+    if (cur.openAllDays) {
+      updateBranch(idx, {
+        openAllDays: false,
+        openDays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+        closedDaysOverride: 'Closed Sun'
+      });
+    } else {
+      updateBranch(idx, {
+        openAllDays: true,
+        openDays: [...DAYS_OF_WEEK],
+        closedDaysOverride: 'Open All 7 Days'
+      });
+    }
   };
 
   const addBranch = () => {
     if (disabled || branches.length >= 6) return;
+    const ref = getBranchSchedule(branches[0] || {});
     onChange({
       branches: [
         ...branches,
-        { name: '', address: '', city: '', closedDaysOverride: '' }
+        {
+          name: '',
+          address: '',
+          city: '',
+          openAllDays: ref.openAllDays,
+          openDays: [...ref.openDays],
+          openTime: ref.openTime,
+          closeTime: ref.closeTime,
+          note: '',
+          closedDaysOverride: ref.closedDays.length ? `Closed ${ref.closedDays.join(', ')}` : 'Open All 7 Days'
+        }
       ]
     });
   };
@@ -127,162 +204,144 @@ export default function BranchHoursEditor({
           )}
         </div>
 
-        <div className="d-grid gap-2">
-          {branches.map((b, idx) => (
-            <div key={idx} className="aib-branch-row">
-              <div className="d-flex justify-content-between align-items-center mb-2">
-                <span className="small fw-bold text-dark">
-                  Branch #{idx + 1} {idx === 0 ? '(Primary)' : ''}
-                </span>
-                {branches.length > 1 && (
-                  <button
-                    type="button"
-                    className="btn btn-link btn-sm p-0 text-danger text-decoration-none d-inline-flex align-items-center gap-1"
-                    style={{ fontSize: '0.76rem' }}
-                    onClick={() => removeBranch(idx)}
-                    disabled={disabled}
-                  >
-                    <Trash2 size={13} /> Remove
-                  </button>
-                )}
-              </div>
-              <div className="row g-2">
-                <div className="col-md-4">
-                  <input
-                    type="text"
-                    className="form-control form-control-sm"
-                    style={{ borderRadius: '9px' }}
-                    placeholder={idx === 0 ? `${dealerName || 'Main'} Showroom` : 'e.g. Kothrud Workshop'}
-                    value={b.name || ''}
-                    onChange={(e) => updateBranch(idx, { name: e.target.value })}
-                    disabled={disabled}
-                  />
-                </div>
-                <div className="col-md-3">
-                  <input
-                    type="text"
-                    className="form-control form-control-sm"
-                    style={{ borderRadius: '9px' }}
-                    placeholder="City / Area (e.g. Pune)"
-                    value={b.city || ''}
-                    onChange={(e) => updateBranch(idx, { city: e.target.value })}
-                    disabled={disabled}
-                  />
-                </div>
-                <div className="col-md-5">
-                  <input
-                    type="text"
-                    className="form-control form-control-sm"
-                    style={{ borderRadius: '9px' }}
-                    placeholder="Full address & nearby landmark"
-                    value={b.address || ''}
-                    onChange={(e) => updateBranch(idx, { address: e.target.value })}
-                    disabled={disabled}
-                  />
-                </div>
-                {branches.length > 1 && (
-                  <div className="col-12 mt-2 d-flex flex-wrap align-items-center gap-2">
-                    <span className="small text-secondary fw-semibold" style={{ fontSize: '0.74rem' }}>
-                      Branch Weekly-Off (optional):
+        <div className="d-grid gap-3">
+          {branches.map((b, idx) => {
+            const sched = getBranchSchedule(b);
+            return (
+              <div key={idx} className="aib-branch-row">
+                <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+                  <div className="d-flex align-items-center gap-2">
+                    <span className="badge rounded-pill" style={{ background: '#FFF2EB', color: '#EE5C06', fontWeight: 700, fontSize: '0.74rem', padding: '5px 10px' }}>
+                      Branch #{idx + 1}{idx === 0 ? ' · Primary' : ''}
                     </span>
-                    <select
-                      className="form-select form-select-sm bg-white"
-                      style={{ width: 220, borderRadius: '8px', fontSize: '0.76rem' }}
-                      value={b.closedDaysOverride || ''}
-                      onChange={(e) => updateBranch(idx, { closedDaysOverride: e.target.value })}
+                    <span className="aib-schedule-pill">
+                      {sched.openAllDays || sched.closedDays.length === 0
+                        ? 'Open all 7 days'
+                        : `Closed: ${sched.closedDays.join(', ')}`}
+                    </span>
+                  </div>
+                  {branches.length > 1 && (
+                    <button
+                      type="button"
+                      className="btn btn-link btn-sm p-0 text-danger text-decoration-none d-inline-flex align-items-center gap-1"
+                      style={{ fontSize: '0.76rem' }}
+                      onClick={() => removeBranch(idx)}
                       disabled={disabled}
                     >
-                      <option value="">Same as main open/closed days</option>
-                      <option value="Open All 7 Days">Open all 7 days</option>
-                      {DAYS_OF_WEEK.map((day) => (
-                        <option key={day} value={`Closed ${day}`}>Closed on {day}</option>
-                      ))}
-                    </select>
+                      <Trash2 size={13} /> Remove
+                    </button>
+                  )}
+                </div>
+                <div className="row g-2">
+                  <div className="col-md-4">
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      style={{ borderRadius: '9px' }}
+                      placeholder={idx === 0 ? `${dealerName || 'Main'} Showroom` : 'e.g. Branch 2 Workshop'}
+                      value={b.name || ''}
+                      onChange={(e) => updateBranch(idx, { name: e.target.value })}
+                      disabled={disabled}
+                    />
                   </div>
-                )}
+                  <div className="col-md-3">
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      style={{ borderRadius: '9px' }}
+                      placeholder="City / Area"
+                      value={b.city || ''}
+                      onChange={(e) => updateBranch(idx, { city: e.target.value })}
+                      disabled={disabled}
+                    />
+                  </div>
+                  <div className="col-md-5">
+                    <input
+                      type="text"
+                      className="form-control form-control-sm"
+                      style={{ borderRadius: '9px' }}
+                      placeholder="Full address & nearby landmark"
+                      value={b.address || ''}
+                      onChange={(e) => updateBranch(idx, { address: e.target.value })}
+                      disabled={disabled}
+                    />
+                  </div>
+                </div>
+
+                {/* Per-Branch Open Days & Timings */}
+                <div className="mt-3 pt-3" style={{ borderTop: '1px solid #eef2f6' }}>
+                  <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
+                    <span className="small fw-semibold text-secondary d-inline-flex align-items-center gap-1 me-1" style={{ fontSize: '0.75rem' }}>
+                      <Clock size={13} /> Open Days:
+                    </span>
+                    {DAYS_OF_WEEK.map((day) => {
+                      const active = sched.openDays.includes(day);
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          disabled={disabled}
+                          className={`aib-day-pill${active ? ' is-open' : ''}`}
+                          onClick={() => toggleBranchDay(idx, day)}
+                        >
+                          {day}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      className={`aib-option ms-md-1${sched.openAllDays ? ' aib-option-selected' : ''}`}
+                      style={{ padding: '5px 11px', fontSize: '0.75rem' }}
+                      onClick={() => toggleBranchAllSeven(idx)}
+                    >
+                      {sched.openAllDays && <Check size={12} />}
+                      <span>Open All 7</span>
+                    </button>
+                  </div>
+
+                  <div className="row g-2 align-items-center mt-1">
+                    <div className="col-sm-4 col-md-3">
+                      <label className="form-label small text-secondary mb-1" style={{ fontSize: '0.72rem' }}>Opening Time</label>
+                      <select
+                        className="form-select form-select-sm"
+                        style={{ borderRadius: '9px' }}
+                        value={sched.openTime}
+                        onChange={(e) => updateBranch(idx, { openTime: e.target.value })}
+                        disabled={disabled}
+                      >
+                        {TIME_SLOTS.map((t) => <option key={t} value={t}>{t}</option>)}
+                      </select>
+                    </div>
+                    <div className="col-sm-4 col-md-3">
+                      <label className="form-label small text-secondary mb-1" style={{ fontSize: '0.72rem' }}>Closing Time</label>
+                      <select
+                        className="form-select form-select-sm"
+                        style={{ borderRadius: '9px' }}
+                        value={sched.closeTime}
+                        onChange={(e) => updateBranch(idx, { closeTime: e.target.value })}
+                        disabled={disabled}
+                      >
+                        {TIME_SLOTS.map((t) => <option key={t} value={t}>{t}</option>)}
+                      </select>
+                    </div>
+                    <div className="col-sm-4 col-md-6">
+                      <label className="form-label small text-secondary mb-1" style={{ fontSize: '0.72rem' }}>Lunch / Holiday Note (optional)</label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm"
+                        style={{ borderRadius: '9px' }}
+                        placeholder="e.g. Lunch 1:30–2:00 PM; Sat half day"
+                        value={sched.note}
+                        onChange={(e) => updateBranch(idx, { note: e.target.value })}
+                        disabled={disabled}
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Working Days & Timings */}
-      <div className="mb-4 pb-3" style={{ borderBottom: '1px solid #f1f5f9' }}>
-        <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
-          <span className="aib-field-label mb-0 d-inline-flex align-items-center gap-1">
-            <Clock size={14} /> Open Days &amp; Working Hours
-          </span>
-          <span className="aib-schedule-pill">
-            {openAll || closedDays.length === 0
-              ? 'Open all 7 days'
-              : `Closed: ${closedDays.join(', ')}`}
-          </span>
-        </div>
-
-        <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
-          {DAYS_OF_WEEK.map((day) => {
-            const active = openDays.includes(day);
-            return (
-              <button
-                key={day}
-                type="button"
-                disabled={disabled}
-                className={`aib-day-pill${active ? ' is-open' : ''}`}
-                onClick={() => toggleDay(day)}
-              >
-                {day}
-              </button>
             );
           })}
-          <button
-            type="button"
-            disabled={disabled}
-            className={`aib-option ms-md-2${openAll ? ' aib-option-selected' : ''}`}
-            style={{ padding: '6px 12px', fontSize: '0.78rem' }}
-            onClick={toggleAllSeven}
-          >
-            {openAll && <Check size={13} />}
-            <span>Open All 7 Days</span>
-          </button>
-        </div>
-
-        <div className="row g-2 align-items-center">
-          <div className="col-sm-4 col-md-3">
-            <label className="form-label small text-secondary mb-1">Opening Time</label>
-            <select
-              className="form-select form-select-sm"
-              style={{ borderRadius: '9px' }}
-              value={hours.openTime || '09:30 AM'}
-              onChange={(e) => onChange({ hours: { ...hours, openTime: e.target.value } })}
-              disabled={disabled}
-            >
-              {TIME_SLOTS.map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
-          </div>
-          <div className="col-sm-4 col-md-3">
-            <label className="form-label small text-secondary mb-1">Closing Time</label>
-            <select
-              className="form-select form-select-sm"
-              style={{ borderRadius: '9px' }}
-              value={hours.closeTime || '06:30 PM'}
-              onChange={(e) => onChange({ hours: { ...hours, closeTime: e.target.value } })}
-              disabled={disabled}
-            >
-              {TIME_SLOTS.map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
-          </div>
-          <div className="col-sm-4 col-md-6">
-            <label className="form-label small text-secondary mb-1">Holiday / Lunch Note (optional)</label>
-            <input
-              type="text"
-              className="form-control form-control-sm"
-              style={{ borderRadius: '9px' }}
-              placeholder="e.g. Lunch break 1:30–2:00 PM; Sunday half day"
-              value={hours.note || ''}
-              onChange={(e) => onChange({ hours: { ...hours, note: e.target.value } })}
-              disabled={disabled}
-            />
-          </div>
         </div>
       </div>
 

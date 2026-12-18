@@ -158,7 +158,7 @@ export default function FlowBuilder({
   const [expandedStepId, setExpandedStepId] = useState(null);
   const [showAllTactics, setShowAllTactics] = useState(false);
   const [showTacticsInSimple, setShowTacticsInSimple] = useState(false);
-  const [samplePreviewMode, setSamplePreviewMode] = useState(true);
+  const [samplePreviewMode, setSamplePreviewMode] = useState(false);
   const [speakingPreview, setSpeakingPreview] = useState(false);
   const [newRuleKind, setNewRuleKind] = useState('customer_reply');
   const [newRuleTrigger, setNewRuleTrigger] = useState('');
@@ -556,7 +556,7 @@ export default function FlowBuilder({
 
         {/* 3. Conversation Flow Mode Switch + Guided Steps OR Alternative Paste Box */}
         <div>
-          <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 p-2.5 rounded-3" style={{ background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+          <div className="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3 p-3 rounded-3" style={{ background: '#f8fafc', border: '1px solid #d9e0ea' }}>
             <div>
               <div className="fw-bold text-dark" style={{ fontSize: '0.86rem' }}>
                 Choose How to Set Your Conversation Flow

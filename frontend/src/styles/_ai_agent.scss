@@ -491,10 +491,11 @@
 // ── Redesigned Agent Builder Studio (Plan 1: Page 1) ──
 .aib-page-shell {
   min-height: calc(100vh - 64px);
-  background: radial-gradient(circle at top right, rgba(238, 92, 6, 0.05), transparent 45%), #f8fafc;
+  background: radial-gradient(circle at top right, rgba(238, 92, 6, 0.05), transparent 45%), #f3f6fa;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  padding-bottom: 92px;
 }
 
 .aib-container {
@@ -1271,10 +1272,10 @@
 
 .aib-step2-card {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
+  border: 1.5px solid #dce3ec;
   border-radius: 16px;
-  padding: 24px 28px;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.03);
+  padding: 26px 30px;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.045);
 }
 
 .aib-stage2-subtabs {
@@ -1352,16 +1353,21 @@
 }
 
 .aib-clean-q-item {
-  padding: 16px 0;
-  border-top: 1px solid #f1f5f9;
-
-  &:first-child {
-    padding-top: 4px;
-    border-top: 0;
-  }
+  background: #fcfdff;
+  border: 1.5px solid #dce3ec;
+  border-radius: 14px;
+  padding: 18px 20px;
+  margin-bottom: 14px;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 
   &:last-child {
-    padding-bottom: 4px;
+    margin-bottom: 0;
+  }
+
+  &:focus-within {
+    border-color: rgba(238, 92, 6, 0.45);
+    box-shadow: 0 0 0 3px rgba(238, 92, 6, 0.08);
   }
 }
 
@@ -1668,10 +1674,11 @@
 }
 
 .aib-branch-row {
-  padding: 14px 16px;
+  padding: 16px 18px;
   border-radius: 12px;
-  background: #fafbfc;
-  border: 1px solid #eef2f6;
+  background: #ffffff;
+  border: 1.5px solid #dce3ec;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
 }
 
 .aib-day-pill {

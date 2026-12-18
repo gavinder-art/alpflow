@@ -32,6 +32,7 @@ const {
   quickAddSimulatorFaq
 } = require('../services/ai-agent/simulator.service');
 
+const prisma = require('../config/prisma');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HELPER_MODES = new Set(['chat', 'check', 'fix_calls', 'learn_kb']);
 
@@ -457,6 +458,61 @@ const postSimulateFaq = async (req, res) => {
   }
 };
 
+const getBuilderDraft = async (req, res) => {
+  try {
+    const agentId = req.params?.agentId;
+    if (!agentId || !UUID_RE.test(agentId)) {
+      return res.status(400).json({ error: 'Invalid agent ID.' });
+    }
+    const agent = await prisma.callAgent.findUnique({
+      where: { id: agentId },
+      select: {
+        id: true,
+        agent_name: true,
+        oem: true,
+        use_case: true,
+        dealer_name: true,
+        org_id: true,
+        calling_number_type: true,
+        calling_number: true
+      }
+    });
+    if (!agent) {
+      return res.status(404).json({ error: 'Agent not found.' });
+    }
+    const latestJob = await prisma.aiJob.findFirst({
+      where: { agent_id: agentId, kind: 'build' },
+      orderBy: [{ created_at: 'desc' }],
+      select: { id: true, status: true, input: true, created_at: true }
+    });
+    if (latestJob && latestJob.input && typeof latestJob.input === 'object') {
+      return res.json({
+        found: true,
+        agentId,
+        jobId: latestJob.id,
+        status: latestJob.status,
+        savedAt: latestJob.created_at,
+        input: latestJob.input
+      });
+    }
+    return res.json({
+      found: false,
+      agentId,
+      fallbackMeta: {
+        oem: agent.oem || '',
+        use_case: agent.use_case || '',
+        dealer_name: agent.dealer_name || '',
+        agent_name: agent.agent_name || '',
+        org_id: agent.org_id || null,
+        calling_number_type: agent.calling_number_type || 'general',
+        calling_number: agent.calling_number || ''
+      }
+    });
+  } catch (err) {
+    return sendError(res, err, 'Failed to load agent builder draft');
+  }
+};
+
 const getAdminSessions = async (req, res) => {
   try {
     const days = Math.min(90, Math.max(1, parseInt(req.query.days, 10) || 7));
@@ -486,5 +542,6 @@ module.exports = {
   postSimulateTurn,
   postSimulateSuite,
   postSimulateFaq,
+  getBuilderDraft,
   getAdminSessions
 };

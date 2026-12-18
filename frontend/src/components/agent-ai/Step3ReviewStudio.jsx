@@ -350,10 +350,40 @@ export default function Step3ReviewStudio({
           )}
 
           {Number(scriptData.tailoredObjectionsCount || 0) > 0 && (
-            <div className="mb-3 p-2 rounded-3 bg-light border small text-dark">
-              <strong>Auto-Adapted Objection RAG:</strong> {scriptData.tailoredObjectionsCount} scenario responses (tailored for{' '}
-              <strong>{alpflowMeta.dealer_name}</strong> · <strong>{alpflowMeta.oem}</strong> ·{' '}
-              <strong>{alpflowMeta.use_case}</strong>) chunked into the Knowledge Base on the right.
+            <div className="mb-3 p-3 rounded-3 border small text-dark" style={{ background: '#F8FAFC', borderColor: '#DCE3EC' }}>
+              <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-1">
+                <strong>Objection Handling Playbook (RAG)</strong>
+                <div className="d-flex flex-wrap gap-1">
+                  {scriptData.objectionFamily && (
+                    <span className="badge rounded-pill bg-white text-dark border text-capitalize" style={{ fontSize: '0.7rem' }}>
+                      {scriptData.objectionFamily === 'feedback' ? 'PSF / Feedback' : scriptData.objectionFamily}
+                    </span>
+                  )}
+                  {Number(scriptData.customOverridesCount || 0) > 0 && (
+                    <span className="badge rounded-pill" style={{ background: '#FFF2EB', color: '#EE5C06', fontSize: '0.7rem' }}>
+                      {scriptData.customOverridesCount} Custom Override{scriptData.customOverridesCount > 1 ? 's' : ''}
+                    </span>
+                  )}
+                  <span className="badge rounded-pill bg-success-subtle text-success border border-success-subtle" style={{ fontSize: '0.7rem' }}>
+                    {scriptData.tailoredObjectionsCount} Active in KB
+                  </span>
+                </div>
+              </div>
+              <div className="text-secondary" style={{ fontSize: '0.76rem' }}>
+                Tailored for <strong>{alpflowMeta.dealer_name}</strong> · <strong>{alpflowMeta.oem}</strong> ·{' '}
+                <strong>{alpflowMeta.use_case === 'Service-Offer' ? 'Service Offer' : alpflowMeta.use_case}</strong>.
+                {Number(scriptData.overriddenDefaultsCount || 0) > 0
+                  ? ` Your custom rules replaced ${scriptData.overriddenDefaultsCount} matching default objection${scriptData.overriddenDefaultsCount > 1 ? 's' : ''}.`
+                  : ' Custom objections you paste always override matching defaults.'}
+              </div>
+              {Array.isArray(scriptData.detectedScriptVariables) && scriptData.detectedScriptVariables.length > 0 && (
+                <div className="mt-2 d-flex flex-wrap align-items-center gap-1">
+                  <span className="text-secondary fw-semibold" style={{ fontSize: '0.72rem' }}>Detected Script Fields:</span>
+                  {scriptData.detectedScriptVariables.map(v => (
+                    <span key={v} className="badge bg-white text-dark border" style={{ fontSize: '0.69rem' }}>{`{{${v}}}`}</span>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

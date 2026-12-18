@@ -10,6 +10,14 @@ const {
   getUseCaseBlueprint
 } = require('../../config/useCaseBlueprints');
 
+const {
+  resolveObjectionFamily,
+  buildFamilyObjectionDefaults,
+  mergeObjectionPlaybooks,
+  extractVariablesFromScript,
+  extractOpeningLineFromScript
+} = require('../../config/objectionPlaybooks');
+
 const DEFAULT_MAX_CHUNK_CHARS = 400;
 const DEFAULT_OVERLAP_CHARS = 60;
 
@@ -271,109 +279,49 @@ function buildTailoredObjectionPlaybook({
   useCase = '',
   dealerName = 'Our Dealership',
   selectedModels = [],
+  weeklyOffSummary = '',
   pastedObjections = []
 } = {}) {
-  const brand = oem && oem !== 'Other' ? oem : 'authorised dealership';
-  const segLabel = segment || 'vehicle';
-  const modelText = selectedModels.length ? selectedModels.slice(0, 3).join(', ') : `${brand} ${segLabel}`;
-  const uc = String(useCase || '').toLowerCase();
-  const entries = [];
+  const familyDefaults = buildFamilyObjectionDefaults({
+    oem,
+    segment,
+    useCase,
+    dealerName,
+    selectedModels,
+    weeklyOffSummary
+  });
+  const merged = mergeObjectionPlaybooks({
+    customObjections: pastedObjections,
+    familyDefaults,
+    dealerName
+  });
+  return merged.entries;
+}
 
-  for (const obj of pastedObjections || []) {
-    entries.push({
-      question: `Objection or situation at ${dealerName}: ${obj.trigger}`,
-      answer: obj.response,
-      chunkText: `Customer situation (${obj.trigger}): ${obj.response}`
-    });
-  }
-
-  if (uc.includes('paid') || uc.includes('service-lost') || uc.includes('free service')) {
-    entries.push(
-      {
-        question: `Customer says local outside mechanic is cheaper than ${dealerName} ${brand} workshop (बाहर का मैकेनिक सस्ता है)`,
-        answer: `${dealerName} is an authorised ${brand} workshop with trained technicians, genuine OEM parts, and upfront cost estimates before work starts so major repairs are avoided.`,
-        chunkText: `Local mechanic vs ${dealerName}: Authorised ${brand} workshop uses genuine parts and trained mechanics, checks small wear early, and confirms estimate before any work.`
-      },
-      {
-        question: `Customer says vehicle is running fine or hardly driven so service is not needed at ${dealerName} (गाड़ी सही चल रही है कम चली है)`,
-        answer: `Periodic service depends on both time and kilometers because engine oil ages over months. Getting a preventive check at ${dealerName} keeps ${modelText} smooth, safe, and mileage-ready.`,
-        chunkText: `Running fine / low km objection (${dealerName}): Engine oil ages with time as well as km; timely inspection protects ${modelText} mileage and avoids bigger future bills.`
-      },
-      {
-        question: `Customer worries about service cost or wait time at ${dealerName} (खर्चा ज़्यादा टाइम नहीं)`,
-        answer: `${dealerName} inspects your vehicle first and shares a transparent estimate before starting work. Quick checkup bays or team callbacks help minimize waiting.`,
-        chunkText: `Service cost or time worry (${dealerName}): Workshop shares estimate beforehand before paid work; ask preferred visit day calmly or offer team callback.`
-      }
-    );
-  } else if (uc.includes('service-offer') || uc.includes('annual')) {
-    entries.push(
-      {
-        question: `Customer asks if ${dealerName} service carnival offer or AMC gives free spare parts (पार्ट्स फ्री या छूट)`,
-        answer: `Clarify honestly that ${dealerName} carnival/AMC percentage savings apply strictly to the listed labour/service scope in the active offer (spare parts and consumables follow standard charges unless specified).`,
-        chunkText: `Offer / AMC scope guard (${dealerName}): Share only verified % savings on labour or package inclusions for ${brand} (${modelText}); spare parts follow standard workshop pricing.`
-      },
-      {
-        question: `Customer already has AMC card or already serviced vehicle at ${dealerName} (पहले से कार्ड या सर्विस हो गई)`,
-        answer: `Congratulate warmly without pushing any sales pitch — if already an AMC member, simply invite them for their next due periodic checkup at ${dealerName}; if already serviced, close politely.`,
-        chunkText: `Already AMC member / serviced (${dealerName}): Skip pitch immediately, congratulate, and ask preferred day for next maintenance or close warmly.`
-      }
-    );
-  } else if (uc.includes('insurance')) {
-    entries.push(
-      {
-        question: `Customer says online insurance policy is cheaper than ${dealerName} (ऑनलाइन बीमा सस्ता है)`,
-        answer: `${dealerName} arranges authorised ${brand} renewal checking equal IDV, zero-depreciation add-ons, NCB protection, and smooth cashless workshop claim support without quoting unverified premiums.`,
-        chunkText: `Online cheaper insurance quote (${dealerName}): Remind customer to compare equal IDV, zero-dep, and cashless claim support at ${dealerName} ${brand} workshop; team confirms exact quote.`
-      },
-      {
-        question: `Customer says policy is already lapsed or expiry date in record is wrong at ${dealerName} (पॉलिसी लैप्स या तारीख गलत)`,
-        answer: `Never scare the customer — note the corrected policy date respectfully and explain calmly that ${dealerName} team helps complete quick renewal/inspection so cover continues smoothly.`,
-        chunkText: `Lapsed policy / wrong date (${dealerName}): Avoid fear language; note caller's policy date in records and offer advisor callback with RC and old policy copy.`
-      }
-    );
-  } else if (uc.includes('feedback')) {
-    entries.push(
-      {
-        question: `Customer says driver or family member took vehicle for service at ${dealerName} (ड्राइवर गया था मैं नहीं गया)`,
-        answer: `Ask politely if the vehicle has been running well since service or if the person who visited noticed any concern, before noting feedback cleanly.`,
-        chunkText: `Driver / family visited (${dealerName}): Check gently if vehicle performance feels smooth since visit or pass feedback/callback politely.`
-      },
-      {
-        question: `Customer reports brake, smoke, fuel leak, or safety fault on feedback call at ${dealerName} (ब्रेक फेल धुआँ सुरक्षा)`,
-        answer: `Stop all survey questions immediately, advise not driving until inspected for safety, apologize empathetically, and escalate for an urgent workshop manager callback at ${dealerName}.`,
-        chunkText: `Safety defect escalation (${dealerName}): Advise caller not to ride until inspected; apologize once and schedule immediate senior team callback.`
-      }
-    );
-  } else if (uc.includes('inbound')) {
-    entries.push(
-      {
-        question: `Caller has urgent breakdown, accident, or angry complaint about delay/bill at ${dealerName} (ब्रेकडाउन शिकायत बिल)`,
-        answer: `Safety comes first (112 if injured, park safely on brake/smoke faults). For angry complaints or bill doubts, listen completely, apologize once without defending, and note vehicle details for priority team callback at ${dealerName}.`,
-        chunkText: `Inbound safety & angry caller (${dealerName}): Safety first (emergency 112 if danger), calm non-defensive apology, zero sales pitch, urgent callback note.`
-      }
-    );
-  } else {
-    // Sales (Cold calling, offer, lead inquiry, Lost leads)
-    entries.push(
-      {
-        question: `Customer says price or EMI is high or asks exact discount at ${dealerName} (कीमत ईएमआई ज़्यादा छूट)`,
-        answer: `${dealerName} provides tailored finance/EMI options and old ${brand} or multi-brand exchange valuation at the showroom. Exact on-road quote and personalized offers are confirmed by our ${brand} sales advisor.`,
-        chunkText: `Price / EMI objection (${dealerName} ${brand}): Highlight low-downpayment EMI and exchange evaluation at ${dealerName}; advisor confirms exact quote on callback or visit.`
-      },
-      {
-        question: `Customer is considering another brand, fuel type, or needs to ask family at ${dealerName} (दूसरा मॉडल परिवार से पूछना)`,
-        answer: `Respect their choice without bashing competitors — highlight one ${brand} strength (${modelText}) and invite them for a zero-obligation showroom look or test ride with family at ${dealerName}.`,
-        chunkText: `Competitor / family check (${dealerName} ${brand}): Zero competitor bashing; offer zero-obligation test ride or family callback at ${dealerName}.`
-      },
-      {
-        question: `Customer already bought vehicle elsewhere or is only browsing at ${dealerName} (कहीं और से ले ली अभी सिर्फ देख रहे)`,
-        answer: `If already bought, congratulate genuinely and note reason once politely without pitching. If just browsing, warmly invite for a no-pressure showroom experience of ${modelText} at ${dealerName}.`,
-        chunkText: `Already bought / browsing (${dealerName}): Congratulate warmly if purchased; for browsers offer low-friction showroom test drive.`
-      }
-    );
-  }
-
-  return entries;
+function buildTailoredObjectionSummary({
+  oem = 'Other',
+  segment = '',
+  useCase = '',
+  dealerName = 'Our Dealership',
+  selectedModels = [],
+  weeklyOffSummary = '',
+  pastedObjections = []
+} = {}) {
+  const family = resolveObjectionFamily(useCase);
+  const familyDefaults = buildFamilyObjectionDefaults({
+    oem,
+    segment,
+    useCase,
+    dealerName,
+    selectedModels,
+    weeklyOffSummary
+  });
+  const merged = mergeObjectionPlaybooks({
+    customObjections: pastedObjections,
+    familyDefaults,
+    dealerName
+  });
+  return { family, ...merged };
 }
 
 function classifyAndBuildKnowledgePayload({ alpflowMeta = {}, step2Data = {}, step3Overrides = null } = {}) {
@@ -388,12 +336,28 @@ function classifyAndBuildKnowledgePayload({ alpflowMeta = {}, step2Data = {}, st
 
   // 1. Branches (never store/expose branch phone numbers inside prompts or auto KB)
   const branches = (Array.isArray(step2Data.branches) ? step2Data.branches : [])
-    .map(b => ({
-      name: cleanStr(b?.name),
-      address: cleanStr(b?.address),
-      city: cleanStr(b?.city),
-      closedDaysOverride: cleanStr(b?.closedDaysOverride)
-    }))
+    .map(b => {
+      const bOpenAll = typeof b?.openAllDays === 'boolean' ? b.openAllDays : null;
+      const bOpenDays = Array.isArray(b?.openDays) && b.openDays.length ? b.openDays.filter(Boolean) : null;
+      let closedOverride = cleanStr(b?.closedDaysOverride);
+      if (bOpenAll === true) {
+        closedOverride = 'Open All 7 Days';
+      } else if (bOpenDays) {
+        const closed = DAYS_OF_WEEK.filter(d => !bOpenDays.includes(d));
+        closedOverride = closed.length ? `Closed ${closed.join(', ')}` : 'Open All 7 Days';
+      }
+      return {
+        name: cleanStr(b?.name),
+        address: cleanStr(b?.address),
+        city: cleanStr(b?.city),
+        openAllDays: bOpenAll,
+        openDays: bOpenDays,
+        openTime: cleanStr(b?.openTime),
+        closeTime: cleanStr(b?.closeTime),
+        note: cleanStr(b?.note),
+        closedDaysOverride: closedOverride
+      };
+    })
     .filter(b => b.name || b.address || b.city);
 
   // 2. Schedule
@@ -573,18 +537,34 @@ function classifyAndBuildKnowledgePayload({ alpflowMeta = {}, step2Data = {}, st
   const noBranchPhonesFlag = (cleanStr(voice.handoff) || 'team_callback') !== 'transfer';
   const flowMode = step2Data.flowMode === 'pasted' ? 'pasted' : 'guided';
   const pastedFlowText = String(step2Data.pastedFlowText || '').trim().slice(0, 8000);
+  const branchOffParts = branches
+    .filter(b => b.closedDaysOverride)
+    .map(b => {
+      const label = b.name || b.city || 'Branch';
+      const val = b.closedDaysOverride;
+      if (/^open all/i.test(val)) return `${label}: Open all 7 days`;
+      return `${label}: ${/^closed/i.test(val) ? val : `Closed ${val}`}`;
+    });
+  const weeklyOffSummary = branchOffParts.length
+    ? branchOffParts.join('; ')
+    : (schedule.closedDays.length ? `Closed on ${schedule.closedDays.join(', ')}` : '');
+
   const { pastedFlowGoals, pastedObjections } = extractPastedFlowAndObjections({
     pastedFlowText,
     noBranchPhones: noBranchPhonesFlag
   });
-  const tailoredObjections = buildTailoredObjectionPlaybook({
+  const detectedScriptVariables = flowMode === 'pasted' ? extractVariablesFromScript(pastedFlowText) : [];
+  const detectedOpeningLine = flowMode === 'pasted' ? extractOpeningLineFromScript(pastedFlowText) : '';
+  const objectionSummary = buildTailoredObjectionSummary({
     oem,
     segment,
     useCase,
     dealerName,
     selectedModels,
+    weeklyOffSummary,
     pastedObjections
   });
+  const tailoredObjections = objectionSummary.entries;
 
   if (tailoredObjections.length) {
     kbSections.push({
@@ -789,8 +769,8 @@ function classifyAndBuildKnowledgePayload({ alpflowMeta = {}, step2Data = {}, st
       honorificStyle: cleanStr(voice.honorific_style) === 'respectful_titles' ? 'respectful_titles' : 'ji_only',
       scheduleDepth: cleanStr(voice.schedule_depth) === 'day_and_time' ? 'day_and_time' : 'day_only',
       languageSwitchPolicy: cleanStr(voice.language_switch_policy) === 'auto_mirror' ? 'auto_mirror' : 'confirm_first',
-      scheduleRuleNote: (schedule.closedDays.length || branches.some(b => b.closedDaysOverride))
-        ? 'Check weekly-off ONLY when caller names a closed weekday directly with a branch; never calculate weekdays from plain calendar dates like 8 December.'
+      scheduleRuleNote: weeklyOffSummary
+        ? `${weeklyOffSummary}. If caller chooses a closed day for a branch, politely inform them that branch is closed that day and ask for another open day.`
         : '',
       sttAliases,
       unknownTopics,
@@ -801,8 +781,13 @@ function classifyAndBuildKnowledgePayload({ alpflowMeta = {}, step2Data = {}, st
       flowMode,
       pastedFlowText,
       pastedFlowGoals,
+      detectedScriptVariables,
+      detectedOpeningLine,
       pastedObjectionsCount: pastedObjections.length,
       tailoredObjectionsCount: tailoredObjections.length,
+      objectionFamily: objectionSummary.family,
+      customOverridesCount: objectionSummary.customCount,
+      overriddenDefaultsCount: objectionSummary.overriddenCount,
       flowSteps,
       branchRules,
       openingConfig,

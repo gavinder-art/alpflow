@@ -14,6 +14,7 @@ router.get('/builds/active', aiAgentController.getActiveBuildJob);
 router.get('/builds/:jobId', aiAgentController.getBuildJob);
 router.post('/builds/:jobId/answers', aiAgentController.postBuildAnswers);
 router.post('/sessions/:sessionId/end', aiAgentController.postEndSession);
+router.get('/agents/:agentId/builder-draft', aiAgentController.getBuilderDraft);
 router.get('/admin/sessions', aiAgentController.getAdminSessions);
 
 module.exports = router;

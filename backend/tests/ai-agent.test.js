@@ -1183,3 +1183,76 @@ test('Pasted Custom Flow & Auto-Adapted OEM/Dealer Objection RAG Engine', () => 
   assert.match(brief, /## Owner Pasted Conversation Flow/);
   assert.match(brief, /## Dealership Objection Playbook in Knowledge Base/);
 });
+
+test('4-Family Objection Engine, Custom Override Precedence, Express Script Extractor & Core Rules Formatter', () => {
+  const {
+    resolveObjectionFamily,
+    buildFamilyObjectionDefaults,
+    mergeObjectionPlaybooks,
+    extractVariablesFromScript,
+    extractOpeningLineFromScript
+  } = require('../src/config/objectionPlaybooks');
+  const { cleanCoreRulesFormatting } = require('../src/services/agent-prompt-generator.service');
+
+  // 1. All 4 families + inbound resolve accurately
+  assert.equal(resolveObjectionFamily('Paid Service'), 'service');
+  assert.equal(resolveObjectionFamily('Service-Offer'), 'service');
+  assert.equal(resolveObjectionFamily('Sales-offer'), 'sales');
+  assert.equal(resolveObjectionFamily('Insurance Renewal'), 'insurance');
+  assert.equal(resolveObjectionFamily('Service-Feedback'), 'feedback');
+  assert.equal(resolveObjectionFamily('Inbound Helpline / Reception'), 'inbound');
+
+  // 2. Service-Offer includes labour-vs-parts + AMC member defaults
+  const svcOfferDefaults = buildFamilyObjectionDefaults({
+    oem: 'Honda',
+    segment: '2W',
+    useCase: 'Service-Offer',
+    dealerName: 'Sahil Honda',
+    weeklyOffSummary: 'Branch 1: closed Sun'
+  });
+  assert.ok(svcOfferDefaults.some(e => e.id === 'svc_offer_scope'));
+  assert.ok(svcOfferDefaults.some(e => e.id === 'svc_already_amc'));
+  assert.ok(svcOfferDefaults.length >= 8);
+
+  // 3. Custom objection overrides matching default without losing non-overlapping defaults
+  const merged = mergeObjectionPlaybooks({
+    customObjections: [
+      { trigger: 'local mechanic is cheaper', response: 'Hum genuine Honda parts aur 6 month service guarantee dete hain.' }
+    ],
+    familyDefaults: svcOfferDefaults,
+    dealerName: 'Sahil Honda'
+  });
+  assert.equal(merged.customCount, 1);
+  assert.equal(merged.overriddenCount, 1);
+  assert.equal(merged.entries.some(e => e.id === 'svc_local_mechanic'), false);
+  assert.ok(merged.entries.some(e => e.source === 'custom_override' && /genuine Honda parts/.test(e.answer)));
+
+  // 4. Express script extractor pulls opening line & {{variables}}
+  const rawScript = [
+    'Opening: नमस्कार {{customer_name}} जी, मैं साहिल होंडा से राधिका बोल रही हूँ।',
+    'Stage 1: Confirm {{vehicle_model}} running condition.',
+    'Stage 2: Remind due {{service_type}}.'
+  ].join('\n');
+  assert.match(extractOpeningLineFromScript(rawScript), /नमस्कार \{\{customer_name\}\} जी/);
+  assert.deepEqual(extractVariablesFromScript(rawScript), ['customer_name', 'vehicle_model', 'service_type']);
+
+  // 5. Core Rules formatter breaks jammed sentences into clean bullets
+  const jammed = '# Agent\n\n## Core Rules\nNever confirm slot.Ask only day.Health first.\n\n## Next\nKeep it.';
+  const cleaned = cleanCoreRulesFormatting(jammed);
+  assert.match(cleaned, /- Never confirm slot\.\n- Ask only day\.\n- Health first\./);
+  assert.match(cleaned, /## Next\nKeep it\./);
+
+  // 6. formatBrief includes Outbound Identity Lock & anti-repetition rules
+  const brief = formatBrief({
+    company: 'Sahil Honda',
+    businessDescription: 'Honda 2W workshop',
+    industry: 'automobile',
+    useCase: 'Paid Service',
+    language: 'Hindi',
+    callDirection: 'outbound',
+    scheduleRuleNote: 'Main Workshop: closed Sun'
+  });
+  assert.match(brief, /Outbound Identity Lock/);
+  assert.match(brief, /Anti-repetition/);
+  assert.match(brief, /Main Workshop: closed Sun/);
+});
