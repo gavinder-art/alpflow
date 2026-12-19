@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Sparkles,
   ArrowUp,
@@ -160,6 +160,8 @@ export default function FlowBuilder({
   const [showTacticsInSimple, setShowTacticsInSimple] = useState(false);
   const [samplePreviewMode, setSamplePreviewMode] = useState(false);
   const [speakingPreview, setSpeakingPreview] = useState(false);
+  const customOpenerInputRef = useRef(null);
+  const customOpenerCursorRef = useRef(null);
   const [newRuleKind, setNewRuleKind] = useState('customer_reply');
   const [newRuleTrigger, setNewRuleTrigger] = useState('');
   const [newRuleAction, setNewRuleAction] = useState('');
@@ -334,11 +336,39 @@ export default function FlowBuilder({
     if (disabled) return;
     const token = `{{${varKey}}}`;
     const cur = activeOpening.customLine || '';
-    if (cur.includes(token)) return;
+    const el = customOpenerInputRef.current;
+    const fallbackPos = customOpenerCursorRef.current;
+    const start = el && typeof el.selectionStart === 'number'
+      ? el.selectionStart
+      : (typeof fallbackPos?.start === 'number' ? fallbackPos.start : cur.length);
+    const end = el && typeof el.selectionEnd === 'number'
+      ? el.selectionEnd
+      : (typeof fallbackPos?.end === 'number' ? fallbackPos.end : start);
+
+    const before = cur.slice(0, start);
+    const after = cur.slice(end);
+    const needLeadingSpace = before.length > 0 && !/\s$/.test(before);
+    const needTrailingSpace = after.length > 0 && !/^[\s,।.!?]/.test(after);
+    const inserted = `${needLeadingSpace ? ' ' : ''}${token}${needTrailingSpace ? ' ' : ''}`;
+    const nextLine = `${before}${inserted}${after}`;
+    const nextCaret = before.length + (needLeadingSpace ? 1 : 0) + token.length;
+
     updateOpening({
       mode: 'custom_opener',
-      customLine: cur ? `${cur.trim()} ${token}` : `नमस्ते ${token} जी, `
+      customLine: nextLine
     });
+    customOpenerCursorRef.current = { start: nextCaret, end: nextCaret };
+    setTimeout(() => {
+      const target = customOpenerInputRef.current;
+      if (target) {
+        target.focus();
+        try {
+          target.setSelectionRange(nextCaret, nextCaret);
+        } catch {
+          // Ignore selection errors on unsupported input states
+        }
+      }
+    }, 0);
   };
 
   const recommendedTactics = useMemo(() => {
@@ -427,17 +457,9 @@ export default function FlowBuilder({
                 type="button"
                 disabled={disabled}
                 onClick={() => updateOpening({ mode: 'auto_recommended' })}
-                className={`aib-var-tab ${activeOpening.mode !== 'custom_opener' && activeOpening.mode !== 'direct_purpose' ? 'is-active' : ''}`}
+                className={`aib-var-tab ${activeOpening.mode !== 'custom_opener' ? 'is-active' : ''}`}
               >
                 Auto (Recommended)
-              </button>
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => updateOpening({ mode: 'direct_purpose' })}
-                className={`aib-var-tab ${activeOpening.mode === 'direct_purpose' ? 'is-active' : ''}`}
-              >
-                Direct Purpose Hook
               </button>
               <button
                 type="button"
@@ -491,48 +513,52 @@ export default function FlowBuilder({
             </div>
           </div>
 
-          <div className="aib-greeting-preview">
-            <span className="flex-grow-1">&ldquo;{renderedGreetingPreview}&rdquo;</span>
-            <div className="d-flex align-items-center gap-1 flex-shrink-0">
-              <button
-                type="button"
-                className="btn btn-link btn-sm p-0 px-2 text-decoration-none fw-semibold"
-                style={{ fontSize: '0.72rem', color: '#475569' }}
-                onClick={() => setSamplePreviewMode(v => !v)}
-                title="Switch between sample caller name and Excel placeholder tag"
-              >
-                {samplePreviewMode ? 'Show {{tag}}' : 'Show Sample Name'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-light border d-inline-flex align-items-center gap-1"
-                style={{ borderRadius: '8px', fontSize: '0.72rem', fontWeight: 600, padding: '3px 8px' }}
-                onClick={toggleAudioPreview}
-                title="Hear greeting aloud using browser speech"
-              >
-                {speakingPreview ? <><Square size={11} /> Stop</> : <><Volume2 size={12} /> Listen</>}
-              </button>
-              <span className={`aib-word-pill ${greetingWordCount > 25 ? 'is-over' : ''}`}>
-                {greetingWordCount} words
-              </span>
-            </div>
-          </div>
-
-          {activeOpening.mode === 'custom_opener' && (
-            <div className="mt-3 d-flex flex-column gap-2">
-              <input
-                type="text"
-                disabled={disabled}
-                className="aib-input-clean"
-                placeholder="Write your custom opening greeting..."
-                value={activeOpening.customLine || ''}
-                onChange={(e) => updateOpening({ customLine: e.target.value })}
-              />
+          {activeOpening.mode === 'custom_opener' ? (
+            <div className="mt-1 d-flex flex-column gap-2">
+              <div className="aib-greeting-preview p-2" style={{ background: '#ffffff', border: '1.5px solid #EE5C06' }}>
+                <input
+                  ref={customOpenerInputRef}
+                  type="text"
+                  disabled={disabled}
+                  className="form-control form-control-sm border-0 shadow-none flex-grow-1 px-2"
+                  style={{ fontSize: '0.88rem', fontWeight: 500, background: 'transparent' }}
+                  placeholder="Write your exact opening greeting..."
+                  value={activeOpening.customLine || ''}
+                  onChange={(e) => {
+                    customOpenerCursorRef.current = { start: e.target.selectionStart, end: e.target.selectionEnd };
+                    updateOpening({ customLine: e.target.value });
+                  }}
+                  onClick={(e) => {
+                    customOpenerCursorRef.current = { start: e.target.selectionStart, end: e.target.selectionEnd };
+                  }}
+                  onKeyUp={(e) => {
+                    customOpenerCursorRef.current = { start: e.target.selectionStart, end: e.target.selectionEnd };
+                  }}
+                  onSelect={(e) => {
+                    customOpenerCursorRef.current = { start: e.target.selectionStart, end: e.target.selectionEnd };
+                  }}
+                />
+                <div className="d-flex align-items-center gap-1 flex-shrink-0">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-light border d-inline-flex align-items-center gap-1"
+                    style={{ borderRadius: '8px', fontSize: '0.72rem', fontWeight: 600, padding: '3px 8px' }}
+                    onClick={toggleAudioPreview}
+                    title="Hear greeting aloud using browser speech"
+                  >
+                    {speakingPreview ? <><Square size={11} /> Stop</> : <><Volume2 size={12} /> Listen</>}
+                  </button>
+                  <span className={`aib-word-pill ${greetingWordCount > 25 ? 'is-over' : ''}`}>
+                    {greetingWordCount} words
+                  </span>
+                </div>
+              </div>
               <div className="d-flex flex-wrap align-items-center gap-2">
-                <span className="text-secondary" style={{ fontSize: '0.74rem', fontWeight: 600 }}>Insert field:</span>
+                <span className="text-secondary" style={{ fontSize: '0.74rem', fontWeight: 600 }}>Insert field at cursor:</span>
                 <button
                   type="button"
                   disabled={disabled}
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => insertGreetingVar('customer_name')}
                   className="aib-persona-chip"
                 >
@@ -543,12 +569,40 @@ export default function FlowBuilder({
                     key={v.key}
                     type="button"
                     disabled={disabled}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => insertGreetingVar(v.key)}
                     className="aib-persona-chip"
                   >
                     + {v.label}
                   </button>
                 ))}
+              </div>
+            </div>
+          ) : (
+            <div className="aib-greeting-preview">
+              <span className="flex-grow-1">&ldquo;{renderedGreetingPreview}&rdquo;</span>
+              <div className="d-flex align-items-center gap-1 flex-shrink-0">
+                <button
+                  type="button"
+                  className="btn btn-link btn-sm p-0 px-2 text-decoration-none fw-semibold"
+                  style={{ fontSize: '0.72rem', color: '#475569' }}
+                  onClick={() => setSamplePreviewMode(v => !v)}
+                  title="Switch between sample caller name and Excel placeholder tag"
+                >
+                  {samplePreviewMode ? 'Show {{tag}}' : 'Show Sample Name'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-light border d-inline-flex align-items-center gap-1"
+                  style={{ borderRadius: '8px', fontSize: '0.72rem', fontWeight: 600, padding: '3px 8px' }}
+                  onClick={toggleAudioPreview}
+                  title="Hear greeting aloud using browser speech"
+                >
+                  {speakingPreview ? <><Square size={11} /> Stop</> : <><Volume2 size={12} /> Listen</>}
+                </button>
+                <span className={`aib-word-pill ${greetingWordCount > 25 ? 'is-over' : ''}`}>
+                  {greetingWordCount} words
+                </span>
               </div>
             </div>
           )}

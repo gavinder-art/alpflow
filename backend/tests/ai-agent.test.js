@@ -1256,3 +1256,14 @@ test('4-Family Objection Engine, Custom Override Precedence, Express Script Extr
   assert.match(brief, /Anti-repetition/);
   assert.match(brief, /Main Workshop: closed Sun/);
 });
+
+test('Custom Opener Lock: owner-written Hindi greeting with {{customer_name}} passes checkGreeting without rewrite', () => {
+  const { checkGreeting } = require('../src/services/ai-agent/prompt-validators');
+  const ownerLine = 'नमस्कार मैं साहिल होंडा से राधिका बोल रही हूँ। {{customer_name}} जी से बात हो रही है मेरी।';
+  const res = checkGreeting(ownerLine, {
+    language: 'Hindi',
+    direction: 'outbound',
+    openingMode: 'custom_opener'
+  });
+  assert.equal(res.ok, true, `Expected custom_opener to pass checkGreeting, got errors: ${JSON.stringify(res.errors)}`);
+});

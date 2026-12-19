@@ -307,6 +307,7 @@ export default function AgentBuildWizard() {
       }
       setStep2ContextKey(draft.step2ContextKey || '');
       setKnowledgeBases(Array.isArray(draft.knowledgeBases) ? draft.knowledgeBases : []);
+      if (draft.editingAgentId) setEditingAgentId(draft.editingAgentId);
       if (draft.step3Overrides) setStep3Overrides(draft.step3Overrides);
       if (draft.splitPreview) setSplitPreview(draft.splitPreview);
       if (draft.step && draft.step !== 'building') setStep(draft.step);
@@ -338,6 +339,7 @@ export default function AgentBuildWizard() {
   useEffect(() => {
     if (step === 'building') return;
     safeStorage.set(draftKey, {
+      editingAgentId,
       alpflowMeta,
       step2Data,
       step2ContextKey,
@@ -346,7 +348,7 @@ export default function AgentBuildWizard() {
       splitPreview,
       step
     });
-  }, [draftKey, alpflowMeta, step2Data, step2ContextKey, knowledgeBases, step3Overrides, splitPreview, step]);
+  }, [draftKey, editingAgentId, alpflowMeta, step2Data, step2ContextKey, knowledgeBases, step3Overrides, splitPreview, step]);
 
   const skipToManual = () => navigate('/admin/agents/create?manual=1');
 
@@ -670,13 +672,15 @@ export default function AgentBuildWizard() {
               </div>
               <div>
                 <div className="aib-hero-title-line">
-                  <h1 className="aib-hero-title">Build Voice Agent</h1>
+                  <h1 className="aib-hero-title">{editingAgentId ? 'Update Voice Agent' : 'Build Voice Agent'}</h1>
                   <span className="aib-ai-pill">
-                    <Sparkles size={11} /> AI Studio
+                    <Sparkles size={11} /> {editingAgentId ? 'Editing Existing' : 'AI Studio'}
                   </span>
                 </div>
                 <p className="aib-hero-subtitle">
-                  Short, natural voice scripts powered by structured RAG Knowledge Bases.
+                  {editingAgentId
+                    ? `Updating "${displayAgentName}" — changes will save directly to this same agent.`
+                    : 'Short, natural voice scripts powered by structured RAG Knowledge Bases.'}
                 </p>
               </div>
             </div>
@@ -1224,44 +1228,6 @@ export default function AgentBuildWizard() {
               />
             )}
 
-            {/* Section Stepper Strip Inside Stage 2 */}
-            <div className="aib-stage2-nav-bar">
-              <div>
-                {stage2Tab !== 'models' && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-light border"
-                    style={{ borderRadius: '9px', fontWeight: 600 }}
-                    onClick={() => {
-                      const order = ['models', 'playbook', 'flow', 'fields'];
-                      const prevIdx = order.indexOf(stage2Tab) - 1;
-                      if (prevIdx >= 0) setStage2Tab(order[prevIdx]);
-                      window.scrollTo(0, 0);
-                    }}
-                  >
-                    ← Previous Section
-                  </button>
-                )}
-              </div>
-              <div className="d-flex align-items-center gap-2">
-                {stage2Tab !== 'fields' && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-outline-primary bg-white d-inline-flex align-items-center gap-1"
-                    style={{ borderRadius: '9px', fontWeight: 700 }}
-                    onClick={() => {
-                      const order = ['models', 'playbook', 'flow', 'fields'];
-                      const nextIdx = order.indexOf(stage2Tab) + 1;
-                      if (nextIdx < order.length) setStage2Tab(order[nextIdx]);
-                      window.scrollTo(0, 0);
-                    }}
-                  >
-                    Next: {stage2Tab === 'models' ? `${alpflowMeta.use_case} Details` : stage2Tab === 'playbook' ? 'Call Flow & Agent Name' : 'Lead Data Fields'}
-                    <ArrowRight size={14} />
-                  </button>
-                )}
-              </div>
-            </div>
           </div>
         )}
 
@@ -1417,7 +1383,18 @@ export default function AgentBuildWizard() {
                   type="button"
                   className="btn btn-outline-secondary"
                   style={{ borderRadius: '10px', fontWeight: 600 }}
-                  onClick={() => setStep(step === 'review' ? 'followups' : 'basics')}
+                  onClick={() => {
+                    if (step === 'review') {
+                      setStep('followups');
+                    } else if (step === 'followups' && stage2Tab !== 'models') {
+                      const order = ['models', 'playbook', 'flow', 'fields'];
+                      const prevIdx = order.indexOf(stage2Tab) - 1;
+                      if (prevIdx >= 0) setStage2Tab(order[prevIdx]);
+                      window.scrollTo(0, 0);
+                    } else {
+                      setStep('basics');
+                    }
+                  }}
                   disabled={busy}
                 >
                   Back
@@ -1441,17 +1418,45 @@ export default function AgentBuildWizard() {
                   <ArrowRight size={16} />
                 </button>
               )}
-              {step === 'followups' && (
-                <button
-                  type="button"
-                  className="aib-primary-cta"
-                  onClick={goReview}
-                  disabled={busy}
-                >
-                  <span>{busy ? 'Preparing Script & RAG Split…' : 'Review Script & KB Split'}</span>
-                  {!busy && <ArrowRight size={16} />}
-                </button>
-              )}
+              {step === 'followups' && (() => {
+                const isExpressReady = step2Data.flowMode === 'pasted' && String(step2Data.pastedFlowText || '').trim().length >= 20;
+                const canReviewNow = stage2Tab === 'fields' || isExpressReady;
+                if (canReviewNow) {
+                  return (
+                    <button
+                      type="button"
+                      className="aib-primary-cta"
+                      onClick={goReview}
+                      disabled={busy}
+                    >
+                      <span>{busy ? 'Preparing Script & RAG Split…' : 'Review Script & KB Split'}</span>
+                      {!busy && <ArrowRight size={16} />}
+                    </button>
+                  );
+                }
+                const nextTabLabel = stage2Tab === 'models'
+                  ? `${alpflowMeta.use_case === 'Service-Offer' ? 'Service Offer' : alpflowMeta.use_case} Details`
+                  : stage2Tab === 'playbook'
+                    ? 'Call Flow & Agent Name'
+                    : 'Lead Data Fields';
+                return (
+                  <button
+                    type="button"
+                    className="aib-primary-cta"
+                    onClick={() => {
+                      const order = ['models', 'playbook', 'flow', 'fields'];
+                      if (stage2Tab === 'playbook' && !validateStep2()) return;
+                      const nextIdx = order.indexOf(stage2Tab) + 1;
+                      if (nextIdx < order.length) setStage2Tab(order[nextIdx]);
+                      window.scrollTo(0, 0);
+                    }}
+                    disabled={busy}
+                  >
+                    <span>Next: {nextTabLabel}</span>
+                    <ArrowRight size={16} />
+                  </button>
+                );
+              })()}
               {step === 'review' && (
                 <button
                   type="button"

@@ -326,20 +326,21 @@ function checkGreeting(greeting, { language = 'Hindi', allowedVariables = [], di
   }
   if (text.length > 5000) add(errors, 'greeting_too_long', 'The greeting is over 5,000 characters.');
 
+  const isCustomOpener = openingMode === 'custom_opener';
   const allowed = new Set(['customer_name', ...allowedVariables.map(v => String(v).trim().toLowerCase())]);
   const vars = [...text.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)].map(m => m[1]);
   const unknown = vars.filter(v => !allowed.has(v.toLowerCase()));
-  if (unknown.length) add(errors, 'unknown_greeting_variable', `The greeting uses ${unknown.map(v => `{{${v}}}`).join(', ')}, which is not a column in the customer sheet.`);
-  if (/(?<![{$])\{\s*[A-Za-z_][A-Za-z0-9_ ]{0,40}\s*\}(?!\})/.test(text.replace(/\{\{[^{}]*\}\}/g, ''))) add(errors, 'single_brace_token', 'The greeting contains a {single-brace} placeholder that is never filled.');
+  if (unknown.length) add(isCustomOpener ? warnings : errors, 'unknown_greeting_variable', `The greeting uses ${unknown.map(v => `{{${v}}}`).join(', ')}, which is not a column in the customer sheet.`);
+  if (/(?<![{$])\{\s*[A-Za-z_][A-Za-z0-9_ ]{0,40}\s*\}(?!\})/.test(text.replace(/\{\{[^{}]*\}\}/g, ''))) add(isCustomOpener ? warnings : errors, 'single_brace_token', 'The greeting contains a {single-brace} placeholder that is never filled.');
 
   const nameAsObject = /(speaking\s+(?:with|to)|am\s+i\s+speaking|talking\s+(?:with|to)|is\s+this|with|to)\s*\{\{\s*customer_name\s*\}\}|\{\{\s*customer_name\s*\}\}\s*(?:जी\s*)?(?:से|को|ला|ना|শী|কে|সাথে|সঙ্গে|ને|સાથે|ಅವರ|அவர்கள்)(?=[\s?।,]|$)|\{\{\s*customer_name\s*\}\}\s*[?？]/i;
-  if (nameAsObject.test(text)) add(errors, 'greeting_breaks_without_name', 'When the customer name is missing the platform removes {{customer_name}}, and this greeting becomes broken.');
+  if (nameAsObject.test(text)) add(isCustomOpener ? warnings : errors, 'greeting_breaks_without_name', 'When the customer name is missing the platform removes {{customer_name}}, and this greeting becomes broken.');
 
-  if (hasDigits(text.replace(/\{\{[^{}]*\}\}/g, ''))) add(errors, 'digits_in_greeting', 'The greeting contains digits. Write numbers in words.');
+  if (hasDigits(text.replace(/\{\{[^{}]*\}\}/g, ''))) add(isCustomOpener ? warnings : errors, 'digits_in_greeting', 'The greeting contains digits. Write numbers in words.');
 
   if (isIndicLanguage(language)) {
     const spoken = text.replace(/\{\{[^{}]*\}\}/g, '');
-    if (scriptShare(spoken, /[A-Za-z]/g) > 0.5) add(errors, 'romanised_greeting', `The greeting is written in Latin letters. Write it in ${language} native script.`);
+    if (scriptShare(spoken, /[A-Za-z]/g) > 0.5) add(isCustomOpener ? warnings : errors, 'romanised_greeting', `The greeting is written in Latin letters. Write it in ${language} native script.`);
   }
 
   const words = wordCount(text.replace(/\{\{[^{}]*\}\}/g, 'X'));

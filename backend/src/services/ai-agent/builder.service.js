@@ -1223,13 +1223,16 @@ async function runBuildResume(job, { signal, setStage }) {
     const generated = await generateAgentPrompt(brief, { signal, usage, factReference, onStage: setStage });
     const prompt = resolveDraftPlaceholders(generated.systemInstruction, factReference, questions, simAnswers, brief);
     const finalPrompt = addSkippedRules(prompt, unansweredBuildQuestions(questions, brief), simAnswers);
+    const lockedCustomGreeting = (brief.openingConfig?.mode === 'custom_opener' && typeof brief.openingConfig?.customLine === 'string')
+      ? brief.openingConfig.customLine.trim()
+      : '';
 
     return saveBuiltAgent({
       job,
       brief,
       plan: partial.plan,
       systemInstruction: finalPrompt,
-      greeting: generated.firstMessage,
+      greeting: lockedCustomGreeting || generated.firstMessage,
       usage,
       setStage,
       knowledgeBases: combinedKnowledgeBases,
