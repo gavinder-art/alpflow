@@ -67,10 +67,17 @@ app.use('/api/*', (req, res) => {
 // Serve Frontend Static Assets
 const path = require('path');
 const publicPath = path.join(__dirname, '../public/');
-app.use(express.static(publicPath));
+app.use(express.static(publicPath, {
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('index.html')) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    }
+  }
+}));
 
 // Fallback for SPA routing (React/Vite router handles other paths)
 app.get('*', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.sendFile(path.join(publicPath, 'index.html'));
 });
 
