@@ -480,9 +480,13 @@ const getBuilderDraft = async (req, res) => {
         oem: true,
         use_case: true,
         dealer_name: true,
+        user_id: true,
         org_id: true,
         calling_number_type: true,
-        calling_number: true
+        calling_number: true,
+        first_message: true,
+        language: true,
+        additional_languages: true
       }
     });
     if (!agent) {
@@ -493,28 +497,68 @@ const getBuilderDraft = async (req, res) => {
       orderBy: [{ created_at: 'desc' }],
       select: { id: true, status: true, input: true, created_at: true }
     });
+    const liveMetaOverlay = {
+      ...(agent.oem ? { oem: agent.oem } : {}),
+      ...(agent.use_case ? { use_case: agent.use_case } : {}),
+      ...(agent.dealer_name ? { dealer_name: agent.dealer_name } : {}),
+      ...(agent.agent_name ? { agent_name: agent.agent_name } : {}),
+      ...(agent.user_id !== undefined ? { user_id: agent.user_id } : {}),
+      ...(agent.org_id !== undefined ? { org_id: agent.org_id } : {}),
+      calling_number_type: agent.calling_number_type || 'general',
+      calling_number: agent.calling_number || ''
+    };
     if (latestJob && latestJob.input && typeof latestJob.input === 'object') {
+      const baseInput = latestJob.input;
+      const mergedMeta = { ...(baseInput.alpflowMeta || {}), ...liveMetaOverlay };
+      const baseStep2 = baseInput.step2Data && typeof baseInput.step2Data === 'object' ? { ...baseInput.step2Data } : null;
+      if (baseStep2) {
+        baseStep2.voice = {
+          ...(baseStep2.voice || {}),
+          ...(agent.language ? { language: agent.language } : {}),
+          ...(Array.isArray(agent.additional_languages) ? { additional_languages: agent.additional_languages } : {})
+        };
+        if (agent.first_message && String(agent.first_message).trim()) {
+          const savedOpener = baseStep2.openingConfig && typeof baseStep2.openingConfig === 'object' ? baseStep2.openingConfig : {};
+          if (savedOpener.mode !== 'custom_opener' || String(savedOpener.customLine || '').trim() !== String(agent.first_message).trim()) {
+            baseStep2.openingConfig = {
+              ...savedOpener,
+              mode: 'custom_opener',
+              customLine: String(agent.first_message).trim()
+            };
+          }
+        }
+      }
       return res.json({
         found: true,
         agentId,
+        agentName: agent.agent_name || '',
         jobId: latestJob.id,
         status: latestJob.status,
         savedAt: latestJob.created_at,
-        input: latestJob.input
+        input: {
+          ...baseInput,
+          alpflowMeta: mergedMeta,
+          ...(baseStep2 ? { step2Data: baseStep2 } : {})
+        }
       });
     }
     return res.json({
       found: false,
       agentId,
+      agentName: agent.agent_name || '',
       fallbackMeta: {
         oem: agent.oem || '',
         use_case: agent.use_case || '',
         dealer_name: agent.dealer_name || '',
         agent_name: agent.agent_name || '',
+        user_id: agent.user_id || null,
         org_id: agent.org_id || null,
         calling_number_type: agent.calling_number_type || 'general',
         calling_number: agent.calling_number || ''
-      }
+      },
+      fallbackFirstMessage: agent.first_message || '',
+      fallbackLanguage: agent.language || 'Hindi',
+      fallbackAdditionalLanguages: Array.isArray(agent.additional_languages) ? agent.additional_languages : []
     });
   } catch (err) {
     return sendError(res, err, 'Failed to load agent builder draft');

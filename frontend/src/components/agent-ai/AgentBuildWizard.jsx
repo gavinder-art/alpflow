@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import {
   ArrowLeft,
@@ -194,12 +194,20 @@ function createInitialStep2Data(meta = {}) {
 
 export default function AgentBuildWizard() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user } = useAuth();
-  const draftKey = `alpflow_ai_build_draft_v2_${user?.id || 'anon'}`;
+  const urlParams = new URLSearchParams(location.search || '');
+  const routeFromAgentId = urlParams.get('fromAgent');
+  const isFreshCreate = urlParams.get('fresh') === '1';
+  const createDraftKey = `alpflow_ai_build_create_v3_${user?.id || 'anon'}`;
+  const draftKey = routeFromAgentId
+    ? `alpflow_ai_build_edit_v3_${user?.id || 'anon'}_${routeFromAgentId}`
+    : createDraftKey;
 
   const [step, setStep] = useState('basics');
   const [stage2Tab, setStage2Tab] = useState('models'); // 'models' | 'playbook' | 'flow' | 'fields'
-  const [editingAgentId, setEditingAgentId] = useState(null);
+  const [editingAgentId, setEditingAgentId] = useState(routeFromAgentId || null);
+  const [editingAgentName, setEditingAgentName] = useState('');
   const [simpleMode, setSimpleMode] = useState(true);
   const [alpflowMeta, setAlpflowMeta] = useState(DEFAULT_META);
   const [step2Data, setStep2Data] = useState(() => createInitialStep2Data(DEFAULT_META));
@@ -242,14 +250,26 @@ export default function AgentBuildWizard() {
   }, []);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search || '');
-    const fromAgentId = params.get('fromAgent');
-    if (fromAgentId) {
-      setEditingAgentId(fromAgentId);
-      aiRequest(`/api/ai-agent/agents/${encodeURIComponent(fromAgentId)}/builder-draft`)
+    // Purge legacy shared v2 draft so old Edit state can never leak into Create Agent
+    safeStorage.remove(`alpflow_ai_build_draft_v2_${user?.id || 'anon'}`);
+    safeStorage.remove('alpflow_ai_build_draft_v2_anon');
+    // Always load AI config regardless of create/edit mode
+    aiRequest('/api/ai-agent/config')
+      .then(c => {
+        setConfig(c);
+        if (c?.activeBuildSession) setSessionActive(true);
+      })
+      .catch(() => setConfig({ enabled: true, builds: null }));
+
+    if (routeFromAgentId) {
+      setEditingAgentId(routeFromAgentId);
+      setMessage(null);
+      aiRequest(`/api/ai-agent/agents/${encodeURIComponent(routeFromAgentId)}/builder-draft`)
         .then((res) => {
           if (res?.found && res.input?.alpflowMeta) {
             const loadedMeta = { ...DEFAULT_META, ...res.input.alpflowMeta };
+            const resolvedName = res.agentName || loadedMeta.agent_name || loadedMeta.dealer_name || 'Agent';
+            setEditingAgentName(resolvedName);
             setAlpflowMeta(loadedMeta);
             const defaults = createInitialStep2Data(loadedMeta);
             if (res.input.step2Data && typeof res.input.step2Data === 'object') {
@@ -264,17 +284,37 @@ export default function AgentBuildWizard() {
             if (res.input.step3Overrides) setStep3Overrides(res.input.step3Overrides);
             if (Array.isArray(res.input.knowledge_bases)) setKnowledgeBases(res.input.knowledge_bases);
             setStep('followups');
+            setStage2Tab('models');
             setMessage({
               kind: 'info',
-              text: `Loaded saved inputs for "${loadedMeta.agent_name || loadedMeta.dealer_name || 'agent'}". Edit anything you need — nothing was reset.`
+              text: `Editing "${resolvedName}". All previously saved details are loaded — updates will save directly to this agent.`
             });
           } else if (res?.fallbackMeta) {
             const loadedMeta = { ...DEFAULT_META, ...res.fallbackMeta };
+            const resolvedName = res.agentName || loadedMeta.agent_name || loadedMeta.dealer_name || 'Agent';
+            setEditingAgentName(resolvedName);
             setAlpflowMeta(loadedMeta);
-            setStep2Data(createInitialStep2Data(loadedMeta));
+            const defaults = createInitialStep2Data(loadedMeta);
+            if (res.fallbackFirstMessage) {
+              defaults.openingConfig = {
+                ...(defaults.openingConfig || {}),
+                mode: 'custom_opener',
+                customLine: res.fallbackFirstMessage
+              };
+            }
+            if (res.fallbackLanguage) {
+              defaults.voice = {
+                ...defaults.voice,
+                language: res.fallbackLanguage,
+                additional_languages: Array.isArray(res.fallbackAdditionalLanguages) ? res.fallbackAdditionalLanguages : []
+              };
+            }
+            setStep2Data(defaults);
+            setStep(loadedMeta.oem && loadedMeta.use_case && loadedMeta.dealer_name ? 'followups' : 'basics');
+            setStage2Tab('models');
             setMessage({
               kind: 'info',
-              text: 'Loaded basic details from this manually created agent. Complete any extra details to rebuild with AI.'
+              text: `Editing "${resolvedName}". Loaded existing setup details — complete or tweak any section to update this agent.`
             });
           }
         })
@@ -282,8 +322,28 @@ export default function AgentBuildWizard() {
       return;
     }
 
-    const draft = safeStorage.get(draftKey);
-    if (draft?.alpflowMeta) {
+    // Create New Agent Mode: strictly never inherit any Edit draft
+    setEditingAgentId(null);
+    setEditingAgentName('');
+
+    if (isFreshCreate) {
+      safeStorage.remove(createDraftKey);
+      setAlpflowMeta(DEFAULT_META);
+      setStep2Data(createInitialStep2Data(DEFAULT_META));
+      setStep2ContextKey('');
+      setKnowledgeBases([]);
+      setStep3Overrides(null);
+      setSplitPreview(null);
+      setStep('basics');
+      setStage2Tab('models');
+      setErrors({});
+      setMetaErrors({});
+      setMessage(null);
+      return;
+    }
+
+    const draft = safeStorage.get(createDraftKey);
+    if (draft?.alpflowMeta && !draft.editingAgentId) {
       setAlpflowMeta({ ...DEFAULT_META, ...draft.alpflowMeta });
       if (draft.step2Data) {
         const expectedTag = resolvePersuasionUseCaseKey(draft.alpflowMeta.use_case);
@@ -311,14 +371,8 @@ export default function AgentBuildWizard() {
       if (draft.splitPreview) setSplitPreview(draft.splitPreview);
       if (draft.step && draft.step !== 'building') setStep(draft.step);
     }
-    aiRequest('/api/ai-agent/config')
-      .then(c => {
-        setConfig(c);
-        if (c?.activeBuildSession) setSessionActive(true);
-      })
-      .catch(() => setConfig({ enabled: true, builds: null }));
 
-    const jobParam = new URLSearchParams(window.location.search).get('job');
+    const jobParam = urlParams.get('job');
     if (jobParam) {
       setJobUrl(`/api/ai-agent/builds/${jobParam}`);
       setStep('building');
@@ -333,11 +387,14 @@ export default function AgentBuildWizard() {
         .catch(() => {});
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftKey]);
+  }, [draftKey, routeFromAgentId, isFreshCreate]);
 
   useEffect(() => {
     if (step === 'building') return;
+    // Strict guard: never write an Edit session into the Create draft key
+    if (!routeFromAgentId && editingAgentId) return;
     safeStorage.set(draftKey, {
+      editingAgentId: routeFromAgentId || null,
       alpflowMeta,
       step2Data,
       step2ContextKey,
@@ -346,7 +403,7 @@ export default function AgentBuildWizard() {
       splitPreview,
       step
     });
-  }, [draftKey, alpflowMeta, step2Data, step2ContextKey, knowledgeBases, step3Overrides, splitPreview, step]);
+  }, [draftKey, routeFromAgentId, editingAgentId, alpflowMeta, step2Data, step2ContextKey, knowledgeBases, step3Overrides, splitPreview, step]);
 
   const skipToManual = () => navigate('/admin/agents/create?manual=1');
 
@@ -575,7 +632,7 @@ export default function AgentBuildWizard() {
           alpflowMeta,
           step2Data,
           step3Overrides,
-          ...(editingAgentId ? { agentId: editingAgentId } : {}),
+          ...(routeFromAgentId ? { agentId: routeFromAgentId } : {}),
           clientRequestId: requestId
         }
       });
@@ -670,13 +727,17 @@ export default function AgentBuildWizard() {
               </div>
               <div>
                 <div className="aib-hero-title-line">
-                  <h1 className="aib-hero-title">Build Voice Agent</h1>
+                  <h1 className="aib-hero-title">
+                    {editingAgentId ? `Edit Agent: ${editingAgentName || displayAgentName}` : 'Build Voice Agent'}
+                  </h1>
                   <span className="aib-ai-pill">
-                    <Sparkles size={11} /> AI Studio
+                    <Sparkles size={11} /> {editingAgentId ? 'Editing Saved Agent' : 'AI Studio'}
                   </span>
                 </div>
                 <p className="aib-hero-subtitle">
-                  Short, natural voice scripts powered by structured RAG Knowledge Bases.
+                  {editingAgentId
+                    ? `Editing "${editingAgentName || displayAgentName}" — changes will update this exact agent in place.`
+                    : 'Short, natural voice scripts powered by structured RAG Knowledge Bases.'}
                 </p>
               </div>
             </div>
@@ -1224,44 +1285,6 @@ export default function AgentBuildWizard() {
               />
             )}
 
-            {/* Section Stepper Strip Inside Stage 2 */}
-            <div className="aib-stage2-nav-bar">
-              <div>
-                {stage2Tab !== 'models' && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-light border"
-                    style={{ borderRadius: '9px', fontWeight: 600 }}
-                    onClick={() => {
-                      const order = ['models', 'playbook', 'flow', 'fields'];
-                      const prevIdx = order.indexOf(stage2Tab) - 1;
-                      if (prevIdx >= 0) setStage2Tab(order[prevIdx]);
-                      window.scrollTo(0, 0);
-                    }}
-                  >
-                    ← Previous Section
-                  </button>
-                )}
-              </div>
-              <div className="d-flex align-items-center gap-2">
-                {stage2Tab !== 'fields' && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-outline-primary bg-white d-inline-flex align-items-center gap-1"
-                    style={{ borderRadius: '9px', fontWeight: 700 }}
-                    onClick={() => {
-                      const order = ['models', 'playbook', 'flow', 'fields'];
-                      const nextIdx = order.indexOf(stage2Tab) + 1;
-                      if (nextIdx < order.length) setStage2Tab(order[nextIdx]);
-                      window.scrollTo(0, 0);
-                    }}
-                  >
-                    Next: {stage2Tab === 'models' ? `${alpflowMeta.use_case} Details` : stage2Tab === 'playbook' ? 'Call Flow & Agent Name' : 'Lead Data Fields'}
-                    <ArrowRight size={14} />
-                  </button>
-                )}
-              </div>
-            </div>
           </div>
         )}
 
@@ -1417,7 +1440,18 @@ export default function AgentBuildWizard() {
                   type="button"
                   className="btn btn-outline-secondary"
                   style={{ borderRadius: '10px', fontWeight: 600 }}
-                  onClick={() => setStep(step === 'review' ? 'followups' : 'basics')}
+                  onClick={() => {
+                    if (step === 'review') {
+                      setStep('followups');
+                    } else if (step === 'followups' && stage2Tab !== 'models') {
+                      const order = ['models', 'playbook', 'flow', 'fields'];
+                      const prevIdx = order.indexOf(stage2Tab) - 1;
+                      if (prevIdx >= 0) setStage2Tab(order[prevIdx]);
+                      window.scrollTo(0, 0);
+                    } else {
+                      setStep('basics');
+                    }
+                  }}
                   disabled={busy}
                 >
                   Back
@@ -1441,17 +1475,45 @@ export default function AgentBuildWizard() {
                   <ArrowRight size={16} />
                 </button>
               )}
-              {step === 'followups' && (
-                <button
-                  type="button"
-                  className="aib-primary-cta"
-                  onClick={goReview}
-                  disabled={busy}
-                >
-                  <span>{busy ? 'Preparing Script & RAG Split…' : 'Review Script & KB Split'}</span>
-                  {!busy && <ArrowRight size={16} />}
-                </button>
-              )}
+              {step === 'followups' && (() => {
+                const isExpressReady = step2Data.flowMode === 'pasted' && String(step2Data.pastedFlowText || '').trim().length >= 20;
+                const canReviewNow = stage2Tab === 'fields' || isExpressReady;
+                if (canReviewNow) {
+                  return (
+                    <button
+                      type="button"
+                      className="aib-primary-cta"
+                      onClick={goReview}
+                      disabled={busy}
+                    >
+                      <span>{busy ? 'Preparing Script & RAG Split…' : 'Review Script & KB Split'}</span>
+                      {!busy && <ArrowRight size={16} />}
+                    </button>
+                  );
+                }
+                const nextTabLabel = stage2Tab === 'models'
+                  ? `${alpflowMeta.use_case === 'Service-Offer' ? 'Service Offer' : alpflowMeta.use_case} Details`
+                  : stage2Tab === 'playbook'
+                    ? 'Call Flow & Agent Name'
+                    : 'Lead Data Fields';
+                return (
+                  <button
+                    type="button"
+                    className="aib-primary-cta"
+                    onClick={() => {
+                      const order = ['models', 'playbook', 'flow', 'fields'];
+                      if (stage2Tab === 'playbook' && !validateStep2()) return;
+                      const nextIdx = order.indexOf(stage2Tab) + 1;
+                      if (nextIdx < order.length) setStage2Tab(order[nextIdx]);
+                      window.scrollTo(0, 0);
+                    }}
+                    disabled={busy}
+                  >
+                    <span>Next: {nextTabLabel}</span>
+                    <ArrowRight size={16} />
+                  </button>
+                );
+              })()}
               {step === 'review' && (
                 <button
                   type="button"

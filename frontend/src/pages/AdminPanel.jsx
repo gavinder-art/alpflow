@@ -641,7 +641,7 @@ function AdminPanel({ tab }) {
   // Agent form actions
   // Agent navigation actions - Navigates to dedicated page instead of opening popup modal
   const openAgentCreate = () => {
-    navigate('/admin/agents/create');
+    navigate('/admin/agents/create?fresh=1');
   };
 
   const openAgentEdit = (agent) => {
