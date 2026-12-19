@@ -25,7 +25,8 @@ import {
   History,
   AlertTriangle,
   Play,
-  BookOpen
+  BookOpen,
+  Pencil
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { AGENT_USE_CASES, AGENT_OEMS } from '../config/constants';
@@ -1011,12 +1012,12 @@ export default function AgentFormPage() {
               <button
                 type="button"
                 className="btn btn-outline-warning text-dark d-inline-flex align-items-center gap-2"
-                onClick={() => navigate(id ? `/admin/agents/create?fromAgent=${id}` : '/admin/agents/create')}
+                onClick={() => navigate(id ? `/admin/agents/create?fromAgent=${id}` : '/admin/agents/create?fresh=1')}
                 style={{ borderRadius: '10px', fontWeight: 700, fontSize: '0.85rem', padding: '9px 14px' }}
-                title="Open AI Agent Builder with this agent's saved setup"
+                title="Edit this agent inside the guided wizard"
               >
-                <Bot size={16} color="#EE5C06" />
-                Agent Builder
+                <Pencil size={15} color="#EE5C06" />
+                Edit Agent
               </button>
             </>
           )}
