@@ -15,7 +15,7 @@ const {
 const { extractPastedFlowAndObjections } = require('./text-splitter.service');
 const { checkGreeting } = require('./prompt-validators');
 
-const MAX_SCRIPT_CHARS = 40000;
+const MAX_SCRIPT_CHARS = 250000;
 const PHONE_MASK_RE = /(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}|(?:\+91[\s-]?)?[6-9]\d{2}[\s-]?\d{3}[\s-]?\d{4}/g;
 
 const SYSTEM_BASE_DELIVERABLES = [
@@ -179,6 +179,9 @@ function normalizeEssentials(raw = {}) {
     ? src.additionalLanguages.map(cleanStr).filter(Boolean)
     : [];
   const language = cleanStr(src.language) || 'Hindi';
+  const pricingPolicy = src.pricingPolicy === 'defer_to_team'
+    ? 'defer_to_team'
+    : (src.pricingPolicy === 'quote_kb_only' ? 'quote_kb_only' : 'auto_from_kb');
   return {
     agentName: cleanStr(src.agentName).slice(0, 100),
     dealerName: cleanStr(src.dealerName).slice(0, 120),
@@ -193,9 +196,179 @@ function normalizeEssentials(raw = {}) {
     handoffMode: src.handoffMode === 'transfer' ? 'transfer' : (src.handoffMode === 'callback' ? 'callback' : ''),
     handoffPhone: cleanStr(src.handoffPhone).slice(0, 30),
     handoffDepartment: cleanStr(src.handoffDepartment).slice(0, 64),
-    noPriceQuote: src.noPriceQuote !== false,
+    pricingPolicy,
+    noPriceQuote: pricingPolicy === 'defer_to_team',
     noBranchPhones: src.noBranchPhones !== false
   };
+}
+
+function cleanNumericToken(raw) {
+  const s = cleanStr(raw).replace(/[₹,\s]/g, '');
+  return /^\d+(?:\.\d+)?$/.test(s) ? s : '';
+}
+
+function formatInrCompact(val) {
+  const num = Number(cleanNumericToken(val));
+  if (!Number.isFinite(num) || num <= 0) return cleanStr(val);
+  return `₹${num.toLocaleString('en-IN')}`;
+}
+
+/**
+ * Parses copied Excel / Google Sheets / pipe-delimited vehicle price tables into
+ * self-contained per-model RAG chunks & FAQs (handles duplicate columns like "TOTAL").
+ */
+function parsePriceTableText(tableText = '') {
+  const rawLines = String(tableText || '')
+    .split(/\r?\n/)
+    .map(l => l.replace(/\r/g, '').trimEnd())
+    .filter(l => cleanStr(l).length > 0);
+
+  // Detect lines containing tabs or pipes (allow missing columns inside tabs)
+  const tabularLines = rawLines.filter(l => l.includes('\t') || (l.match(/\|/g) || []).length >= 2);
+  if (tabularLines.length < 2) {
+    return { columns: [], rows: [], rowCount: 0 };
+  }
+
+  const splitCols = (line) => (
+    line.includes('\t')
+      ? line.split('\t').map(c => cleanStr(c))
+      : line.split('|').map(c => cleanStr(c)).filter((_, idx, arr) => !(idx === 0 && !arr[0]) && !(idx === arr.length - 1 && !arr[arr.length - 1]))
+  );
+
+  // Locate header line
+  let headerIdx = tabularLines.findIndex(l => /model|variant|vehicle|ex[-\s]?showroom|on[-\s]?road/i.test(l));
+  if (headerIdx < 0) headerIdx = 0;
+
+  const rawHeaders = splitCols(tabularLines[headerIdx]);
+  const totalCount = rawHeaders.filter(h => /^total$/i.test(h)).length;
+  let seenTotal = 0;
+  const headers = rawHeaders.map((h, idx) => {
+    const cleanH = cleanStr(h);
+    if (!cleanH) return `Col_${idx + 1}`;
+    if (/^total$/i.test(cleanH)) {
+      seenTotal += 1;
+      if (totalCount >= 2) {
+        return seenTotal === totalCount ? 'Final Net Total (After Discount)' : 'Total Before Discount';
+      }
+      return 'Total';
+    }
+    return cleanH;
+  });
+
+  const modelColIdx = headers.findIndex(h => /model|variant|vehicle|bike|scooter|car/i.test(h));
+  const srColIdx = headers.findIndex(h => /^sr\.?\s*no\.?$|^s\.?\s*no\.?$/i.test(h));
+  const effectiveModelIdx = modelColIdx >= 0 ? modelColIdx : (srColIdx === 0 ? 1 : 0);
+
+  const rows = [];
+  for (let i = headerIdx + 1; i < tabularLines.length; i++) {
+    const cells = splitCols(tabularLines[i]);
+    if (cells.length < 2) continue;
+    const modelName = cleanStr(cells[effectiveModelIdx]);
+    if (!modelName || /^sr\.?\s*no|^model/i.test(modelName) || /^\d+$/.test(modelName)) continue;
+
+    const pairs = [];
+    let onRoadVal = '';
+    let finalVal = '';
+    let discountVal = '';
+    let exShowroomVal = '';
+
+    for (let c = 0; c < headers.length; c++) {
+      if (c === srColIdx || c === effectiveModelIdx) continue;
+      const colName = headers[c];
+      const cellVal = cleanStr(cells[c]);
+      if (!cellVal || cellVal === '-' || cellVal === 'NA') continue;
+      const formatted = cleanNumericToken(cellVal) ? formatInrCompact(cellVal) : cellVal;
+      pairs.push(`${colName}: ${formatted}`);
+
+      if (/^on[-\s]?road$/i.test(colName) && !onRoadVal) onRoadVal = formatted;
+      if (/final\s+net\s+total/i.test(colName) || (c === headers.length - 1 && /total/i.test(colName))) finalVal = formatted;
+      if (/discount/i.test(colName) && !/total/i.test(colName)) discountVal = formatted;
+      if (/ex[-\s]?showroom/i.test(colName)) exShowroomVal = formatted;
+    }
+
+    if (!pairs.length) continue;
+
+    const headlineParts = [];
+    if (onRoadVal) headlineParts.push(`Base On-Road ${onRoadVal}`);
+    else if (exShowroomVal) headlineParts.push(`Ex-Showroom ${exShowroomVal}`);
+    if (discountVal) headlineParts.push(`Discount ${discountVal}`);
+    if (finalVal) headlineParts.push(`Final Net Total ${finalVal}`);
+
+    const headline = headlineParts.length ? headlineParts.join(', ') : pairs.slice(0, 3).join(', ');
+    const fullBreakdown = pairs.join(' | ');
+    const chunkText = `Model Price & Breakup — ${modelName}: ${headline}. Full Breakup: ${fullBreakdown}. Spoken instruction: quote Base On-Road & Final Net Total first in spoken words; share full breakup only if customer asks.`;
+
+    rows.push({
+      modelName,
+      headline,
+      fullBreakdown,
+      chunkText,
+      faqQuestion: `What is the on-road price, discount, and breakup for ${modelName}?`,
+      faqAnswer: `${modelName}: ${headline}. Breakup — ${fullBreakdown}.`
+    });
+  }
+
+  return { columns: headers, rows, rowCount: rows.length };
+}
+
+/**
+ * Deterministically extracts explicit dealership model lineups and lossless factual/price bullets
+ * directly from mega-scripts so large inputs never lose catalog or price rows during LLM distillation.
+ */
+function extractDeterministicLineupAndFacts(rawScript = '') {
+  const lines = String(rawScript || '')
+    .split(/\r?\n+/)
+    .map(l => l.trim())
+    .filter(l => l && !l.includes('\t') && (l.match(/\|/g) || []).length < 2);
+
+  const detectedModels = [];
+  let strictInferred = false;
+  const losslessFacts = [];
+
+  const LINEUP_PREFIX_RE = /^(?:[-*•]\s*)?(?:(?:strictly\s+)?(?:only\s+)?(?:sell|available|offered)(?:\s+only)?(?:\s+(?:models?|vehicles?|lineup))?|(?:available|offered)\s+models?|models?\s+(?:list|available|sold)|sirf\s+(?:models?|bechte)|केवल\s+मॉडल)\s*[:–—-]\s*(.+)$/i;
+  const STRICT_WORD_RE = /\b(?:strictly|only\s+these|only\s+listed|only\s+sell|sirf|keval)\b|सिर्फ|केवल/i;
+  const FACT_VALUE_RE = /(?:₹|rs\.?|inr|on[-\s]?road|ex[-\s]?showroom|emi|discount|cash\s*discount|off|closed|sunday|monday|saturday|timing|hours|pickup|drop|warranty|रुपये|डिस्काउंट|छूट|रविवार|सोमवार|पिकअप|वारंटी)/i;
+
+  for (const line of lines) {
+    const clean = cleanStr(line.replace(/^[-*•\d.)]+\s*/, ''));
+    if (!clean || clean.length < 6) continue;
+
+    const lineupMatch = clean.match(LINEUP_PREFIX_RE);
+    if (lineupMatch && lineupMatch[1]) {
+      if (STRICT_WORD_RE.test(clean)) strictInferred = true;
+      lineupMatch[1]
+        .split(/[,;/]+|\band\b|\baur\b|और/)
+        .map(s => cleanStr(s.replace(/\.$/, '')))
+        .filter(s => s.length >= 2 && s.length <= 60)
+        .forEach(m => {
+          if (!detectedModels.includes(m)) detectedModels.push(m);
+        });
+      losslessFacts.push({ topic: 'Dealership Models Lineup', detail: clean });
+      continue;
+    }
+
+    if (STRICT_WORD_RE.test(clean) && /(?:model|bike|scooter|car|vehicle|मॉडल|गाड़ी)/i.test(clean)) {
+      strictInferred = true;
+    }
+
+    // Preserve explicit fact/price bullets verbatim (avoiding dialogue turns & objection arrows already handled elsewhere)
+    if (
+      FACT_VALUE_RE.test(clean)
+      && !/^(?:opening|greeting|stage\s*\d+|customer|caller|agent|objection|if\s+customer)\s*[:—-]/i.test(clean)
+      && !clean.includes('->') && !clean.includes('→')
+    ) {
+      const colonIdx = clean.indexOf(':');
+      const topic = colonIdx > 2 && colonIdx <= 48
+        ? cleanStr(clean.slice(0, colonIdx))
+        : `Script Fact #${losslessFacts.length + 1}`;
+      const detail = colonIdx > 2 && colonIdx <= 48 ? cleanStr(clean.slice(colonIdx + 1)) : clean;
+      if (detail.length >= 4) {
+        losslessFacts.push({ topic, detail: clean });
+      }
+    }
+  }
+
+  return { detectedModels, strictInferred, losslessFacts };
 }
 
 function compileSystemPrompt() {
@@ -540,8 +713,19 @@ function buildSafetyAudit({ essentials, openingLine, flowStages, fewShotTurns, o
 /**
  * Normalizes and fortifies extracted LLM output with deterministic safety layers.
  */
-function postProcessCompiledScript({ rawLlmData = {}, rawScript = '', essentials: rawEssentials = {}, attachedKnowledgeBases = [] }) {
-  const essentials = normalizeEssentials(rawEssentials);
+function postProcessCompiledScript({
+  rawLlmData = {},
+  rawScript = '',
+  essentials: rawEssentials = {},
+  attachedKnowledgeBases = [],
+  knowledgePack = {}
+}) {
+  const pack = knowledgePack && typeof knowledgePack === 'object' ? knowledgePack : {};
+  const effectiveRawEssentials = {
+    ...rawEssentials,
+    ...(pack.pricingPolicy ? { pricingPolicy: pack.pricingPolicy } : {})
+  };
+  const essentials = normalizeEssentials(effectiveRawEssentials);
   const cleanScript = maskPhones(String(rawScript || '').trim(), essentials.noBranchPhones);
   const parsedDeterministic = extractPastedFlowAndObjections({
     pastedFlowText: cleanScript,
@@ -558,22 +742,91 @@ function postProcessCompiledScript({ rawLlmData = {}, rawScript = '', essentials
     callDirection: rawEssentials?.callDirection ? essentials.callDirection : (inferred.callDirection === 'inbound' ? 'inbound' : essentials.callDirection)
   };
 
+  const parsedPriceSheet = parsePriceTableText(pack.priceTableText || cleanScript);
+  const scriptLineupAndFacts = extractDeterministicLineupAndFacts(cleanScript);
+
+  const packModels = Array.isArray(pack.selectedModels)
+    ? pack.selectedModels.map(cleanStr).filter(Boolean)
+    : [];
+  const selectedModels = [...new Set([...packModels, ...scriptLineupAndFacts.detectedModels])];
+  const strictOnlyListed = Boolean(pack.strictOnlyListed || scriptLineupAndFacts.strictInferred)
+    && (selectedModels.length > 0 || parsedPriceSheet.rowCount > 0);
+  const effectiveLineup = selectedModels.length
+    ? selectedModels
+    : parsedPriceSheet.rows.map(r => r.modelName);
+
+  // If script explicitly forbids quoting prices and provides zero price figures, honor that automatically
+  const hasAnyParsedPrice = parsedPriceSheet.rowCount > 0 || /₹|on[-\s]?road|ex[-\s]?showroom/i.test(cleanScript);
+  if (!pack.pricingPolicy && !hasAnyParsedPrice && /(?:never\s+quote\s+price|do\s+not\s+quote\s+price|price\s+mat\s+bat|कीमत\s+नहीं\s+बता|प्राइस\s+न\s+बता)/i.test(cleanScript)) {
+    mergedEssentials.pricingPolicy = 'defer_to_team';
+    mergedEssentials.noPriceQuote = true;
+  }
+
+  const inventorySummary = effectiveLineup.length
+    ? `${strictOnlyListed ? 'Dealership sells STRICTLY ONLY these listed models' : 'Primary dealership models'}: ${effectiveLineup.join(', ')}.${strictOnlyListed ? ' For any unlisted model, politely inform caller it is not in this dealership lineup and offer team callback.' : ''}`
+    : '';
+
   const openingLine = sanitizeOpening(rawLlmData?.openingLine, cleanScript, mergedEssentials);
   const flowStages = normalizeStages(rawLlmData?.flowStages, parsedDeterministic.pastedFlowGoals);
   const fewShotTurns = normalizeFewShotTurns(rawLlmData?.fewShotTurns, mergedEssentials);
-  const factsAndPolicies = normalizeFacts(rawLlmData?.factsAndPolicies, mergedEssentials);
+
+  const priceFacts = parsedPriceSheet.rows.map((r) => ({
+    topic: `Price — ${r.modelName}`,
+    target: 'kb',
+    detail: r.chunkText,
+    faqQuestion: r.faqQuestion,
+    faqAnswer: r.faqAnswer
+  }));
+  const losslessScriptFacts = scriptLineupAndFacts.losslessFacts.map((f) => ({
+    topic: f.topic,
+    target: 'kb',
+    detail: f.detail,
+    faqQuestion: `${f.topic} at ${mergedEssentials.dealerName || 'dealership'}?`,
+    faqAnswer: f.detail
+  }));
+  const packExtraFacts = (Array.isArray(pack.extraFacts) ? pack.extraFacts : [])
+    .filter(f => cleanStr(f?.topic) && cleanStr(f?.detail))
+    .map(f => ({
+      topic: cleanStr(f.topic),
+      target: 'kb',
+      detail: cleanStr(f.detail),
+      faqQuestion: `${cleanStr(f.topic)} at ${mergedEssentials.dealerName || 'dealership'}?`,
+      faqAnswer: cleanStr(f.detail)
+    }));
+  const lineupAnchorFact = inventorySummary
+    ? [{ topic: 'Offered Vehicle Lineup', target: 'prompt', detail: inventorySummary, faqQuestion: `Which vehicle models are available at ${mergedEssentials.dealerName || 'this dealership'}?`, faqAnswer: inventorySummary }]
+    : [];
+
+  const factsAndPolicies = normalizeFacts([
+    ...lineupAnchorFact,
+    ...(Array.isArray(rawLlmData?.factsAndPolicies) ? rawLlmData.factsAndPolicies : []),
+    ...priceFacts,
+    ...losslessScriptFacts,
+    ...packExtraFacts
+  ], mergedEssentials);
+
   const variables = mergeDetectedVariables(rawLlmData?.variables, cleanScript, openingLine);
   const deliverables = mergeDeliverables(rawLlmData?.deliverables);
+
+  const hasExplicitObjections = Array.isArray(pack.editableObjections);
   const objectionsData = buildObjectionEngine({
-    llmObjections: rawLlmData?.objections,
-    deterministicObjections: parsedDeterministic.pastedObjections,
+    llmObjections: hasExplicitObjections ? pack.editableObjections : rawLlmData?.objections,
+    deterministicObjections: hasExplicitObjections ? [] : parsedDeterministic.pastedObjections,
     essentials: mergedEssentials,
     inferredUseCase: inferred.useCase
   });
 
-  const sttAliases = (Array.isArray(rawLlmData?.sttAliases) ? rawLlmData.sttAliases : [])
-    .map(cleanStr).filter(Boolean).slice(0, 15);
-  const baseUnknowns = ['exact unquoted prices or EMI figures', 'unconfirmed live repair/slot timestamps', 'direct personal staff phone numbers'];
+  const sttAliases = [...new Set([
+    ...(Array.isArray(rawLlmData?.sttAliases) ? rawLlmData.sttAliases : []).map(cleanStr).filter(Boolean),
+    ...effectiveLineup.slice(0, 12)
+  ])].slice(0, 20);
+
+  const hasAnyPriceFacts = priceFacts.length > 0 || /₹|on[-\s]?road|ex[-\s]?showroom|रुपये|प्राइस|कीमत/i.test(cleanScript);
+  const baseUnknowns = [
+    ...(mergedEssentials.pricingPolicy === 'defer_to_team' || !hasAnyPriceFacts ? ['exact unquoted prices or EMI figures'] : ['EMI interest rate breakup or unlisted variant prices']),
+    'unconfirmed live repair/slot timestamps',
+    'direct personal staff phone numbers'
+  ];
   const unknownTopics = [...new Set([
     ...(Array.isArray(rawLlmData?.unknownTopics) ? rawLlmData.unknownTopics : []).map(cleanStr).filter(Boolean),
     ...baseUnknowns
@@ -601,7 +854,7 @@ function postProcessCompiledScript({ rawLlmData = {}, rawScript = '', essentials
   });
 
   return {
-    compilerVersion: 'v1_script_studio',
+    compilerVersion: 'v2_script_studio_kb',
     essentials: mergedEssentials,
     inferredMeta: {
       agentName: mergedEssentials.agentName || `${mergedEssentials.dealerName || 'Voice'} Agent`,
@@ -628,6 +881,22 @@ function postProcessCompiledScript({ rawLlmData = {}, rawScript = '', essentials
     sttAliases,
     unknownTopics,
     gaps,
+    inventoryConfig: {
+      selectedModels,
+      effectiveLineup,
+      strictOnlyListed,
+      inventorySummary,
+      priceModelsCount: parsedPriceSheet.rowCount,
+      priceColumns: parsedPriceSheet.columns
+    },
+    knowledgePack: {
+      pricingPolicy: mergedEssentials.pricingPolicy,
+      selectedModels,
+      strictOnlyListed,
+      priceTableText: String(pack.priceTableText || '').slice(0, 25000),
+      extraFacts: (Array.isArray(pack.extraFacts) ? pack.extraFacts : []).slice(0, 20),
+      editableObjections: hasExplicitObjections ? objectionsData.customObjections : null
+    },
     attachedKbCount: (attachedKnowledgeBases || []).length,
     safetyAudit,
     stats: {
@@ -636,6 +905,7 @@ function postProcessCompiledScript({ rawLlmData = {}, rawScript = '', essentials
       customObjectionsCount: objectionsData.customCount,
       totalObjectionPairsCount: objectionsData.allEntries.length,
       kbFactsCount: factsAndPolicies.filter(f => f.target === 'kb').length,
+      priceModelsCount: parsedPriceSheet.rowCount,
       variablesCount: variables.length,
       deliverablesCount: deliverables.length,
       gapsCount: gaps.length
@@ -649,6 +919,7 @@ function postProcessCompiledScript({ rawLlmData = {}, rawScript = '', essentials
 async function compileScriptToBlueprint({
   rawScript,
   essentials = {},
+  knowledgePack = {},
   attachedKnowledgeBases = [],
   usage = null,
   signal = null,
@@ -660,7 +931,10 @@ async function compileScriptToBlueprint({
     err.status = 400;
     throw err;
   }
-  const normalizedEssentials = normalizeEssentials(essentials);
+  const normalizedEssentials = normalizeEssentials({
+    ...essentials,
+    ...(knowledgePack?.pricingPolicy ? { pricingPolicy: knowledgePack.pricingPolicy } : {})
+  });
   const runJson = llmJsonFn || generateJson;
   const { data } = await runJson({
     system: compileSystemPrompt(),
@@ -679,7 +953,8 @@ async function compileScriptToBlueprint({
     rawLlmData: data,
     rawScript: normalizedScript,
     essentials: normalizedEssentials,
-    attachedKnowledgeBases
+    attachedKnowledgeBases,
+    knowledgePack
   });
 }
 
@@ -690,6 +965,7 @@ async function refineScriptWithChat({
   currentScript,
   instruction,
   essentials = {},
+  knowledgePack = {},
   history = [],
   attachedKnowledgeBases = [],
   usage = null,
@@ -743,6 +1019,7 @@ Return structured JSON with:
   const compiled = await compileScriptToBlueprint({
     rawScript: updatedScript,
     essentials: normalizedEssentials,
+    knowledgePack,
     attachedKnowledgeBases,
     usage,
     signal,
@@ -992,6 +1269,8 @@ module.exports = {
   applyGapChipPatch,
   postProcessCompiledScript,
   normalizeEssentials,
+  parsePriceTableText,
+  extractDeterministicLineupAndFacts,
   buildKnowledgeFromCompiled,
   mapCompiledDeliverables,
   buildAnswersAndMetaFromCompiled,

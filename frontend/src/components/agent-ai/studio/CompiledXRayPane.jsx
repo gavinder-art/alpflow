@@ -39,17 +39,36 @@ export default function CompiledXRayPane({
     return (
       <div className="ss-pane ss-xray-pane is-empty">
         <div className="ss-xray-empty-box">
-          <div className="ss-empty-icon"><Sparkles size={26} /></div>
-          <h4>Live Script X-Ray</h4>
+          <div className="ss-empty-icon"><Sparkles size={24} /></div>
+          <h4>Live Script &amp; Auto-RAG X-Ray</h4>
           <p>
-            Left side par apni script paste karke <strong>Compile Script</strong> dabayein (ya chat me AI se script likhwayein).
+            Left side me apni script, vehicle models, Excel price sheet, aur objections paste karke <strong>Compile Script</strong> dabayein.
           </p>
-          <ul className="ss-empty-promises">
-            <li><CheckCircle2 size={14} /> Exact Opening Line verbatim lock + variable chips</li>
-            <li><CheckCircle2 size={14} /> Non-linear conversation stages + Sarvam Few-Shot anchors</li>
-            <li><CheckCircle2 size={14} /> Auto Objections &amp; Facts RAG Knowledge Base split</li>
-            <li><CheckCircle2 size={14} /> 12-Point Telephony Safety Guardrails + 1-click Gap Chips</li>
-          </ul>
+          <div className="ss-empty-grid">
+            <div className="ss-empty-tile">
+              <span className="ss-empty-step">01</span>
+              <strong>Verbatim Opening</strong>
+              <small>Exact first line lock + cursor <code>{'{{variables}}'}</code></small>
+            </div>
+            <div className="ss-empty-tile">
+              <span className="ss-empty-step">02</span>
+              <strong>Non-Linear State Flow</strong>
+              <small>Natural step transitions + Sarvam Golden Turns</small>
+            </div>
+            <div className="ss-empty-tile">
+              <span className="ss-empty-step">03</span>
+              <strong>Auto Price &amp; Objections RAG</strong>
+              <small>Excel tables, models &amp; objections khud split honge</small>
+            </div>
+            <div className="ss-empty-tile">
+              <span className="ss-empty-step">04</span>
+              <strong>12-Point Telephony Guard</strong>
+              <small>Zero digits in voice + 1-click Gap Chips</small>
+            </div>
+          </div>
+          <div className="ss-empty-tip">
+            Tip: Agar kisi specific vehicles par lock lagana ho to script me likh dein: <code>Strictly sell only: Activa 125, Shine 125</code>
+          </div>
         </div>
       </div>
     );
@@ -141,21 +160,27 @@ export default function CompiledXRayPane({
       <div className="ss-kpi-strip">
         <div className="ss-kpi-tile">
           <span className="ss-kpi-val">{stats.stagesCount || flowStages.length}</span>
-          <span className="ss-kpi-lbl">Stages</span>
+          <span className="ss-kpi-lbl">Flow Stages</span>
+        </div>
+        <div className="ss-kpi-tile">
+          <span className="ss-kpi-val">{stats.priceModelsCount || stats.kbFactsCount || facts.length}</span>
+          <span className="ss-kpi-lbl">{stats.priceModelsCount ? 'Model Prices in KB' : 'KB Facts'}</span>
+        </div>
+        <div className="ss-kpi-tile">
+          <span className="ss-kpi-val">{stats.totalObjectionPairsCount || objectionEntries.length}</span>
+          <span className="ss-kpi-lbl">Objections (RAG)</span>
         </div>
         <div className="ss-kpi-tile">
           <span className="ss-kpi-val">{stats.fewShotCount || fewShotTurns.length}</span>
           <span className="ss-kpi-lbl">Golden Turns</span>
         </div>
-        <div className="ss-kpi-tile">
-          <span className="ss-kpi-val">{stats.totalObjectionPairsCount || objectionEntries.length}</span>
-          <span className="ss-kpi-lbl">Objections + KB</span>
-        </div>
-        <div className="ss-kpi-tile">
-          <span className="ss-kpi-val">{stats.deliverablesCount || deliverables.length}</span>
-          <span className="ss-kpi-lbl">CRM Fields</span>
-        </div>
       </div>
+
+      {compiled?.inventoryConfig?.inventorySummary && (
+        <div className="ss-lineup-pill">
+          <strong>Offered Lineup:</strong> {compiled.inventoryConfig.inventorySummary}
+        </div>
+      )}
 
       {showAudit && (
         <div className="ss-audit-grid">
@@ -326,8 +351,8 @@ export default function CompiledXRayPane({
         {activeTab === 'rag' && (
           <div className="ss-rag-split-preview">
             <div className="ss-rag-group">
-              <h5>Auto Facts &amp; Timings ({facts.length})</h5>
-              {facts.map(f => (
+              <h5>Auto Facts, Model Prices &amp; Timings ({facts.length})</h5>
+              {facts.slice(0, 30).map(f => (
                 <div key={f.id} className="ss-rag-row">
                   <span className={`ss-target-tag is-${f.target}`}>{f.target === 'prompt' ? 'Prompt' : 'RAG KB'}</span>
                   <div>

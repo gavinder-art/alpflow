@@ -1655,3 +1655,119 @@ test('Step 3 Train-by-Chat & Pre-Publish Stress Suite: simulates unsaved bluepri
   assert.match(persistedPrompt, /पाँच किलोमीटर/);
   assert.match(trained.replay.spokenReply, /फ्री पिकअप/);
 });
+
+test('Adaptive Price Table Parser, Particular Vehicle Lineup Lock & Data-Grounded Prompt Brief', async () => {
+  const {
+    parsePriceTableText,
+    compileScriptToBlueprint,
+    buildKnowledgeFromCompiled
+  } = require('../src/services/ai-agent/script-compiler.service');
+
+  const hondaSheet = [
+    'SR. NO \t Model Name \t Ex-Showroom 01/10/26 \t Insurance(1+5) \t RTO \t EW \t ON ROAD \t ACCESSORIES \t On Road+Accessories \t HELMET \t TOTAL  \t Discount \t TOTAL  ',
+    ' 1 \t ACTIVA STD-OBD2B \t77722\t 7,342 \t 8,544 \t 738 \t 94,346 \t 4,959 \t 99,305 \t 1,049 \t 1,00,354 \t 3,100 \t 97,254 ',
+    ' 10 \t ADV160 STD  \t170000\t 12,764 \t 15,926 \t 894 \t 1,99,584 \t\t 1,99,584 \t 1,049 \t 2,00,633 \t 1,100 \t 1,99,533 ',
+    ' 22 \tQC1\t90708\t 6,140 \t 5,404 \t 5,864 \t 1,08,116 \t 2,489 \t 1,10,605 \t 1,049 \t 1,11,654 \t 3,100 \t 1,08,554 '
+  ].join('\n');
+
+  const parsed = parsePriceTableText(hondaSheet);
+  assert.equal(parsed.rowCount, 3);
+  assert.equal(parsed.rows[0].modelName, 'ACTIVA STD-OBD2B');
+  assert.match(parsed.rows[0].headline, /Base On-Road ₹94,346/);
+  assert.match(parsed.rows[0].headline, /Discount ₹3,100/);
+  assert.match(parsed.rows[0].headline, /Final Net Total ₹97,254/);
+  assert.match(parsed.rows[0].fullBreakdown, /Total Before Discount: ₹1,00,354/);
+  assert.equal(parsed.rows[1].modelName, 'ADV160 STD');
+  assert.match(parsed.rows[2].headline, /Final Net Total ₹1,08,554/);
+
+  const compiled = await compileScriptToBlueprint({
+    rawScript: [
+      'Opening: नमस्ते {{customer_name}} जी, मैं साहिल होंडा से मीरा बोल रही हूँ। आपकी इन्क्वायरी पर बात करनी थी, क्या अभी समय है?',
+      'Stage 1: Ask which model customer prefers and quote headline price from Knowledge Base.'
+    ].join('\n'),
+    essentials: { dealerName: 'Sahil Honda', oem: 'Honda', useCase: 'Sales-lead inquiry', language: 'Hindi' },
+    knowledgePack: {
+      pricingPolicy: 'auto_from_kb',
+      selectedModels: ['ACTIVA STD-OBD2B', 'QC1'],
+      strictOnlyListed: true,
+      priceTableText: hondaSheet,
+      extraFacts: [{ topic: 'Showroom Hours', detail: 'Open Mon-Sat 10 AM to 7 PM, closed Sunday.' }],
+      editableObjections: [{ trigger: 'Accessories nahi chahiye', response: 'बिना एक्सेसरीज़ के बेस ऑन-रोड प्राइस मिल जाएगा जी।' }]
+    },
+    llmJsonFn: async () => ({
+      model: 'mock',
+      data: {
+        inferredMeta: { dealerName: 'Sahil Honda', oem: 'Honda', useCase: 'Sales-lead inquiry', callDirection: 'outbound', primaryGoal: 'Discuss preferred model and book showroom visit' },
+        openingLine: 'ignored',
+        flowStages: [{ id: 'model_price', title: 'Model & Price', goal: 'Understand preferred model and share headline price cleanly', onYesNext: 'visit', onNoNext: 'close' }],
+        fewShotTurns: [{ stage: 'Model & Price', customerSays: 'एक्टिवा का प्राइस क्या है?', idealAgentReply: 'एक्टिवा स्टैंडर्ड डिस्काउंट के बाद सत्तानवे हज़ार दो सौ के करीब पड़ेगा जी, क्या आपको पूरा ब्रेकअप बताऊँ?' }],
+        objections: [],
+        factsAndPolicies: [],
+        variables: [],
+        deliverables: [],
+        sttAliases: [],
+        unknownTopics: [],
+        gaps: []
+      }
+    })
+  });
+
+  // 1. Default pricingPolicy no longer forces blanket noPriceQuote!
+  assert.equal(compiled.essentials.noPriceQuote, false);
+  assert.equal(compiled.stats.priceModelsCount, 3);
+  assert.equal(compiled.inventoryConfig.strictOnlyListed, true);
+  assert.match(compiled.inventoryConfig.inventorySummary, /STRICTLY ONLY.*ACTIVA STD-OBD2B, QC1/);
+  assert.equal(compiled.objectionPlaybook.customCount, 1);
+
+  const kb = buildKnowledgeFromCompiled(compiled);
+  assert.ok(kb.chunks.some(c => /ACTIVA STD-OBD2B/.test(c.title) && /97,254/.test(c.content)));
+  assert.ok(kb.chunks.some(c => /Showroom Hours/.test(c.title)));
+
+  // 2. prepareBuildContext + formatBrief emit adaptive pricing + inventory scope rules
+  const ctx = await prepareBuildContext({
+    job: { user_id: 'user-1' },
+    answers: { call_direction: 'outbound', call_reason: 'Handle sales inquiry with price sheet', language: 'Hindi' },
+    followUps: [],
+    alpflowMeta: { oem: 'Honda', use_case: 'Sales-lead inquiry', dealer_name: 'Sahil Honda' },
+    compiledBlueprint: compiled,
+    createKbFn: async (cfg) => ({ id: `kb-${cfg.sourceType}` }),
+    getKbSummariesFn: async (links) => links.map(l => ({ id: l.knowledge_base_id, name: l.knowledge_base_id, source_type: 'faq', chunk_count: 10 }))
+  });
+  assert.equal(ctx.brief.noPriceQuote, false);
+  const briefOut = formatBrief(ctx.brief);
+  assert.match(briefOut, /Adaptive Data-Grounded Pricing Rule/);
+  assert.match(briefOut, /Dealership Lineup Scope: Dealership sells STRICTLY ONLY/);
+
+  // 3. Single Mega-Script ONLY (zero separate knowledgePack!) auto-extracts lineup lock, prices, facts & objections
+  const megaScriptOnly = await compileScriptToBlueprint({
+    rawScript: [
+      'Opening: नमस्ते {{customer_name}} जी, मैं साहिल होंडा से मीरा बोल रही हूँ। आपकी इन्क्वायरी पर कॉल किया है।',
+      'Strictly sell only: ACTIVA STD-OBD2B, QC1',
+      'Showroom Hours: Mon-Sat 10 AM to 7 PM, Sunday closed.',
+      'Objection: Accessories nahi chahiye -> बिना एक्सेसरीज़ के बेस ऑन-रोड प्राइस मिल जाएगा जी।',
+      hondaSheet
+    ].join('\n'),
+    essentials: { dealerName: 'Sahil Honda', language: 'Hindi' },
+    llmJsonFn: async () => ({
+      model: 'mock',
+      data: {
+        inferredMeta: { dealerName: 'Sahil Honda', oem: 'Honda', useCase: 'Sales-lead inquiry', callDirection: 'outbound', primaryGoal: 'Discuss models and prices' },
+        openingLine: 'ignored',
+        flowStages: [{ id: 's1', title: 'Price & Visit', goal: 'Discuss model price cleanly', onYesNext: 'close', onNoNext: 'close' }],
+        fewShotTurns: [],
+        objections: [],
+        factsAndPolicies: [],
+        variables: [],
+        deliverables: [],
+        sttAliases: [],
+        unknownTopics: [],
+        gaps: []
+      }
+    })
+  });
+  assert.equal(megaScriptOnly.inventoryConfig.strictOnlyListed, true);
+  assert.deepEqual(megaScriptOnly.inventoryConfig.selectedModels, ['ACTIVA STD-OBD2B', 'QC1']);
+  assert.equal(megaScriptOnly.stats.priceModelsCount, 3);
+  assert.ok(megaScriptOnly.factsAndPolicies.some(f => /Showroom Hours/i.test(f.topic)));
+  assert.ok(megaScriptOnly.objections.some(o => /Accessories nahi chahiye/i.test(o.trigger)));
+});

@@ -212,7 +212,7 @@ export default function ScriptAgentStudio() {
       if (Array.isArray(localSaved.knowledgeBases)) setKnowledgeBases(localSaved.knowledgeBases);
     }
     return () => { cancelled = true; };
-  }, [isEditMode, routeState.fromAgentId, routeState.isFresh, draftStorageKey]);
+  }, [isEditMode, routeState.fromAgentId, routeState.isFresh, draftStorageKey, location.state]);
 
   // Lightweight local draft autosave
   useEffect(() => {
@@ -245,10 +245,15 @@ export default function ScriptAgentStudio() {
             useCase: prev.useCase !== 'Other' ? prev.useCase : (res.compiled.inferredMeta.useCase || 'Other')
           }));
         }
-        setStatusNotice('Script compiled cleanly! Review X-Ray or resolve any quick gap chips on the right.');
+        const priceNote = res.compiled.stats?.priceModelsCount
+          ? ` (${res.compiled.stats.priceModelsCount} model prices + ${res.compiled.stats.totalObjectionPairsCount} objections auto-indexed for RAG!)`
+          : '';
+        setStatusNotice(`Script compiled cleanly!${priceNote}`);
       }
+      return res?.compiled || null;
     } catch (err) {
       setErrorMsg(err.message || 'Could not compile script.');
+      return null;
     } finally {
       setCompiling(false);
     }
@@ -364,14 +369,17 @@ export default function ScriptAgentStudio() {
 
   const handleBuildDeploy = async () => {
     setErrorMsg('');
-    if (!compiled) {
-      setErrorMsg('Please compile your script first so we can verify flow & guardrails before deploying.');
+    if (!compiled && (!rawScript || rawScript.trim().length < 20)) {
+      setErrorMsg('Please paste your conversation script in Step 1 first.');
       return;
     }
+    const latestCompiled = compiled || (await handleCompile(rawScript));
+    if (!latestCompiled) return;
+
     const mergedCompiled = {
-      ...compiled,
+      ...latestCompiled,
       essentials: {
-        ...(compiled.essentials || {}),
+        ...(latestCompiled.essentials || {}),
         ...essentials
       }
     };
@@ -522,7 +530,7 @@ export default function ScriptAgentStudio() {
             className={`ss-ws-tab${workspaceTab === 'studio' ? ' is-active' : ''}`}
             onClick={() => setWorkspaceTab('studio')}
           >
-            <FileCode2 size={14} /> 1. Script &amp; Live X-Ray
+            <FileCode2 size={14} /> 1. Script &amp; Auto-RAG X-Ray
             {compiled && <span className="ss-ws-badge">Compiled</span>}
           </button>
           <button
@@ -535,7 +543,7 @@ export default function ScriptAgentStudio() {
           </button>
         </div>
 
-        {/* Main 2-Pane Workspace */}
+        {/* Main Workspace Panels */}
         {workspaceTab === 'studio' ? (
           <div className="ss-split-workspace">
             <ScriptChatPane
@@ -547,6 +555,8 @@ export default function ScriptAgentStudio() {
                 updateEssentials(metaPatch);
                 handleCompile(filledScript);
               }}
+              knowledgeBases={knowledgeBases}
+              onKnowledgeBasesChange={setKnowledgeBases}
               chatHistory={chatHistory}
               compiling={compiling}
               refining={refining}
@@ -592,7 +602,7 @@ export default function ScriptAgentStudio() {
                 type="button"
                 id="ss-deploy-btn"
                 className="ss-primary-btn"
-                disabled={busy || !compiled}
+                disabled={busy || (!compiled && rawScript.trim().length < 20)}
                 onClick={handleBuildDeploy}
               >
                 {submittingBuild || activeJobId ? <Loader2 size={15} className="ss-spin" /> : <Rocket size={15} />}

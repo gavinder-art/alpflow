@@ -1140,7 +1140,9 @@ async function prepareBuildContext({
     brief.noBranchPhones = ess.noBranchPhones !== false;
     brief.honorificStyle = ess.honorificStyle === 'respectful_titles' ? 'respectful_titles' : 'ji_only';
     brief.languageSwitchPolicy = ess.languageSwitchPolicy === 'auto_mirror' ? 'auto_mirror' : 'confirm_first';
-    brief.noPriceQuote = Boolean(ess.noPriceQuote);
+    brief.pricingPolicy = ess.pricingPolicy || 'auto_from_kb';
+    brief.inventorySummary = compiledBlueprint?.inventoryConfig?.inventorySummary || '';
+    brief.noPriceQuote = ess.pricingPolicy === 'defer_to_team';
     brief.hasBookingTool = false;
     brief.facts = hasAttachedKb
       ? (compiledKbData?.promptAnchorFacts || []).join('\n')

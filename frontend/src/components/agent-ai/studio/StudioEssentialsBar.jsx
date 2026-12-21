@@ -5,7 +5,6 @@ import {
   Globe,
   Mic,
   PhoneForwarded,
-  BookOpen,
   ChevronDown,
   ChevronUp,
   ArrowUpRight,
@@ -13,24 +12,21 @@ import {
   SlidersHorizontal
 } from 'lucide-react';
 import BuilderSelect from '../BuilderSelect';
-import BuilderKnowledgePicker from '../BuilderKnowledgePicker';
 import { AGENT_OEMS, AGENT_USE_CASES } from '../../../config/constants';
 import { AGENT_LANGUAGES } from '../../../config/agentBuilderQuestions';
 
 export default function StudioEssentialsBar({
   essentials,
   onChange,
-  knowledgeBases = [],
-  onKnowledgeBasesChange,
   disabled = false
 }) {
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const primaryLang = essentials.language || 'Hindi';
   const additional = Array.isArray(essentials.additionalLanguages) ? essentials.additionalLanguages : [];
-  const advCount = knowledgeBases.length
-    + (essentials.handoffPhone ? 1 : 0)
-    + (essentials.callingNumberType === 'dedicated' && essentials.callingNumber ? 1 : 0);
+  const advCount = (essentials.handoffPhone ? 1 : 0)
+    + (essentials.callingNumberType === 'dedicated' && essentials.callingNumber ? 1 : 0)
+    + (essentials.oem && essentials.oem !== 'Other' ? 1 : 0);
 
   const toggleExtraLang = (lang) => {
     if (disabled || lang === primaryLang) return;
@@ -169,7 +165,7 @@ export default function StudioEssentialsBar({
           onClick={() => setShowAdvanced(prev => !prev)}
         >
           <SlidersHorizontal size={13} />
-          Transfer, Caller ID &amp; PDF KBs
+          Transfer, Brand &amp; Caller ID
           {advCount > 0 && <span className="ss-count-dot">{advCount}</span>}
           {showAdvanced ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
         </button>
@@ -304,17 +300,6 @@ export default function StudioEssentialsBar({
                 onChange={(val) => onChange({ useCase: val })}
               />
             </div>
-          </div>
-
-          <div className="ss-kb-attach-box">
-            <div className="ss-kb-attach-head">
-              <BookOpen size={14} /> Attach Existing PDF / URL / Document Knowledge Bases (Optional)
-            </div>
-            <BuilderKnowledgePicker
-              selected={knowledgeBases}
-              onChange={onKnowledgeBasesChange}
-              disabled={disabled}
-            />
           </div>
         </div>
       )}

@@ -134,6 +134,8 @@ function normalizeBrief(brief = {}) {
     pastedFlowGoals: list(brief.pastedFlowGoals),
     flowStages: Array.isArray(brief.flowStages) ? brief.flowStages : [],
     fewShotTurns: Array.isArray(brief.fewShotTurns) ? brief.fewShotTurns : [],
+    pricingPolicy: brief.pricingPolicy || '',
+    inventorySummary: brief.inventorySummary || '',
     tailoredObjectionsCount: Number(brief.tailoredObjectionsCount || 0),
     customFlowSteps: Array.isArray(brief.customFlowSteps) ? brief.customFlowSteps : [],
     customBranchRules: Array.isArray(brief.customBranchRules) ? brief.customBranchRules : [],
@@ -301,7 +303,14 @@ function formatBrief(rawBrief, { feedback = '' } = {}) {
 
   if (b.flowMode === 'script_studio' && (b.flowStages.length || b.fewShotTurns.length)) {
     lines.push('', '## Compiled State Flow Stages (Non-Linear Telephony Transitions — Keep Natural & Interrupt-Safe)');
-    lines.push('- Follow these extracted conversation states flexibly. Answer caller interruptions or questions immediately (via search_knowledge_base if factual), never repeat answered states, and obey Hard Exits.');
+    lines.push('- Listen closely to what the customer is actually asking or objecting to; answer their exact question/concern first via search_knowledge_base before advancing to the next uncovered stage.');
+    lines.push('- If the caller asks something outside the script/KB, never deflect robotically — acknowledge warmly and promise team confirmation.');
+    if (!b.noPriceQuote) {
+      lines.push('- Adaptive Data-Grounded Pricing Rule: If price details for the requested vehicle/service exist in attached Knowledge Bases or Facts You Can Use, quote ONLY those exact verified numbers in spoken words — give headline Base On-Road & Discounted Final Total in one crisp sentence first, and share full column breakup (Ex-Showroom, Insurance, RTO, Accessories, Helmet, Discount) only if asked. If an unlisted model or unquoted price is asked, defer honestly to advisor callback.');
+    }
+    if (b.inventorySummary) {
+      lines.push(`- Dealership Lineup Scope: ${b.inventorySummary}`);
+    }
     b.flowStages.forEach((st, idx) => {
       const parts = [
         `Stage ${idx + 1} (${st.title})`,

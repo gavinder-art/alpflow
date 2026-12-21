@@ -49,6 +49,9 @@ export const safeStorage = {
 export const compileScriptApi = (payload) =>
   aiRequest('/api/ai-agent/compile-script', { method: 'POST', body: payload });
 
+export const parsePriceTableApi = (tableText) =>
+  aiRequest('/api/ai-agent/parse-price-table', { method: 'POST', body: { tableText } });
+
 export const chatRefineScriptApi = (payload) =>
   aiRequest('/api/ai-agent/chat-refine-script', { method: 'POST', body: payload });
 

@@ -8,6 +8,7 @@ router.get('/config', aiAgentController.getConfig);
 router.post('/follow-ups', aiAgentController.postFollowUps);
 router.post('/split-preview', aiAgentController.postSplitPreview);
 router.post('/compile-script', aiAgentController.postCompileScript);
+router.post('/parse-price-table', aiAgentController.postParsePriceTable);
 router.post('/chat-refine-script', aiAgentController.postChatRefineScript);
 router.post('/apply-gap-chip', aiAgentController.postApplyGapChip);
 router.post('/simulate-compiled-turn', aiAgentController.postSimulateCompiledTurn);

@@ -531,17 +531,20 @@
 }
 
 .ss-starter-chip {
-  padding: 4px 10px;
+  padding: 4px 11px;
   border-radius: 999px;
-  border: 1px solid #fed7aa;
-  background: #fff7ed;
-  color: #c2410c;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
   font-size: 0.74rem;
   font-weight: 600;
   cursor: pointer;
+  transition: all 0.14s ease;
 
   &:hover:not(:disabled) {
-    background: #ffedd5;
+    border-color: #fed7aa;
+    background: #fff7ed;
+    color: #c2410c;
   }
 }
 
@@ -1733,4 +1736,100 @@
 
 .ss-sc-line.is-agent {
   color: #0f172a;
+}
+
+.ss-footer-left-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ss-attach-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover:not(:disabled),
+  &.is-active {
+    border-color: #fed7aa;
+    background: #fff7ed;
+    color: #c2410c;
+  }
+}
+
+.ss-inline-kb-drawer {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.ss-empty-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin: 18px 0 14px;
+  text-align: left;
+
+  @media (max-width: 600px) {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ss-empty-tile {
+  padding: 12px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+
+  strong {
+    font-size: 0.8rem;
+    color: #0f172a;
+  }
+
+  small {
+    font-size: 0.73rem;
+    color: #64748b;
+    line-height: 1.35;
+  }
+}
+
+.ss-empty-step {
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: #ee5c06;
+  letter-spacing: 0.04em;
+}
+
+.ss-empty-tip {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #fffaf5;
+  border: 1px solid #fed7aa;
+  color: #9a3412;
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.ss-lineup-pill {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #ecfeff;
+  border: 1px solid #a5f3fc;
+  color: #0e7490;
+  font-size: 0.76rem;
+  margin-bottom: 12px;
 }

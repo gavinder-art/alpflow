@@ -6,8 +6,12 @@ import {
   MessageSquare,
   FileText,
   Loader2,
-  RotateCcw
+  RotateCcw,
+  BookOpen,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
+import BuilderKnowledgePicker from '../BuilderKnowledgePicker';
 
 const STARTER_SCRIPTS = [
   {
@@ -105,6 +109,8 @@ export default function ScriptChatPane({
   onCompile,
   onChatRefine,
   onLoadPreset,
+  knowledgeBases = [],
+  onKnowledgeBasesChange,
   chatHistory = [],
   compiling = false,
   refining = false,
@@ -112,6 +118,7 @@ export default function ScriptChatPane({
   disabled = false
 }) {
   const [chatInput, setChatInput] = useState('');
+  const [showPdfAttach, setShowPdfAttach] = useState(false);
 
   const applyStarter = (starter) => {
     if (disabled) return;
@@ -135,10 +142,10 @@ export default function ScriptChatPane({
       <div className="ss-pane-head">
         <div>
           <h3 className="ss-pane-title">
-            <FileText size={16} /> Conversation Script & Objections
+            <FileText size={16} /> Conversation Script, Models &amp; Objections
           </h3>
           <p className="ss-pane-sub">
-            Apni poori script, <code>Customer: / Agent:</code> dialogue aur objections seedha paste karein — AI sab kuch automatically split &amp; compile kar dega.
+            Flow, vehicle models, Excel price sheet, aur objections ek saath paste karein — RAG sab auto-organize kar dega.
           </p>
         </div>
         {rawScript?.trim() && (
@@ -156,7 +163,7 @@ export default function ScriptChatPane({
 
       {/* Quick Start Script Chips */}
       <div className="ss-starter-bar">
-        <span className="ss-sub-label">Quick Sample Paste:</span>
+        <span className="ss-sub-label">Sample Templates:</span>
         <div className="ss-starter-chips">
           {STARTER_SCRIPTS.map(st => (
             <button
@@ -177,16 +184,27 @@ export default function ScriptChatPane({
         <textarea
           id="ss-raw-script-input"
           className="ss-script-textarea"
-          rows={13}
+          rows={14}
           disabled={busy}
           value={rawScript}
           onChange={(e) => onScriptChange(e.target.value)}
-          placeholder={`Yahan apni voice agent script paste karein...\n\nExample:\nOpening: नमस्ते {{customer_name}} जी, मैं साहिल होंडा से राधिका बोल रही हूँ। आपकी {{vehicle_model}} की सर्विस ड्यू है, क्या बात हो सकती है?\n\nStage 1: गाड़ी की कंडीशन पूछें और फिर विज़िट का दिन नोट करें।\n\nObjection: बाहर का मैकेनिक सस्ता है -> सर, ऑथराइज़्ड वर्कशॉप में असली पार्ट्स और वारंटी मिलती है।`}
+          placeholder={`Yahan apni poori script, models, Excel price list aur objections paste karein...\n\nExample:\nOpening: नमस्ते {{customer_name}} जी, मैं साहिल होंडा से राधिका बोल रही हूँ। आपकी {{vehicle_model}} के लिए कॉल किया है, क्या अभी बात हो सकती है?\n\nStrictly sell only: ACTIVA STD-OBD2B, ACTIVA 125 SMART, SHINE 125, SP 125\nShowroom Hours: Mon-Sat 10 AM to 7 PM, closed Sunday.\n\nObjection: बाहर का मैकेनिक सस्ता है -> सर, ऑथराइज़्ड वर्कशॉप में असली पार्ट्स और छह महीने की वारंटी मिलती है।`}
         />
         <div className="ss-script-footer-bar">
-          <span className="ss-char-count">
-            {(rawScript || '').length.toLocaleString('en-IN')} chars
-          </span>
+          <div className="ss-footer-left-tools">
+            <span className="ss-char-count">
+              {(rawScript || '').length.toLocaleString('en-IN')} chars · Unlimited
+            </span>
+            <button
+              type="button"
+              className={`ss-attach-pill${showPdfAttach || knowledgeBases.length ? ' is-active' : ''}`}
+              disabled={busy}
+              onClick={() => setShowPdfAttach(prev => !prev)}
+            >
+              <BookOpen size={12} /> Attach PDF / Link {knowledgeBases.length > 0 ? `(${knowledgeBases.length})` : ''}
+              {showPdfAttach ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+            </button>
+          </div>
           <button
             type="button"
             id="ss-compile-btn"
@@ -195,10 +213,20 @@ export default function ScriptChatPane({
             onClick={() => onCompile(rawScript)}
           >
             {compiling ? <Loader2 size={15} className="ss-spin" /> : <Sparkles size={15} />}
-            {compiling ? 'Compiling Script & Safety Checks...' : 'Compile Script & Extract X-Ray'}
+            {compiling ? 'Compiling Flow & RAG...' : 'Compile Script & Extract X-Ray'}
           </button>
         </div>
       </div>
+
+      {showPdfAttach && (
+        <div className="ss-inline-kb-drawer">
+          <BuilderKnowledgePicker
+            selected={knowledgeBases}
+            onChange={onKnowledgeBasesChange}
+            disabled={disabled}
+          />
+        </div>
+      )}
 
       {/* Conversational Script Co-Author Chat */}
       <div className="ss-coauthor-box">

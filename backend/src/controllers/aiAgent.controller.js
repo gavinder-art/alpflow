@@ -38,6 +38,7 @@ const {
   compileScriptToBlueprint,
   refineScriptWithChat,
   applyGapChipPatch,
+  parsePriceTableText,
   buildAnswersAndMetaFromCompiled
 } = require('../services/ai-agent/script-compiler.service');
 
@@ -199,7 +200,7 @@ const postBuild = async (req, res) => {
     const compiledBlueprint = req.body?.compiledBlueprint && typeof req.body.compiledBlueprint === 'object'
       ? req.body.compiledBlueprint
       : null;
-    const rawScript = typeof req.body?.rawScript === 'string' ? req.body.rawScript.slice(0, 40000) : '';
+    const rawScript = typeof req.body?.rawScript === 'string' ? req.body.rawScript.slice(0, 250000) : '';
 
     let alpflowMeta;
     let answers;
@@ -686,6 +687,7 @@ const postCompileScript = async (req, res) => {
     if (!(await ensureEnabled(res))) return;
     const rawScript = String(req.body?.rawScript || '');
     const essentials = req.body?.essentials && typeof req.body.essentials === 'object' ? req.body.essentials : {};
+    const knowledgePack = req.body?.knowledgePack && typeof req.body.knowledgePack === 'object' ? req.body.knowledgePack : {};
     const rawKb = req.body?.knowledge_bases ?? req.body?.knowledgeBases;
     const kbLinks = await resolveOwnedKnowledgeBases(rawKb, req.user);
     const kbSummaries = kbLinks.length ? await getKnowledgeBaseSummariesForPrompt(kbLinks).catch(() => []) : [];
@@ -694,6 +696,7 @@ const postCompileScript = async (req, res) => {
     const compiled = await compileScriptToBlueprint({
       rawScript,
       essentials,
+      knowledgePack,
       attachedKnowledgeBases: kbSummaries,
       usage
     });
@@ -704,12 +707,23 @@ const postCompileScript = async (req, res) => {
   }
 };
 
+const postParsePriceTable = async (req, res) => {
+  try {
+    const tableText = String(req.body?.tableText || '').slice(0, 250000);
+    const parsed = parsePriceTableText(tableText);
+    return res.json(parsed);
+  } catch (err) {
+    return sendError(res, err, 'Failed to parse price table');
+  }
+};
+
 const postChatRefineScript = async (req, res) => {
   try {
     if (!(await ensureEnabled(res))) return;
     const currentScript = String(req.body?.currentScript || '');
     const instruction = String(req.body?.instruction || '');
     const essentials = req.body?.essentials && typeof req.body.essentials === 'object' ? req.body.essentials : {};
+    const knowledgePack = req.body?.knowledgePack && typeof req.body.knowledgePack === 'object' ? req.body.knowledgePack : {};
     const history = Array.isArray(req.body?.history) ? req.body.history : [];
     const rawKb = req.body?.knowledge_bases ?? req.body?.knowledgeBases;
     const kbLinks = await resolveOwnedKnowledgeBases(rawKb, req.user);
@@ -720,6 +734,7 @@ const postChatRefineScript = async (req, res) => {
       currentScript,
       instruction,
       essentials,
+      knowledgePack,
       history,
       attachedKnowledgeBases: kbSummaries,
       usage
@@ -753,6 +768,7 @@ module.exports = {
   postTestRagPreview,
   postTestRagCoverage,
   postCompileScript,
+  postParsePriceTable,
   postChatRefineScript,
   postApplyGapChip,
   postBuild,
