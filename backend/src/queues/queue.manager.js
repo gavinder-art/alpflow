@@ -212,6 +212,21 @@ async function runDispatchCycle() {
 
     const selectedContactsToDispatch = [];
     const lowBalanceDispatchedOrgs = new Set();
+    const lowBalanceOrgIds = [...new Set(eligibleCampaigns.filter(c => c.isLowBalance && c.orgId).map(c => c.orgId))];
+    if (lowBalanceOrgIds.length > 0) {
+      const activeLowBalanceCalls = await prisma.contact.findMany({
+        where: {
+          status: 'CALLING',
+          is_deleted: false,
+          campaign: { user: { org_id: { in: lowBalanceOrgIds } } }
+        },
+        select: { campaign: { select: { user: { select: { org_id: true } } } } }
+      });
+      for (const row of activeLowBalanceCalls) {
+        const oid = row.campaign?.user?.org_id;
+        if (oid) lowBalanceDispatchedOrgs.add(oid);
+      }
+    }
     const canDispatchLowBalance = (camp) => {
       if (!camp.isLowBalance || !camp.orgId) return true;
       if (lowBalanceDispatchedOrgs.has(camp.orgId)) return false;
@@ -309,7 +324,7 @@ async function runDispatchCycle() {
               if (availableSlots <= 0) break;
               const currentIndex = (highRetryCursor + i) % numHighRetry;
               const campId = activeRetryHighIds[currentIndex];
-              if (retryMap[campId].contacts.length > 0) {
+              if (retryMap[campId].contacts.length > 0 && canDispatchLowBalance(retryMap[campId].campaign)) {
                 const contact = retryMap[campId].contacts.shift();
                 selectedContactsToDispatch.push({ contact, campaign: retryMap[campId].campaign });
                 availableSlots--;
@@ -358,6 +373,7 @@ async function runDispatchCycle() {
 
           for (const c of freshLow) {
             if (availableSlots <= 0) break;
+            if (!canDispatchLowBalance(lCamp)) continue;
             selectedContactsToDispatch.push({ contact: c, campaign: lCamp });
             availableSlots--;
           }
@@ -414,6 +430,7 @@ async function runDispatchCycle() {
 
               for (const c of retriesLow) {
                 if (availableSlots <= 0) break;
+                if (!canDispatchLowBalance(lCamp)) continue;
                 selectedContactsToDispatch.push({ contact: c, campaign: lCamp });
                 availableSlots--;
               }
