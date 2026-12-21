@@ -744,7 +744,14 @@ export default function AgentBuildWizard() {
           </div>
 
           {step !== 'building' && (
-            <div className="aib-hero-actions">
+            <div className="aib-hero-actions d-flex align-items-center gap-2">
+              <button
+                type="button"
+                className="aib-ghost-btn"
+                onClick={() => navigate(`/admin/agents/create${editingAgentId ? `?fromAgent=${editingAgentId}` : '?fresh=1'}`)}
+              >
+                <Sparkles size={13} /> Script-First Studio
+              </button>
               <button
                 type="button"
                 className="aib-ghost-btn"

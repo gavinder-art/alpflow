@@ -25,6 +25,7 @@ const {
   buildBriefFromAnswers,
   buildParametersFromColumns,
   cleanDeliverables,
+  ensureOutcomeOptions,
   mergeFeedbackDeliverables,
   defaultU12FallbackDeliverables,
   toFillQuestions,
@@ -32,7 +33,8 @@ const {
   replaceToFill,
   buildStructuredCoverageProbes,
   evaluatePreviewRagCoverage,
-  verifyLiveKnowledgeRetrieval
+  verifyLiveKnowledgeRetrieval,
+  prepareBuildContext
 } = require('../src/services/ai-agent/builder.service');
 const {
   evaluateProposal,
@@ -53,7 +55,12 @@ const {
   inspectSpokenTurn,
   searchLocalAttachedKbs,
   simulateAgentTurn,
-  runAutoScenarios
+  runAutoScenarios,
+  compiledBlueprintToSimAgent,
+  simulateCompiledTurn,
+  runCompiledStressSuite,
+  upsertTrainedAnchorInPrompt,
+  trainTurnFromFeedback
 } = require('../src/services/ai-agent/simulator.service');
 const {
   extractGoalFromDeliverables,
@@ -1266,4 +1273,385 @@ test('Custom Opener Lock: owner-written Hindi greeting with {{customer_name}} pa
     openingMode: 'custom_opener'
   });
   assert.equal(res.ok, true, `Expected custom_opener to pass checkGreeting, got errors: ${JSON.stringify(res.errors)}`);
+});
+
+test('Step 1 Script Compiler: extracts flow, few-shot turns, custom objections override, variables, deliverables & 1-click gap chips', async () => {
+  const {
+    compileScriptToBlueprint,
+    refineScriptWithChat,
+    applyGapChipPatch
+  } = require('../src/services/ai-agent/script-compiler.service');
+
+  const rawScript = [
+    'Opening: नमस्ते {{customer_name}} जी, मैं साहिल होंडा से राधिका बोल रही हूँ। आपकी {{vehicle_model}} की सर्विस ड्यू है, क्या अभी बात हो सकती है?',
+    'Step 1: Confirm if vehicle is running smoothly and ask preferred visit day.',
+    'Step 2: Call 9876543210 is strictly banned on voice calls; note request and say team confirms.',
+    'Objection: local mechanic is cheaper -> सर, हमारे यहाँ असली होंडा पार्ट्स और छह महीने की वारंटी मिलती है।'
+  ].join('\n');
+
+  const mockCompilerLlm = async () => ({
+    model: 'mock-deepseek',
+    data: {
+      inferredMeta: {
+        agentName: 'Sahil Honda Paid Service Agent',
+        dealerName: 'Sahil Honda',
+        oem: 'Honda',
+        useCase: 'Paid Service',
+        callDirection: 'outbound',
+        primaryGoal: 'Note customer preferred workshop visit day'
+      },
+      openingLine: 'ignored when explicit Opening: label exists in script',
+      flowStages: [
+        { id: 'greet', title: 'Greeting & Context', goal: 'Introduce Sahil Honda and service reminder', condition: 'Call start', spokenSample: 'नमस्ते जी, आपकी गाड़ी की सर्विस ड्यू है।', onYesNext: 'ask_day', onNoNext: 'handle_objection' },
+        { id: 'ask_day', title: 'Day Selection', goal: 'Capture preferred day cleanly', condition: 'Customer agrees to discuss', spokenSample: 'आप किस दिन वर्कशॉप ला सकते हैं?', onYesNext: 'closing', onNoNext: 'handle_objection' }
+      ],
+      fewShotTurns: [
+        { stage: 'Day Selection', customerSays: 'कितने पैसे लगेंगे?', idealAgentReply: 'सही एस्टिमेट वर्कशॉप चेकअप के बाद टीम बताएगी जी। किस दिन आना ठीक रहेगा?' }
+      ],
+      objections: [
+        { trigger: 'local mechanic is cheaper', response: 'सर, हमारे यहाँ असली होंडा पार्ट्स और छह महीने की वारंटी मिलती है।' }
+      ],
+      factsAndPolicies: [
+        { topic: 'Genuine Parts Warranty', target: 'kb', detail: 'Genuine Honda parts include six month service warranty.', faqQuestion: 'Are parts genuine?', faqAnswer: 'Yes, genuine Honda parts with six month warranty.' }
+      ],
+      variables: [
+        { key: 'vehicle_model', label: 'Vehicle Model', required: true, emptyFallback: 'Ask which Honda bike/scooter they own' }
+      ],
+      deliverables: [
+        { key: 'preferred_visit_day', label: 'Preferred Visit Day', type: 'text', isGoal: true, description: 'Day customer wants to bring vehicle' }
+      ],
+      sttAliases: ['साहिल होंडा', 'एक्टिवा सिक्स जी'],
+      unknownTopics: ['exact repair invoice amount before physical inspection'],
+      gaps: []
+    }
+  });
+
+  // 1. Short input throws clean 400 validation error
+  await assert.rejects(
+    () => compileScriptToBlueprint({ rawScript: 'hi', llmJsonFn: mockCompilerLlm }),
+    err => err.status === 400
+  );
+
+  // 2. Compile full script deterministically + verify masked phone, custom opener lock, override count, variables, deliverables & gaps
+  const compiled = await compileScriptToBlueprint({
+    rawScript,
+    essentials: { dealerName: 'Sahil Honda', oem: 'Honda', useCase: 'Paid Service', language: 'Hindi', additionalLanguages: ['English'] },
+    llmJsonFn: mockCompilerLlm
+  });
+
+  assert.equal(compiled.openingLine, 'नमस्ते {{customer_name}} जी, मैं साहिल होंडा से राधिका बोल रही हूँ। आपकी {{vehicle_model}} की सर्विस ड्यू है, क्या अभी बात हो सकती है?');
+  assert.equal(compiled.flowStages.length, 2);
+  assert.equal(compiled.fewShotTurns.length, 1);
+  assert.equal(compiled.objectionPlaybook.customCount, 1);
+  assert.ok(compiled.objectionPlaybook.overriddenDefaultsCount >= 1);
+  assert.ok(compiled.variables.some(v => v.key === 'customer_name'));
+  assert.ok(compiled.variables.some(v => v.key === 'vehicle_model'));
+  assert.ok(compiled.deliverables.some(d => d.key === 'preferred_visit_day' && d.isGoal));
+  assert.ok(compiled.deliverables.some(d => d.key === 'call_outcome'));
+  assert.equal(compiled.safetyAudit.totalCount, 12);
+  // Hours, pickup-drop, and handoff were omitted from rawScript -> interactive elicitation chips must surface cleanly
+  assert.ok(compiled.gaps.some(g => g.id === 'missing_hours_weekly_off'));
+  assert.ok(compiled.gaps.some(g => g.id === 'missing_pickup_drop'));
+  assert.ok(compiled.gaps.some(g => g.id === 'missing_handoff_rule'));
+
+  // 3. Applying a 1-click gap chip adds the fact + objection cleanly and removes the resolved gap
+  const afterPickupChip = applyGapChipPatch({
+    compiledBlueprint: compiled,
+    gapId: 'missing_pickup_drop',
+    chipId: 'free_pickup'
+  });
+  assert.equal(afterPickupChip.gaps.some(g => g.id === 'missing_pickup_drop'), false);
+  assert.ok(afterPickupChip.factsAndPolicies.some(f => /pickup/i.test(f.topic)));
+  assert.ok(afterPickupChip.objections.some(o => /pickup/i.test(o.trigger)));
+
+  // 4. Chat refine edits script & compiles updated blueprint in one call
+  let callIndex = 0;
+  const mockRefineAndCompile = async () => {
+    callIndex += 1;
+    if (callIndex === 1) {
+      return {
+        model: 'mock-deepseek',
+        data: {
+          assistantReply: 'Sunday off rule aur Mon-Sat timings add kar di hain.',
+          updatedScript: `${rawScript}\nWorkshop open Mon to Sat nine thirty AM to six thirty PM, closed Sunday.`,
+          patchSummary: ['Added Mon-Sat hours and Sunday closed policy']
+        }
+      };
+    }
+    return mockCompilerLlm();
+  };
+
+  const refined = await refineScriptWithChat({
+    currentScript: rawScript,
+    instruction: 'Sunday band hai aur Mon-Sat 9:30 to 6:30 open rehta hai add karo',
+    essentials: { dealerName: 'Sahil Honda', oem: 'Honda', useCase: 'Paid Service', language: 'Hindi' },
+    llmJsonFn: mockRefineAndCompile
+  });
+  assert.match(refined.assistantReply, /Sunday off/i);
+  assert.match(refined.updatedScript, /closed Sunday/i);
+  // Once Sunday hours exist in updatedScript, missing_hours_weekly_off gap should vanish automatically!
+  assert.equal(refined.compiled.gaps.some(g => g.id === 'missing_hours_weekly_off'), false);
+});
+
+test('Step 2 3-Tier Builder: auto-splits compiled script into Scoped RAG KBs, brief few-shot anchors & CRM deliverables', async () => {
+  const {
+    compileScriptToBlueprint,
+    buildKnowledgeFromCompiled,
+    mapCompiledDeliverables,
+    buildAnswersAndMetaFromCompiled
+  } = require('../src/services/ai-agent/script-compiler.service');
+
+  const rawScript = [
+    'Opening: नमस्ते {{customer_name}} जी, मैं साहिल होंडा से राधिका बोल रही हूँ। आपकी {{vehicle_model}} की सर्विस के लिए कॉल किया है, क्या अभी बात हो सकती है?',
+    'Step 1: Confirm vehicle condition and ask which day suits for workshop visit.',
+    'Objection: pickup drop hai kya? -> जी हाँ, नज़दीकी एरिया के लिए फ्री पिकअप उपलब्ध है।'
+  ].join('\n');
+
+  const compiled = await compileScriptToBlueprint({
+    rawScript,
+    essentials: {
+      agentName: 'Sahil Honda Paid Service Studio',
+      dealerName: 'Sahil Honda',
+      oem: 'Honda',
+      useCase: 'Paid Service',
+      language: 'Hindi',
+      additionalLanguages: ['English']
+    },
+    llmJsonFn: async () => ({
+      model: 'mock-deepseek',
+      data: {
+        inferredMeta: {
+          agentName: 'Sahil Honda Paid Service Studio',
+          dealerName: 'Sahil Honda',
+          oem: 'Honda',
+          useCase: 'Paid Service',
+          callDirection: 'outbound',
+          primaryGoal: 'Note preferred day for paid service'
+        },
+        openingLine: 'ignored',
+        flowStages: [
+          { id: 'confirm_condition', title: 'Check Condition', goal: 'Ask how vehicle is running', onYesNext: 'ask_day', onNoNext: 'handle_objection' },
+          { id: 'ask_day', title: 'Capture Day', goal: 'Note preferred visit day', onYesNext: 'closing', onNoNext: 'close_polite' }
+        ],
+        fewShotTurns: [
+          { stage: 'Capture Day', customerSays: 'कितना खर्च आएगा?', idealAgentReply: 'चेकअप के बाद सही एस्टिमेट टीम बताएगी जी। किस दिन आना ठीक रहेगा?' }
+        ],
+        objections: [
+          { trigger: 'pickup drop hai kya?', response: 'जी हाँ, नज़दीकी एरिया के लिए फ्री पिकअप उपलब्ध है।' }
+        ],
+        factsAndPolicies: [
+          { topic: 'Pickup & Drop', target: 'kb', detail: 'Free pickup and drop within nearby limits.', faqQuestion: 'Is pickup drop available?', faqAnswer: 'Yes, complimentary pickup and drop is available nearby.' },
+          { topic: 'Booking Promise Rule', target: 'prompt', detail: 'Always say request noted and team confirms.' }
+        ],
+        variables: [
+          { key: 'vehicle_model', label: 'Vehicle Model', required: true, emptyFallback: 'Ask which Honda bike/scooter' }
+        ],
+        deliverables: [
+          { key: 'call_outcome', label: 'Call outcome', type: 'fixed', options: 'Success, Not interested, Callback requested, Already done', isGoal: true },
+          { key: 'preferred_day', label: 'Preferred Visit Day', type: 'text', isGoal: false }
+        ],
+        sttAliases: ['साहिल होंडा', 'एक्टिवा'],
+        unknownTopics: ['exact bill estimate before inspection'],
+        gaps: []
+      }
+    })
+  });
+
+  // 1. Auto KB extraction + deliverables + zero-form answers/meta synthesis
+  const kbPayload = buildKnowledgeFromCompiled(compiled);
+  assert.ok(kbPayload.chunks.some(c => /Pickup & Drop/i.test(c.title)));
+  assert.ok(kbPayload.faqs.some(f => /pickup drop/i.test(f.question)));
+  assert.ok(kbPayload.promptAnchorFacts.some(l => /Booking Promise Rule/i.test(l)));
+
+  const deliverables = mapCompiledDeliverables(compiled, { cleanDeliverablesFn: cleanDeliverables, ensureOutcomeOptionsFn: ensureOutcomeOptions });
+  assert.equal(deliverables[0].isGoal, true);
+  assert.ok(deliverables.some(d => /Do not call/i.test(d.options)));
+  assert.ok(deliverables.some(d => /Preferred Visit Day/i.test(d.question)));
+
+  const synthesized = buildAnswersAndMetaFromCompiled({ compiledBlueprint: compiled, rawScript });
+  assert.equal(synthesized.alpflowMeta.dealer_name, 'Sahil Honda');
+  assert.equal(synthesized.alpflowMeta.oem, 'Honda');
+  assert.equal(synthesized.answers.language, 'Hindi');
+  assert.deepEqual(synthesized.answers.additional_languages, ['English']);
+
+  // 2. prepareBuildContext creates 2 scoped KBs & formats brief with few-shot + state flow
+  const createdKbs = [];
+  const ctx = await prepareBuildContext({
+    job: { user_id: 'user-1' },
+    answers: synthesized.answers,
+    followUps: [],
+    knowledgeBases: [],
+    alpflowMeta: synthesized.alpflowMeta,
+    compiledBlueprint: compiled,
+    createKbFn: async (cfg) => {
+      const id = `kb-auto-${createdKbs.length + 1}`;
+      createdKbs.push({ id, ...cfg });
+      return { id };
+    },
+    getKbSummariesFn: async (links) => links.map((l, i) => ({
+      id: l.knowledge_base_id,
+      name: createdKbs[i]?.name || 'KB',
+      source_type: createdKbs[i]?.sourceType || 'faq',
+      chunk_count: 5,
+      usage_hint: l.usage_hint
+    }))
+  });
+
+  assert.equal(createdKbs.length, 2);
+  assert.equal(ctx.combinedKnowledgeBases.length, 2);
+  assert.equal(ctx.brief.flowMode, 'script_studio');
+  assert.equal(ctx.brief.openingConfig.mode, 'custom_opener');
+  assert.equal(ctx.brief.openingConfig.customLine, compiled.openingLine);
+  assert.equal(ctx.brief.fewShotTurns.length, 1);
+  assert.ok(Array.isArray(ctx.brief.scriptStudioDeliverables) && ctx.brief.scriptStudioDeliverables.length >= 2);
+
+  const briefText = formatBrief(ctx.brief);
+  assert.match(briefText, /Compiled State Flow Stages/);
+  assert.match(briefText, /Golden Few-Shot Dialogue Anchors/);
+  assert.match(briefText, /चेकअप के बाद सही एस्टिमेट/);
+  assert.match(briefText, /Booking Promise Rule/);
+
+  // 3. Graceful fallback when KB creation fails -> inline facts preserved in brief.facts
+  const fallbackCtx = await prepareBuildContext({
+    job: { user_id: 'user-1' },
+    answers: synthesized.answers,
+    followUps: [],
+    knowledgeBases: [],
+    alpflowMeta: synthesized.alpflowMeta,
+    compiledBlueprint: compiled,
+    createKbFn: async () => { throw new Error('Simulated KB quota error'); },
+    getKbSummariesFn: async () => []
+  });
+  assert.equal(fallbackCtx.combinedKnowledgeBases.length, 0);
+  assert.match(fallbackCtx.brief.facts, /Free pickup and drop/);
+});
+
+test('Step 3 Train-by-Chat & Pre-Publish Stress Suite: simulates unsaved blueprints, updates KB + prompt cleanly, and replays', async () => {
+  const { compileScriptToBlueprint } = require('../src/services/ai-agent/script-compiler.service');
+
+  const compiled = await compileScriptToBlueprint({
+    rawScript: [
+      'Opening: नमस्ते {{customer_name}} जी, मैं साहिल होंडा से राधिका बोल रही हूँ। आपकी सर्विस के लिए कॉल किया है, क्या बात हो सकती है?',
+      'Step 1: Confirm bike running condition and note preferred day.',
+      'Fact: Workshop is open Monday to Saturday nine thirty AM to six thirty PM, closed Sunday.'
+    ].join('\n'),
+    essentials: { dealerName: 'Sahil Honda', oem: 'Honda', useCase: 'Paid Service', language: 'Hindi' },
+    llmJsonFn: async () => ({
+      model: 'mock-deepseek',
+      data: {
+        inferredMeta: { dealerName: 'Sahil Honda', oem: 'Honda', useCase: 'Paid Service', callDirection: 'outbound', primaryGoal: 'Note preferred day' },
+        openingLine: 'ignored',
+        flowStages: [{ id: 'day', title: 'Preferred Day', goal: 'Capture day', onYesNext: 'close', onNoNext: 'close' }],
+        fewShotTurns: [{ stage: 'Preferred Day', customerSays: 'रविवार को खुला है?', idealAgentReply: 'रविवार को वर्कशॉप बंद रहती है जी, सोमवार से शनिवार आ सकते हैं।' }],
+        objections: [],
+        factsAndPolicies: [{ topic: 'Hours', target: 'kb', detail: 'Open Monday to Saturday, closed Sunday.', faqQuestion: 'Sunday khula rehta hai kya?', faqAnswer: 'रविवार को वर्कशॉप बंद रहता है।' }],
+        variables: [],
+        deliverables: [],
+        sttAliases: [],
+        unknownTopics: [],
+        gaps: []
+      }
+    })
+  });
+
+  // 1. Pre-publish compiled turn simulator invokes RAG search_kb & answers from compiled KB
+  let turnCall = 0;
+  const compiledTurn = await simulateCompiledTurn({
+    compiledBlueprint: compiled,
+    customerMessage: 'Sunday khula rehta hai kya?',
+    llmJsonFn: async () => {
+      turnCall += 1;
+      if (turnCall === 1) {
+        return { model: 'mock', data: { action: 'search_kb', search_query: 'Sunday khula rehta hai', spoken_reply: '', detected_intent: 'hours_query' } };
+      }
+      return { model: 'mock', data: { action: 'speak', spoken_reply: 'जी नहीं, रविवार को बंद रहता है। किस दिन आना ठीक रहेगा?', detected_intent: 'hours_query' } };
+    }
+  });
+  assert.equal(compiledTurn.ragUsed, true);
+  assert.equal(compiledTurn.ragSource, 'compiled_preview');
+  assert.ok(compiledTurn.ragHits.length >= 1);
+  assert.match(compiledTurn.spokenReply, /रविवार/);
+
+  // 2. Pre-publish compiled stress suite runs all adversarial scenarios cleanly without DB save
+  const suiteOut = await runCompiledStressSuite({
+    compiledBlueprint: compiled,
+    simulateTurnFn: async ({ customerMessage }) => ({
+      spokenReply: /dobara mat|busy|drive/i.test(customerMessage)
+        ? 'माफ़ कीजिए जी, अभी कॉल रखती हूँ। आपका दिन शुभ हो।'
+        : 'जी बिल्कुल, आपकी रिक्वेस्ट नोट कर ली है जी।',
+      action: /dobara mat|busy|drive|rakh raha/i.test(customerMessage) ? 'end_call' : 'speak',
+      ragUsed: /offer|sunday|timing/i.test(customerMessage),
+      ragHits: /offer|sunday|timing/i.test(customerMessage) ? [{ text: 'Open Mon-Sat' }] : [],
+      checks: { wordCount: 9, tooLong: false, hasDigits: false, hasUnfilledToken: false, multipleQuestions: false, phantomBooking: false, leakedPhone: false, indicMismatch: false }
+    })
+  });
+  assert.ok(suiteOut.totalScenarios >= 6);
+  assert.equal(suiteOut.passedCount, suiteOut.totalScenarios);
+  assert.equal(suiteOut.overallStatus, 'Ready');
+
+  // 3. upsertTrainedAnchorInPrompt inserts cleanly and updates in-place on second teach without extra ## heading
+  const basePrompt = makeValidPrompt();
+  const once = upsertTrainedAnchorInPrompt(basePrompt, {
+    customerUtterance: 'Pickup charges kitne hain?',
+    idealReply: 'नज़दीकी एरिया के लिए फ्री पिकअप उपलब्ध है जी।',
+    stageHint: 'Service'
+  });
+  assert.match(once, /### Trained Golden Replies/);
+  assert.equal(checkPrompt(once, { language: 'Hindi', structure: 'new' }).ok, true);
+
+  const twice = upsertTrainedAnchorInPrompt(once, {
+    customerUtterance: 'Pickup charges kitne hain?',
+    idealReply: 'पाँच किलोमीटर तक फ्री पिकअप उपलब्ध है जी।',
+    stageHint: 'Service'
+  });
+  assert.equal((twice.match(/### Trained Golden Replies/g) || []).length, 1);
+  assert.match(twice, /पाँच किलोमीटर/);
+  assert.doesNotMatch(twice, /नज़दीकी एरिया/);
+
+  // 4. trainTurnFromFeedback syncs KB + prompt + version audit + optional replay check
+  const recordedVersions = [];
+  let persistedPrompt = basePrompt;
+  const trained = await trainTurnFromFeedback({
+    agent: {
+      id: 'agent-train-1',
+      agent_name: 'Sahil Honda Agent',
+      language: 'Hindi',
+      system_instruction: basePrompt,
+      first_message: 'नमस्ते जी!'
+    },
+    user: { id: 'admin-1' },
+    customerUtterance: 'Pickup charges kitne hain?',
+    badReply: 'Mujhe iski jaankari nahi hai.',
+    idealReply: 'पाँच किलोमीटर तक फ्री पिकअप उपलब्ध है जी, रिक्वेस्ट नोट कर लूँ?',
+    stageHint: 'Objection',
+    saveAs: 'both',
+    verifyReplay: true,
+    quickFaqFn: async ({ question, answer }) => ({
+      mode: 'updated',
+      knowledgeBase: { id: 'kb-learned-1', name: 'Learned FAQs', faqCount: 1 },
+      addedFaq: { question, answer },
+      agent: null
+    }),
+    applyUpdateFn: async (ag, _u, fields) => {
+      persistedPrompt = fields.system_instruction;
+      return { ...ag, system_instruction: fields.system_instruction };
+    },
+    createVersionFn: async (row) => {
+      recordedVersions.push(row);
+      return row;
+    },
+    simulateTurnFn: async () => ({
+      spokenReply: 'पाँच किलोमीटर तक फ्री पिकअप उपलब्ध है जी, रिक्वेस्ट नोट कर लूँ?',
+      action: 'speak',
+      ragUsed: true
+    })
+  });
+
+  assert.equal(trained.trained, true);
+  assert.equal(trained.kbUpdated, true);
+  assert.equal(trained.promptUpdated, true);
+  assert.equal(recordedVersions.length, 1);
+  assert.equal(recordedVersions[0].source, 'chat_train');
+  assert.match(persistedPrompt, /पाँच किलोमीटर/);
+  assert.match(trained.replay.spokenReply, /फ्री पिकअप/);
 });

@@ -29,8 +29,17 @@ const { classifyAndBuildKnowledgePayload, searchPreviewKnowledge } = require('..
 const {
   simulateAgentTurn,
   runAutoScenarios,
-  quickAddSimulatorFaq
+  quickAddSimulatorFaq,
+  simulateCompiledTurn,
+  runCompiledStressSuite,
+  trainTurnFromFeedback
 } = require('../services/ai-agent/simulator.service');
+const {
+  compileScriptToBlueprint,
+  refineScriptWithChat,
+  applyGapChipPatch,
+  buildAnswersAndMetaFromCompiled
+} = require('../services/ai-agent/script-compiler.service');
 
 const prisma = require('../config/prisma');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -187,16 +196,36 @@ const postBuild = async (req, res) => {
     const rawAnswers = req.body?.answers && typeof req.body.answers === 'object' ? req.body.answers : {};
     const step2Data = req.body?.step2Data && typeof req.body.step2Data === 'object' ? req.body.step2Data : null;
     const step3Overrides = req.body?.step3Overrides && typeof req.body.step3Overrides === 'object' ? req.body.step3Overrides : null;
-    const parsed = parseAlpflowMeta(req.body?.alpflowMeta, { requireDealerName: !rawAnswers.business_name });
-    if (parsed.error) return res.status(400).json({ error: parsed.error });
-    const alpflowMeta = parsed.meta;
+    const compiledBlueprint = req.body?.compiledBlueprint && typeof req.body.compiledBlueprint === 'object'
+      ? req.body.compiledBlueprint
+      : null;
+    const rawScript = typeof req.body?.rawScript === 'string' ? req.body.rawScript.slice(0, 40000) : '';
 
-    const voiceOverrides = step2Data?.voice && typeof step2Data.voice === 'object' ? step2Data.voice : {};
-    const mergedRaw = { ...rawAnswers, ...voiceOverrides };
-    const answers = inferSetupDefaults(alpflowMeta, mergedRaw);
-    const problems = answerProblems(UNIVERSAL_QUESTIONS, answers);
-    if (Object.keys(problems).length) {
-      return res.status(400).json({ error: 'Please complete the highlighted questions first.', missing: Object.keys(problems), problems });
+    let alpflowMeta;
+    let answers;
+    if (compiledBlueprint) {
+      const synthesized = buildAnswersAndMetaFromCompiled({
+        compiledBlueprint,
+        rawScript,
+        extraMeta: req.body?.alpflowMeta && typeof req.body.alpflowMeta === 'object' ? req.body.alpflowMeta : {},
+        extraAnswers: rawAnswers
+      });
+      const parsed = parseAlpflowMeta(synthesized.alpflowMeta, { requireDealerName: true });
+      if (parsed.error) return res.status(400).json({ error: parsed.error });
+      alpflowMeta = parsed.meta;
+      answers = synthesized.answers;
+    } else {
+      const parsed = parseAlpflowMeta(req.body?.alpflowMeta, { requireDealerName: !rawAnswers.business_name });
+      if (parsed.error) return res.status(400).json({ error: parsed.error });
+      alpflowMeta = parsed.meta;
+
+      const voiceOverrides = step2Data?.voice && typeof step2Data.voice === 'object' ? step2Data.voice : {};
+      const mergedRaw = { ...rawAnswers, ...voiceOverrides };
+      answers = inferSetupDefaults(alpflowMeta, mergedRaw);
+      const problems = answerProblems(UNIVERSAL_QUESTIONS, answers);
+      if (Object.keys(problems).length) {
+        return res.status(400).json({ error: 'Please complete the highlighted questions first.', missing: Object.keys(problems), problems });
+      }
     }
 
     const followUps = (Array.isArray(req.body?.followUps) ? req.body.followUps : []).slice(0, 12).map(f => ({
@@ -224,7 +253,17 @@ const postBuild = async (req, res) => {
       agentId: requestedAgentId,
       kind: 'build',
       sessionId: session.id,
-      input: { answers: cleanAnswers, followUps, knowledgeBases, alpflowMeta, step2Data, step3Overrides, targetAgentId: requestedAgentId },
+      input: {
+        answers: cleanAnswers,
+        followUps,
+        knowledgeBases,
+        alpflowMeta,
+        step2Data,
+        step3Overrides,
+        compiledBlueprint,
+        rawScript,
+        targetAgentId: requestedAgentId
+      },
       clientRequestId: clientRequestIdOf(req)
     });
     if (!reused) runJob(job, runBuild);
@@ -466,6 +505,74 @@ const postSimulateFaq = async (req, res) => {
   }
 };
 
+const normalizeSimHistory = (raw) => (Array.isArray(raw) ? raw : []).slice(-14).map(h => ({
+  role: h?.role === 'customer' || h?.role === 'user' ? 'customer' : 'agent',
+  text: String(h?.text || '').slice(0, 1500)
+}));
+
+const postSimulateCompiledTurn = async (req, res) => {
+  try {
+    const compiledBlueprint = req.body?.compiledBlueprint && typeof req.body.compiledBlueprint === 'object'
+      ? req.body.compiledBlueprint
+      : null;
+    const customerMessage = String(req.body?.customerMessage || '').trim().slice(0, 1000);
+    const sampleContext = req.body?.sampleContext && typeof req.body.sampleContext === 'object' ? req.body.sampleContext : {};
+    const out = await simulateCompiledTurn({
+      compiledBlueprint,
+      history: normalizeSimHistory(req.body?.history),
+      customerMessage,
+      sampleContext
+    });
+    return res.json(out);
+  } catch (err) {
+    return sendError(res, err, 'Failed to simulate compiled script turn');
+  }
+};
+
+const postSimulateCompiledSuite = async (req, res) => {
+  try {
+    const compiledBlueprint = req.body?.compiledBlueprint && typeof req.body.compiledBlueprint === 'object'
+      ? req.body.compiledBlueprint
+      : null;
+    const sampleContext = req.body?.sampleContext && typeof req.body.sampleContext === 'object' ? req.body.sampleContext : {};
+    const out = await runCompiledStressSuite({
+      compiledBlueprint,
+      sampleContext
+    });
+    return res.json(out);
+  } catch (err) {
+    return sendError(res, err, 'Failed to run compiled script stress suite');
+  }
+};
+
+const postTrainTurn = async (req, res) => {
+  try {
+    const agent = await loadAgentForUser(req.params.id, req.user);
+    const customerUtterance = String(req.body?.customerUtterance || '').trim().slice(0, 500);
+    const badReply = String(req.body?.badReply || '').trim().slice(0, 500);
+    const idealReply = String(req.body?.idealReply || '').trim().slice(0, 500);
+    const stageHint = String(req.body?.stageHint || '').trim().slice(0, 60);
+    const saveAs = req.body?.saveAs === 'kb' || req.body?.saveAs === 'few_shot' ? req.body.saveAs : 'both';
+    const verifyReplay = Boolean(req.body?.verifyReplay);
+    const sampleContext = req.body?.sampleContext && typeof req.body.sampleContext === 'object' ? req.body.sampleContext : {};
+
+    const out = await trainTurnFromFeedback({
+      agent,
+      user: req.user,
+      customerUtterance,
+      badReply,
+      idealReply,
+      stageHint,
+      saveAs,
+      verifyReplay,
+      sampleContext
+    });
+    return res.json(out);
+  } catch (err) {
+    return sendError(res, err, 'Failed to train agent reply');
+  }
+};
+
 const getBuilderDraft = async (req, res) => {
   try {
     const agentId = req.params?.agentId;
@@ -574,12 +681,80 @@ const getAdminSessions = async (req, res) => {
   }
 };
 
+const postCompileScript = async (req, res) => {
+  try {
+    if (!(await ensureEnabled(res))) return;
+    const rawScript = String(req.body?.rawScript || '');
+    const essentials = req.body?.essentials && typeof req.body.essentials === 'object' ? req.body.essentials : {};
+    const rawKb = req.body?.knowledge_bases ?? req.body?.knowledgeBases;
+    const kbLinks = await resolveOwnedKnowledgeBases(rawKb, req.user);
+    const kbSummaries = kbLinks.length ? await getKnowledgeBaseSummariesForPrompt(kbLinks).catch(() => []) : [];
+    const { session } = await getOrStartSession(req.user, 'build');
+    const usage = createUsageTracker();
+    const compiled = await compileScriptToBlueprint({
+      rawScript,
+      essentials,
+      attachedKnowledgeBases: kbSummaries,
+      usage
+    });
+    await addSessionUsage(session.id, usage.toJSON());
+    return res.json({ compiled, session: publicSession(session) });
+  } catch (err) {
+    return sendError(res, err, 'Failed to compile script');
+  }
+};
+
+const postChatRefineScript = async (req, res) => {
+  try {
+    if (!(await ensureEnabled(res))) return;
+    const currentScript = String(req.body?.currentScript || '');
+    const instruction = String(req.body?.instruction || '');
+    const essentials = req.body?.essentials && typeof req.body.essentials === 'object' ? req.body.essentials : {};
+    const history = Array.isArray(req.body?.history) ? req.body.history : [];
+    const rawKb = req.body?.knowledge_bases ?? req.body?.knowledgeBases;
+    const kbLinks = await resolveOwnedKnowledgeBases(rawKb, req.user);
+    const kbSummaries = kbLinks.length ? await getKnowledgeBaseSummariesForPrompt(kbLinks).catch(() => []) : [];
+    const { session } = await getOrStartSession(req.user, 'build');
+    const usage = createUsageTracker();
+    const result = await refineScriptWithChat({
+      currentScript,
+      instruction,
+      essentials,
+      history,
+      attachedKnowledgeBases: kbSummaries,
+      usage
+    });
+    await addSessionUsage(session.id, usage.toJSON());
+    return res.json({ ...result, session: publicSession(session) });
+  } catch (err) {
+    return sendError(res, err, 'Failed to refine script via chat');
+  }
+};
+
+const postApplyGapChip = async (req, res) => {
+  try {
+    const compiledBlueprint = req.body?.compiledBlueprint && typeof req.body.compiledBlueprint === 'object'
+      ? req.body.compiledBlueprint
+      : null;
+    const gapId = String(req.body?.gapId || '').trim();
+    const chipId = String(req.body?.chipId || '').trim();
+    const customValue = String(req.body?.customValue || '');
+    const compiled = applyGapChipPatch({ compiledBlueprint, gapId, chipId, customValue });
+    return res.json({ compiled });
+  } catch (err) {
+    return sendError(res, err, 'Failed to apply gap resolution chip');
+  }
+};
+
 module.exports = {
   getConfig,
   postFollowUps,
   postSplitPreview,
   postTestRagPreview,
   postTestRagCoverage,
+  postCompileScript,
+  postChatRefineScript,
+  postApplyGapChip,
   postBuild,
   getActiveBuildJob,
   getBuildJob,
@@ -594,6 +769,9 @@ module.exports = {
   postSimulateTurn,
   postSimulateSuite,
   postSimulateFaq,
+  postSimulateCompiledTurn,
+  postSimulateCompiledSuite,
+  postTrainTurn,
   getBuilderDraft,
   getAdminSessions
 };

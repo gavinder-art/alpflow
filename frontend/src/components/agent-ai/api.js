@@ -45,3 +45,24 @@ export const safeStorage = {
     try { (store === 'session' ? sessionStorage : localStorage).removeItem(key); } catch {}
   }
 };
+
+export const compileScriptApi = (payload) =>
+  aiRequest('/api/ai-agent/compile-script', { method: 'POST', body: payload });
+
+export const chatRefineScriptApi = (payload) =>
+  aiRequest('/api/ai-agent/chat-refine-script', { method: 'POST', body: payload });
+
+export const applyGapChipApi = (payload) =>
+  aiRequest('/api/ai-agent/apply-gap-chip', { method: 'POST', body: payload });
+
+export const startCompiledBuildApi = (payload) =>
+  aiRequest('/api/ai-agent/builds', { method: 'POST', body: payload });
+
+export const simulateCompiledTurnApi = (payload) =>
+  aiRequest('/api/ai-agent/simulate-compiled-turn', { method: 'POST', body: payload });
+
+export const simulateCompiledSuiteApi = (payload) =>
+  aiRequest('/api/ai-agent/simulate-compiled-suite', { method: 'POST', body: payload });
+
+export const trainAgentTurnApi = (agentId, payload) =>
+  aiRequest(`/api/agent/${encodeURIComponent(agentId)}/train-turn`, { method: 'POST', body: payload });

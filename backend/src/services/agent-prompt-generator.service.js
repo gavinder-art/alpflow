@@ -129,9 +129,11 @@ function normalizeBrief(brief = {}) {
     dataColumns: list(brief.dataColumns),
     dataNotes: brief.dataNotes || '',
     greetingVariables: list(brief.greetingVariables),
-    flowMode: brief.flowMode === 'pasted' ? 'pasted' : 'guided',
+    flowMode: brief.flowMode === 'script_studio' ? 'script_studio' : (brief.flowMode === 'pasted' ? 'pasted' : 'guided'),
     pastedFlowText: typeof brief.pastedFlowText === 'string' ? brief.pastedFlowText : '',
     pastedFlowGoals: list(brief.pastedFlowGoals),
+    flowStages: Array.isArray(brief.flowStages) ? brief.flowStages : [],
+    fewShotTurns: Array.isArray(brief.fewShotTurns) ? brief.fewShotTurns : [],
     tailoredObjectionsCount: Number(brief.tailoredObjectionsCount || 0),
     customFlowSteps: Array.isArray(brief.customFlowSteps) ? brief.customFlowSteps : [],
     customBranchRules: Array.isArray(brief.customBranchRules) ? brief.customBranchRules : [],
@@ -297,7 +299,28 @@ function formatBrief(rawBrief, { feedback = '' } = {}) {
     b.followUps.forEach(f => lines.push(`- ${f.label || f.question || f.id}: ${Array.isArray(f.answer) ? f.answer.join(', ') : field(String(f.answer ?? ''), 'not answered')}`));
   }
 
-  if (b.flowMode === 'pasted' && (b.pastedFlowGoals.length || b.pastedFlowText)) {
+  if (b.flowMode === 'script_studio' && (b.flowStages.length || b.fewShotTurns.length)) {
+    lines.push('', '## Compiled State Flow Stages (Non-Linear Telephony Transitions — Keep Natural & Interrupt-Safe)');
+    lines.push('- Follow these extracted conversation states flexibly. Answer caller interruptions or questions immediately (via search_knowledge_base if factual), never repeat answered states, and obey Hard Exits.');
+    b.flowStages.forEach((st, idx) => {
+      const parts = [
+        `Stage ${idx + 1} (${st.title})`,
+        `Goal: ${st.goal}`,
+        st.condition ? `When: ${st.condition}` : '',
+        st.onYesNext ? `If Yes -> ${st.onYesNext}` : '',
+        st.onNoNext ? `If No -> ${st.onNoNext}` : '',
+        st.spokenSample ? `Natural Cue: "${st.spokenSample}"` : ''
+      ].filter(Boolean);
+      lines.push(`- ${parts.join(' | ')}`);
+    });
+
+    if (b.fewShotTurns.length) {
+      lines.push('', '## Golden Few-Shot Dialogue Anchors (Sarvam 105B Pattern — Keep <=18 Words, Zero Digits, Native Script)');
+      b.fewShotTurns.forEach((turn, idx) => {
+        lines.push(`- Anchor ${idx + 1} [${turn.stage || 'Call'}]: Caller "${turn.customerSays}" -> Agent "${turn.idealAgentReply}"`);
+      });
+    }
+  } else if (b.flowMode === 'pasted' && (b.pastedFlowGoals.length || b.pastedFlowText)) {
     lines.push('', '## Owner Pasted Conversation Flow (Follow Sequence Naturally — Translate Spoken Lines to Compliant Native Script)');
     lines.push('- Keep the agent speaking naturally in everyday native script (never digits, no leaked phone numbers, obey honorificStyle & scheduleDepth). Skip already-answered topics and answer caller interruptions/objections immediately using search_knowledge_base.');
     if (b.pastedFlowGoals.length) {

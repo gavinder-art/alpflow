@@ -20,5 +20,6 @@ router.post('/:id/versions/:versionId/restore', superAdminMiddleware, aiAgentCon
 router.post('/:id/simulate-turn', superAdminMiddleware, aiAgentController.postSimulateTurn);
 router.post('/:id/simulate-suite', superAdminMiddleware, aiAgentController.postSimulateSuite);
 router.post('/:id/simulate-faq', superAdminMiddleware, aiAgentController.postSimulateFaq);
+router.post('/:id/train-turn', superAdminMiddleware, aiAgentController.postTrainTurn);
 
 module.exports = router;

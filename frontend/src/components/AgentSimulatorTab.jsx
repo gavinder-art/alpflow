@@ -13,7 +13,7 @@ import {
   ChevronUp,
   BookOpen
 } from 'lucide-react';
-import { aiRequest } from './agent-ai/api';
+import { aiRequest, trainAgentTurnApi } from './agent-ai/api';
 import { AUTOMOTIVE_VARIABLE_LIBRARY, normalizeVariableKey } from '../config/useCaseBlueprints';
 
 const SAMPLE_BY_KEY = new Map(AUTOMOTIVE_VARIABLE_LIBRARY.map(v => [v.key, v.sampleValue]));
@@ -217,26 +217,41 @@ export default function AgentSimulatorTab({
     });
   };
 
-  const saveMissingFaq = async (idx, msg) => {
+  const saveMissingFaq = async (idx, msg, { alsoTrainPrompt = false } = {}) => {
     if (!faqDraft.question.trim() || !faqDraft.answer.trim()) {
       showToast?.('Enter both the customer question and exact answer.', 'warning');
       return;
     }
     setSavingFaq(true);
     try {
-      const res = await aiRequest(`/api/agent/${agentId}/simulate-faq`, {
-        method: 'POST',
-        body: {
-          question: faqDraft.question.trim(),
-          answer: faqDraft.answer.trim()
-        }
-      });
-      if (res.agent) onKbUpdated?.(res.agent);
-      setMessages(prev => prev.map((m, i) => (i === idx ? { ...m, savedToKb: res.knowledgeBase?.name || 'FAQ KB' } : m)));
-      setFaqEditorIdx(null);
-      showToast?.(`Saved FAQ to "${res.knowledgeBase?.name || 'Knowledge Base'}". Re-test the question to verify!`, 'success');
+      if (alsoTrainPrompt) {
+        const res = await trainAgentTurnApi(agentId, {
+          customerUtterance: faqDraft.question.trim(),
+          badReply: msg?.text || '',
+          idealReply: faqDraft.answer.trim(),
+          saveAs: 'both'
+        });
+        if (res.agent) onKbUpdated?.(res.agent);
+        setMessages(prev => prev.map((m, i) => (
+          i === idx ? { ...m, savedToKb: `${res.kbSummary?.name || 'FAQ KB'} + Prompt` } : m
+        )));
+        setFaqEditorIdx(null);
+        showToast?.('Trained BOTH Knowledge Base & Golden Prompt Reply! Re-test to confirm.', 'success');
+      } else {
+        const res = await aiRequest(`/api/agent/${agentId}/simulate-faq`, {
+          method: 'POST',
+          body: {
+            question: faqDraft.question.trim(),
+            answer: faqDraft.answer.trim()
+          }
+        });
+        if (res.agent) onKbUpdated?.(res.agent);
+        setMessages(prev => prev.map((m, i) => (i === idx ? { ...m, savedToKb: res.knowledgeBase?.name || 'FAQ KB' } : m)));
+        setFaqEditorIdx(null);
+        showToast?.(`Saved FAQ to "${res.knowledgeBase?.name || 'Knowledge Base'}". Re-test the question to verify!`, 'success');
+      }
     } catch (err) {
-      showToast?.(err.message || 'Could not save FAQ.', 'danger');
+      showToast?.(err.message || 'Could not save training.', 'danger');
     } finally {
       setSavingFaq(false);
     }
@@ -429,16 +444,16 @@ export default function AgentSimulatorTab({
                             <span className="badge rounded-pill bg-success-subtle text-success d-inline-flex align-items-center gap-1">
                               <CheckCircle2 size={11} /> Saved to {m.savedToKb}
                             </span>
-                          ) : (canSaveFaq && (
+                          ) : (
                             <button
                               type="button"
                               onClick={() => openFaqSaver(idx, m)}
                               className="badge rounded-pill bg-light text-dark border d-inline-flex align-items-center gap-1"
                               style={{ cursor: 'pointer', fontWeight: 600 }}
                             >
-                              <PlusCircle size={11} color="#EE5C06" /> Save Answer to KB
+                              <PlusCircle size={11} color="#EE5C06" /> {canSaveFaq ? 'Save Answer to KB / Train' : 'Train / Fix Reply'}
                             </button>
-                          ))}
+                          )}
                         </div>
                       )}
 
@@ -482,14 +497,22 @@ export default function AgentSimulatorTab({
                             value={faqDraft.answer}
                             onChange={(e) => setFaqDraft(prev => ({ ...prev, answer: e.target.value }))}
                           />
-                          <div className="d-flex gap-2">
+                          <div className="d-flex flex-wrap gap-2">
                             <button
                               type="button"
                               className="btn btn-sm btn-primary"
                               disabled={savingFaq}
-                              onClick={() => saveMissingFaq(idx, m)}
+                              onClick={() => saveMissingFaq(idx, m, { alsoTrainPrompt: true })}
                             >
-                              {savingFaq ? 'Saving...' : 'Save FAQ & Sync'}
+                              {savingFaq ? 'Saving...' : 'Train KB + Prompt'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-secondary"
+                              disabled={savingFaq}
+                              onClick={() => saveMissingFaq(idx, m, { alsoTrainPrompt: false })}
+                            >
+                              FAQ KB Only
                             </button>
                             <button
                               type="button"

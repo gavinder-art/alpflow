@@ -8,6 +8,7 @@ const { generateJson, getFastModels, createUsageTracker } = require('./llm');
 const { generateAgentPrompt } = require('../agent-prompt-generator.service');
 const { getKnowledgeBaseSummariesForPrompt, createTextOrFaqKb } = require('./knowledge-helpers');
 const { classifyAndBuildKnowledgePayload, searchPreviewKnowledge } = require('./text-splitter.service');
+const { buildKnowledgeFromCompiled, mapCompiledDeliverables } = require('./script-compiler.service');
 const { endSession } = require('./sessions.service');
 const { checkAgentText, PROMPT_HARD_LIMIT } = require('./prompt-validators');
 const { confirmedAnswer, ownerFactReference } = require('./brief-facts');
@@ -954,14 +955,122 @@ async function saveBuiltAgent({
   };
 }
 
-async function prepareBuildContext({ job, answers, followUps, knowledgeBases = [], alpflowMeta = {}, step2Data = null, step3Overrides = null, extraFollowUps = [], existingAutoKbs = null }) {
+async function resolveBuildTargetOrgId({ alpflowMeta, job }) {
+  let targetOrgId = alpflowMeta?.org_id || null;
+  if (!targetOrgId && alpflowMeta?.user_id) {
+    const mapped = await prisma.user.findUnique({ where: { id: alpflowMeta.user_id }, select: { org_id: true } }).catch(() => null);
+    if (mapped?.org_id) targetOrgId = mapped.org_id;
+  }
+  if (!targetOrgId && job?.user_id) {
+    const creator = await prisma.user.findUnique({ where: { id: job.user_id }, select: { org_id: true } }).catch(() => null);
+    targetOrgId = creator?.org_id || null;
+  }
+  return targetOrgId;
+}
+
+async function syncAutoScopedKbs({
+  existingAutoKbs,
+  combinedKnowledgeBases,
+  targetOrgId,
+  userId,
+  dealerName,
+  useCase,
+  kbData,
+  createKbFn = createTextOrFaqKb
+}) {
+  const autoKbs = Array.isArray(existingAutoKbs) ? [...existingAutoKbs] : [];
+  if (existingAutoKbs || combinedKnowledgeBases.length >= 5 || !kbData) return autoKbs;
+
+  if (kbData.rawText && combinedKnowledgeBases.length + autoKbs.length < 5) {
+    try {
+      const textKb = await createKbFn({
+        orgId: targetOrgId,
+        userId,
+        name: `${dealerName} — ${useCase} Facts`,
+        sourceType: 'text',
+        text: kbData.rawText
+      });
+      if (textKb?.id) {
+        autoKbs.push({ knowledge_base_id: textKb.id, enabled: true, priority: 5, usage_hint: kbData.usageHint });
+      }
+    } catch (err) {
+      console.warn(`[AI-AGENT BUILD] Auto text KB sync skipped (fallback to inline facts): ${err.message}`);
+    }
+  }
+
+  if (kbData.faqs?.length && combinedKnowledgeBases.length + autoKbs.length < 5) {
+    try {
+      const faqKb = await createKbFn({
+        orgId: targetOrgId,
+        userId,
+        name: `${dealerName} — ${useCase} FAQs`,
+        sourceType: 'faq',
+        faqs: kbData.faqs
+      });
+      if (faqKb?.id) {
+        autoKbs.push({
+          knowledge_base_id: faqKb.id,
+          enabled: true,
+          priority: 4,
+          usage_hint: `Search exact FAQs for ${dealerName} (${useCase}): timings, locations, policies, and customer objections.`
+        });
+      }
+    } catch (err) {
+      console.warn(`[AI-AGENT BUILD] Auto FAQ KB sync skipped: ${err.message}`);
+    }
+  }
+
+  return autoKbs;
+}
+
+async function prepareBuildContext({
+  job,
+  answers,
+  followUps,
+  knowledgeBases = [],
+  alpflowMeta = {},
+  step2Data = null,
+  step3Overrides = null,
+  compiledBlueprint = null,
+  extraFollowUps = [],
+  existingAutoKbs = null,
+  createKbFn = createTextOrFaqKb,
+  getKbSummariesFn = getKnowledgeBaseSummariesForPrompt
+}) {
   let mergedAnswers = { ...answers };
   let mergedFollowUps = [...followUps, ...extraFollowUps];
   let combinedKnowledgeBases = Array.isArray(knowledgeBases) ? [...knowledgeBases] : [];
   let autoKnowledgeBases = Array.isArray(existingAutoKbs) ? [...existingAutoKbs] : [];
   let split = null;
+  let compiledKbData = null;
 
-  if (step2Data && typeof step2Data === 'object') {
+  if (compiledBlueprint && typeof compiledBlueprint === 'object') {
+    compiledKbData = buildKnowledgeFromCompiled(compiledBlueprint);
+    const ess = compiledBlueprint.essentials || {};
+    mergedAnswers = {
+      ...mergedAnswers,
+      language: ess.language || mergedAnswers.language,
+      additional_languages: Array.isArray(ess.additionalLanguages) ? ess.additionalLanguages : mergedAnswers.additional_languages,
+      voice_gender: ess.voiceGender || mergedAnswers.voice_gender,
+      handoff: ess.handoffMode === 'transfer' && ess.handoffPhone ? 'transfer' : (mergedAnswers.handoff || 'callback'),
+      ...(ess.handoffPhone ? { handoff_phone: ess.handoffPhone } : {}),
+      ...(ess.handoffDepartment ? { handoff_department: ess.handoffDepartment } : {}),
+      data_columns: (compiledBlueprint.variables || []).map(v => `${v.label}: ${v.emptyFallback}`).join('\n')
+    };
+
+    const targetOrgId = existingAutoKbs ? null : await resolveBuildTargetOrgId({ alpflowMeta, job });
+    autoKnowledgeBases = await syncAutoScopedKbs({
+      existingAutoKbs,
+      combinedKnowledgeBases,
+      targetOrgId,
+      userId: job?.user_id || null,
+      dealerName: compiledKbData.dealerName,
+      useCase: compiledKbData.useCase,
+      kbData: compiledKbData,
+      createKbFn
+    });
+    combinedKnowledgeBases = [...combinedKnowledgeBases, ...autoKnowledgeBases].slice(0, 5);
+  } else if (step2Data && typeof step2Data === 'object') {
     split = classifyAndBuildKnowledgePayload({ alpflowMeta, step2Data, step3Overrides });
     const { scriptData, kbData } = split;
 
@@ -991,73 +1100,56 @@ async function prepareBuildContext({ job, answers, followUps, knowledgeBases = [
     }));
     mergedFollowUps = [...step2ScriptFollowUps, ...feedbackFollowUps, ...mergedFollowUps];
 
-    // Auto-create up to 2 scoped Knowledge Bases (Text Facts + FAQ Pairs) if slots remain (< 5)
-    if (!existingAutoKbs && combinedKnowledgeBases.length < 5) {
-      let targetOrgId = alpflowMeta?.org_id || null;
-      if (!targetOrgId && alpflowMeta?.user_id) {
-        const mapped = await prisma.user.findUnique({ where: { id: alpflowMeta.user_id }, select: { org_id: true } }).catch(() => null);
-        if (mapped?.org_id) targetOrgId = mapped.org_id;
-      }
-      if (!targetOrgId && job?.user_id) {
-        const creator = await prisma.user.findUnique({ where: { id: job.user_id }, select: { org_id: true } }).catch(() => null);
-        targetOrgId = creator?.org_id || null;
-      }
-
-      if (kbData.rawText && combinedKnowledgeBases.length + autoKnowledgeBases.length < 5) {
-        try {
-          const textKb = await createTextOrFaqKb({
-            orgId: targetOrgId,
-            userId: job?.user_id || null,
-            name: `${scriptData.dealerName} — ${scriptData.useCase} Facts`,
-            sourceType: 'text',
-            text: kbData.rawText
-          });
-          if (textKb?.id) {
-            autoKnowledgeBases.push({
-              knowledge_base_id: textKb.id,
-              enabled: true,
-              priority: 5,
-              usage_hint: kbData.usageHint
-            });
-          }
-        } catch (err) {
-          console.warn(`[AI-AGENT BUILD] Auto text KB sync skipped (fallback to inline facts): ${err.message}`);
-        }
-      }
-
-      if (kbData.faqs.length && combinedKnowledgeBases.length + autoKnowledgeBases.length < 5) {
-        try {
-          const faqKb = await createTextOrFaqKb({
-            orgId: targetOrgId,
-            userId: job?.user_id || null,
-            name: `${scriptData.dealerName} — ${scriptData.useCase} FAQs`,
-            sourceType: 'faq',
-            faqs: kbData.faqs
-          });
-          if (faqKb?.id) {
-            autoKnowledgeBases.push({
-              knowledge_base_id: faqKb.id,
-              enabled: true,
-              priority: 4,
-              usage_hint: `Search exact FAQs for ${scriptData.dealerName} (${scriptData.useCase}): branch locations, timings, prices, offers, and customer answers.`
-            });
-          }
-        } catch (err) {
-          console.warn(`[AI-AGENT BUILD] Auto FAQ KB sync skipped: ${err.message}`);
-        }
-      }
-    }
+    const targetOrgId = existingAutoKbs ? null : await resolveBuildTargetOrgId({ alpflowMeta, job });
+    autoKnowledgeBases = await syncAutoScopedKbs({
+      existingAutoKbs,
+      combinedKnowledgeBases,
+      targetOrgId,
+      userId: job?.user_id || null,
+      dealerName: scriptData.dealerName,
+      useCase: scriptData.useCase,
+      kbData,
+      createKbFn
+    });
 
     combinedKnowledgeBases = [...combinedKnowledgeBases, ...autoKnowledgeBases].slice(0, 5);
   }
 
   const kbSummaries = combinedKnowledgeBases.length
-    ? await getKnowledgeBaseSummariesForPrompt(combinedKnowledgeBases).catch(() => [])
+    ? await getKbSummariesFn(combinedKnowledgeBases).catch(() => [])
     : [];
 
   const brief = buildBriefFromAnswers(mergedAnswers, mergedFollowUps, kbSummaries, alpflowMeta);
 
-  if (split) {
+  if (compiledBlueprint && typeof compiledBlueprint === 'object') {
+    const ess = compiledBlueprint.essentials || {};
+    const hasAttachedKb = kbSummaries.length > 0 || autoKnowledgeBases.length > 0;
+    brief.flowMode = 'script_studio';
+    brief.flowStages = Array.isArray(compiledBlueprint.flowStages) ? compiledBlueprint.flowStages : [];
+    brief.fewShotTurns = Array.isArray(compiledBlueprint.fewShotTurns) ? compiledBlueprint.fewShotTurns : [];
+    brief.openingConfig = {
+      mode: 'custom_opener',
+      customLine: compiledBlueprint.openingLine || ''
+    };
+    brief.variables = Array.isArray(compiledBlueprint.variables) ? compiledBlueprint.variables : [];
+    brief.dataColumns = brief.variables.map(v => v.label).filter(Boolean);
+    brief.greetingVariables = brief.variables.map(v => v.key).filter(Boolean);
+    brief.tailoredObjectionsCount = Number(compiledBlueprint?.objectionPlaybook?.allEntries?.length || 0);
+    brief.sttAliases = Array.isArray(compiledBlueprint.sttAliases) ? compiledBlueprint.sttAliases : [];
+    brief.unknownTopics = Array.isArray(compiledBlueprint.unknownTopics) ? compiledBlueprint.unknownTopics : [];
+    brief.noBranchPhones = ess.noBranchPhones !== false;
+    brief.honorificStyle = ess.honorificStyle === 'respectful_titles' ? 'respectful_titles' : 'ji_only';
+    brief.languageSwitchPolicy = ess.languageSwitchPolicy === 'auto_mirror' ? 'auto_mirror' : 'confirm_first';
+    brief.noPriceQuote = Boolean(ess.noPriceQuote);
+    brief.hasBookingTool = false;
+    brief.facts = hasAttachedKb
+      ? (compiledKbData?.promptAnchorFacts || []).join('\n')
+      : [compiledKbData?.rawText].filter(Boolean).join('\n\n');
+    brief.scriptStudioDeliverables = mapCompiledDeliverables(compiledBlueprint, {
+      cleanDeliverablesFn: cleanDeliverables,
+      ensureOutcomeOptionsFn: ensureOutcomeOptions
+    });
+  } else if (split) {
     // Keep prompt lean when RAG KBs are attached; fall back to full kbText if Vistara KB creation failed
     const hasAttachedKb = kbSummaries.length > 0 || autoKnowledgeBases.length > 0;
     brief.facts = hasAttachedKb
@@ -1113,12 +1205,18 @@ async function prepareBuildContext({ job, answers, followUps, knowledgeBases = [
   }
 
   const factReference = ownerFactReference(brief, extraFollowUps);
-  return { brief, factReference, combinedKnowledgeBases, autoKnowledgeBases, kbData: split?.kbData || null };
+  return {
+    brief,
+    factReference,
+    combinedKnowledgeBases,
+    autoKnowledgeBases,
+    kbData: compiledKbData || split?.kbData || null
+  };
 }
 
 async function runBuild(job, { signal, setStage }) {
   const usage = createUsageTracker();
-  const { answers = {}, followUps = [], knowledgeBases = [], alpflowMeta = {}, step2Data = null, step3Overrides = null } = job.input || {};
+  const { answers = {}, followUps = [], knowledgeBases = [], alpflowMeta = {}, step2Data = null, step3Overrides = null, compiledBlueprint = null } = job.input || {};
 
   try {
     await setStage('planning');
@@ -1128,9 +1226,11 @@ async function runBuild(job, { signal, setStage }) {
       combinedKnowledgeBases,
       autoKnowledgeBases,
       kbData
-    } = await prepareBuildContext({ job, answers, followUps, knowledgeBases, alpflowMeta, step2Data, step3Overrides });
+    } = await prepareBuildContext({ job, answers, followUps, knowledgeBases, alpflowMeta, step2Data, step3Overrides, compiledBlueprint });
 
-    const plan = await planAgent(brief, { signal, usage });
+    const plan = Array.isArray(brief.scriptStudioDeliverables) && brief.scriptStudioDeliverables.length
+      ? { recordName: alpflowMeta?.agent_name || brief.company || '', deliverables: brief.scriptStudioDeliverables }
+      : await planAgent(brief, { signal, usage });
     brief.deliverables = plan.deliverables;
 
     const generated = await generateAgentPrompt(brief, {
@@ -1141,7 +1241,7 @@ async function runBuild(job, { signal, setStage }) {
     });
 
     const draft = factReference ? generated.systemInstruction.slice(0, -factReference.length) : generated.systemInstruction;
-    const fillQuestions = toFillQuestions(draft);
+    const fillQuestions = brief.flowMode === 'script_studio' ? [] : toFillQuestions(draft);
     const questions = unansweredBuildQuestions(mergeQuestions([], fillQuestions, Infinity), brief).slice(0, 3);
     if (questions.length) {
       return {
@@ -1194,7 +1294,7 @@ async function runBuildResume(job, { signal, setStage }) {
   const usage = createUsageTracker();
   const partial = job.result?.partial;
   if (!partial) return runBuild(job, { signal, setStage });
-  const { answers = {}, followUps = [], knowledgeBases = [], alpflowMeta = {}, step2Data = null, step3Overrides = null } = job.input || {};
+  const { answers = {}, followUps = [], knowledgeBases = [], alpflowMeta = {}, step2Data = null, step3Overrides = null, compiledBlueprint = null } = job.input || {};
   const simAnswers = job.input?.simulationAnswers || {};
   const questions = Array.isArray(partial.questions) ? partial.questions : [];
   const answered = questions.filter(q => String(simAnswers[q.id] || '').trim());
@@ -1214,6 +1314,7 @@ async function runBuildResume(job, { signal, setStage }) {
       alpflowMeta,
       step2Data,
       step3Overrides,
+      compiledBlueprint,
       extraFollowUps: answerFollowUps,
       existingAutoKbs: partial.autoKnowledgeBases || null
     });
@@ -1272,6 +1373,7 @@ module.exports = {
   buildVerificationQueries,
   evaluatePreviewRagCoverage,
   verifyLiveKnowledgeRetrieval,
+  prepareBuildContext,
   runBuild,
   runBuildResume
 };

@@ -9,12 +9,14 @@ const {
   isIndicLanguage,
   PHONE_LEAK_RE,
   PHANTOM_BOOKING_RE,
-  HONORIFIC_TITLE_RE
+  HONORIFIC_TITLE_RE,
+  PROMPT_HARD_LIMIT
 } = require('./prompt-validators');
 const {
   splitTextIntoChunks,
   searchPreviewKnowledge
 } = require('./text-splitter.service');
+const { buildKnowledgeFromCompiled } = require('./script-compiler.service');
 const {
   getKnowledgeBaseSummariesForPrompt,
   getKnowledgeBaseContent,
@@ -521,13 +523,17 @@ async function runAutoScenarios({
   user = null,
   sampleContext: rawSampleCtx = {},
   signal = null,
-  simulateTurnFn = null
+  simulateTurnFn = null,
+  ragSearchFn = null,
+  kbRecordsOverride = null
 }) {
   const sampleContext = extractSampleContext(agent, rawSampleCtx);
-  const kbRecords = agent?.id ? await loadAgentKbRecords(agent).catch(() => []) : [];
+  const kbRecords = Array.isArray(kbRecordsOverride)
+    ? kbRecordsOverride
+    : (agent?.id ? await loadAgentKbRecords(agent).catch(() => []) : []);
   const scenarios = buildScenarioDefinitions(agent, kbRecords);
   const greeting = renderGreetingForContext(agent?.first_message || '', sampleContext);
-  const runTurn = simulateTurnFn || ((args) => simulateAgentTurn(args));
+  const runTurn = simulateTurnFn || ((args) => simulateAgentTurn({ ...args, ...(ragSearchFn ? { ragSearchFn } : {}) }));
   const agentLang = agent?.language || 'Hindi';
 
   const results = await Promise.all(scenarios.map(async (sc) => {
@@ -776,6 +782,290 @@ async function quickAddSimulatorFaq({ agent, user, question, answer, knowledgeBa
   };
 }
 
+/**
+ * Converts an unsaved compiled blueprint into a virtual simulation agent + in-memory RAG search.
+ */
+function compiledBlueprintToSimAgent(compiledBlueprint = {}) {
+  const ess = compiledBlueprint.essentials || {};
+  const meta = compiledBlueprint.inferredMeta || {};
+  const kbData = buildKnowledgeFromCompiled(compiledBlueprint);
+
+  const stageLines = (compiledBlueprint.flowStages || []).map((st, idx) =>
+    `${idx + 1}. ${st.title}: ${st.goal} (If yes -> ${st.onYesNext || 'next'}; If no -> ${st.onNoNext || 'handle calmly'})`
+  );
+  const fewShotLines = (compiledBlueprint.fewShotTurns || []).map(t =>
+    `- Caller: "${t.customerSays}" -> Agent: "${t.idealAgentReply}"`
+  );
+
+  const jiRule = ess.honorificStyle === 'ji_only'
+    ? '- Customer addressing: use polite "जी" ONLY in Hindi/Indic calls (never say सर, मैम, sir, ma\'am).'
+    : '- Customer addressing: use respectful titles naturally.';
+
+  const virtualPrompt = [
+    `# ${meta.agentName || ess.agentName || 'Voice Agent'} — ${meta.useCase || ess.useCase || 'Calling'} (${ess.dealerName || meta.dealerName || 'Dealership'})`,
+    '',
+    '## Core Rules',
+    `- Primary language: ${ess.language || 'Hindi'}. Keep turns concise (<= 20 words, max 1 question, numbers in words).`,
+    jiRule,
+    '- Never say booking is confirmed unless a booking tool exists; say request is noted and team will confirm.',
+    '- Use `search_kb` for timings, offers, addresses, pickup/drop, prices, and customer objections before replying.',
+    '',
+    '## Call Flow',
+    ...(stageLines.length ? stageLines : ['1. Confirm purpose politely and capture preferred next step.']),
+    '',
+    '## When Things Go Off Script',
+    ...(fewShotLines.length ? ['### Golden Few-Shot Anchors', ...fewShotLines] : []),
+    '',
+    '## Facts You Can Use',
+    ...(kbData.promptAnchorFacts.length ? kbData.promptAnchorFacts : ['- Call search_kb for detailed facts and objections.']),
+    `- Not known — defer cleanly to team callback: ${(compiledBlueprint.unknownTopics || []).join(', ') || 'exact unquoted prices or staff phone numbers'}.`
+  ].join('\n');
+
+  const agent = {
+    id: null,
+    agent_name: meta.agentName || ess.agentName || 'Preview Voice Agent',
+    dealer_name: ess.dealerName || meta.dealerName || 'Our Dealership',
+    oem: ess.oem || meta.oem || 'Other',
+    use_case: ess.useCase || meta.useCase || 'Other',
+    language: ess.language || 'Hindi',
+    additional_languages: Array.isArray(ess.additionalLanguages) ? ess.additionalLanguages : [],
+    first_message: compiledBlueprint.openingLine || '',
+    system_instruction: virtualPrompt,
+    parameters: (compiledBlueprint.variables || []).map(v => ({
+      key: v.key,
+      label: v.label,
+      db_field: v.key === 'customer_name' ? 'name' : (v.key === 'mobile_number' ? 'number' : '')
+    }))
+  };
+
+  const virtualKbRecords = [{
+    id: 'compiled-preview-kb',
+    name: `${agent.dealer_name} Compiled Knowledge Base`,
+    source_type: 'faq',
+    faqs: kbData.faqs,
+    chunks: kbData.chunks
+  }];
+
+  const ragSearchFn = async (_simAgent, query) => {
+    const matches = searchPreviewKnowledge({ query, chunks: kbData.chunks, faqs: kbData.faqs });
+    return {
+      source: 'compiled_preview',
+      hits: matches.map(m => ({
+        kbName: m.sourceType === 'FAQ' ? `${agent.dealer_name} Objections & FAQs` : `${agent.dealer_name} Facts`,
+        title: m.title || '',
+        text: m.snippet || m.answer || '',
+        score: m.score || 70
+      }))
+    };
+  };
+
+  return { agent, kbData, virtualKbRecords, ragSearchFn };
+}
+
+/**
+ * Simulates one turn directly on an unsaved compiled blueprint from the Chat Studio.
+ */
+async function simulateCompiledTurn({
+  compiledBlueprint,
+  history = [],
+  customerMessage,
+  sampleContext = {},
+  signal = null,
+  llmJsonFn = null
+}) {
+  if (!compiledBlueprint || typeof compiledBlueprint !== 'object') {
+    throw Object.assign(new Error('Compiled blueprint is required for preview simulation.'), { status: 400 });
+  }
+  const { agent, ragSearchFn } = compiledBlueprintToSimAgent(compiledBlueprint);
+  return simulateAgentTurn({
+    agent,
+    history,
+    customerMessage,
+    sampleContext,
+    signal,
+    llmJsonFn,
+    ragSearchFn
+  });
+}
+
+/**
+ * Runs adversarial scenario stress suite directly on an unsaved compiled blueprint.
+ */
+async function runCompiledStressSuite({
+  compiledBlueprint,
+  sampleContext = {},
+  signal = null,
+  simulateTurnFn = null,
+  llmJsonFn = null
+}) {
+  if (!compiledBlueprint || typeof compiledBlueprint !== 'object') {
+    throw Object.assign(new Error('Compiled blueprint is required for stress suite.'), { status: 400 });
+  }
+  const { agent, virtualKbRecords, ragSearchFn } = compiledBlueprintToSimAgent(compiledBlueprint);
+  const turnRunner = simulateTurnFn || ((args) => simulateAgentTurn({ ...args, ragSearchFn, llmJsonFn }));
+  return runAutoScenarios({
+    agent,
+    sampleContext,
+    signal,
+    simulateTurnFn: turnRunner,
+    ragSearchFn,
+    kbRecordsOverride: virtualKbRecords
+  });
+}
+
+/**
+ * Safely inserts or updates a trained golden dialogue anchor inside system_instruction
+ * without violating the 11-section heading invariant or prompt hard limit.
+ */
+function upsertTrainedAnchorInPrompt(systemInstruction = '', { customerUtterance, idealReply, stageHint = '' } = {}) {
+  const trigger = String(customerUtterance || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+  const reply = String(idealReply || '').replace(/\s+/g, ' ').trim().slice(0, 320);
+  if (!trigger || !reply) return String(systemInstruction || '');
+
+  const stageLabel = stageHint ? ` [${String(stageHint).trim().slice(0, 40)}]` : '';
+  const anchorLine = `- Trained Reply${stageLabel}: When customer says "${trigger}", reply naturally like "${reply}".`;
+  const triggerKey = normalizeQuestionKey(trigger);
+
+  const src = String(systemInstruction || '').trim();
+  if (!src) {
+    return `## When Things Go Off Script\n### Trained Golden Replies\n${anchorLine}`;
+  }
+
+  const lines = src.split('\n');
+  // Replace matching trained line in-place if trigger already taught earlier
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^\s*-\s*Trained Reply(?:\s*\[[^\]]*\])?:\s*When customer says "([^"]+)"/i);
+    if (m && normalizeQuestionKey(m[1]) === triggerKey) {
+      lines[i] = anchorLine;
+      const candidate = lines.join('\n');
+      return candidate.length <= PROMPT_HARD_LIMIT ? candidate : src;
+    }
+  }
+
+  const subheadingIdx = lines.findIndex(l => /^###\s+Trained Golden Replies/i.test(l.trim()));
+  if (subheadingIdx >= 0) {
+    lines.splice(subheadingIdx + 1, 0, anchorLine);
+  } else {
+    const offScriptIdx = lines.findIndex(l => /^##\s+When Things Go Off Script/i.test(l.trim()));
+    if (offScriptIdx >= 0) {
+      let insertAt = lines.length;
+      for (let i = offScriptIdx + 1; i < lines.length; i++) {
+        if (/^##\s+/.test(lines[i])) {
+          insertAt = i;
+          break;
+        }
+      }
+      lines.splice(insertAt, 0, '### Trained Golden Replies', anchorLine);
+    } else {
+      lines.push('', '## When Things Go Off Script', '### Trained Golden Replies', anchorLine);
+    }
+  }
+
+  const updated = lines.join('\n').replace(/\n{3,}/g, '\n\n');
+  return updated.length <= PROMPT_HARD_LIMIT ? updated : src;
+}
+
+/**
+ * Train-by-Chat: saves owner's taught ideal reply into Learned FAQ KB and/or Few-Shot Prompt Anchor,
+ * syncs to Vistara + Prisma, records an AgentPromptVersion audit row, and optionally replays the turn.
+ */
+async function trainTurnFromFeedback({
+  agent,
+  user = null,
+  customerUtterance,
+  badReply = '',
+  idealReply,
+  stageHint = '',
+  saveAs = 'both',
+  verifyReplay = false,
+  sampleContext = {},
+  quickFaqFn = quickAddSimulatorFaq,
+  applyUpdateFn = applyAgentUpdateAndSync,
+  createVersionFn = null,
+  simulateTurnFn = null
+}) {
+  const cleanUtterance = String(customerUtterance || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+  const cleanIdealRaw = String(idealReply || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+  const cleanIdeal = cleanIdealRaw.replace(PHONE_LEAK_RE, '[team callback]');
+  if (!cleanUtterance || !cleanIdeal) {
+    throw Object.assign(new Error('Both customer utterance and ideal reply are required to train the agent.'), { status: 400 });
+  }
+
+  const checks = inspectSpokenTurn(cleanIdeal, {
+    language: agent?.language || 'Hindi',
+    checkNoPhones: true
+  });
+
+  const mode = saveAs === 'kb' || saveAs === 'few_shot' ? saveAs : 'both';
+  let kbResult = null;
+  if (mode === 'kb' || mode === 'both') {
+    kbResult = await quickFaqFn({
+      agent,
+      user,
+      question: cleanUtterance,
+      answer: cleanIdeal
+    });
+  }
+
+  let updatedAgent = kbResult?.agent || agent;
+  let promptUpdated = false;
+  if ((mode === 'few_shot' || mode === 'both') && agent?.id) {
+    const basePrompt = updatedAgent?.system_instruction || agent?.system_instruction || '';
+    const nextPrompt = upsertTrainedAnchorInPrompt(basePrompt, {
+      customerUtterance: cleanUtterance,
+      idealReply: cleanIdeal,
+      stageHint
+    });
+
+    if (nextPrompt !== basePrompt) {
+      const targetForUpdate = kbResult?.agent
+        ? { ...agent, ...kbResult.agent, system_instruction: basePrompt }
+        : agent;
+      const synced = await applyUpdateFn(targetForUpdate, user, { system_instruction: nextPrompt });
+      updatedAgent = sanitizeAgentForClient(synced);
+      promptUpdated = true;
+
+      const writeVersion = createVersionFn || (async (data) => prisma.agentPromptVersion.create({ data }));
+      await writeVersion({
+        agent_id: agent.id,
+        user_id: user?.id || null,
+        source: 'chat_train',
+        summary: `Chat-trained reply for "${cleanUtterance.slice(0, 60)}"`,
+        snapshot: {
+          before_bad_reply: String(badReply || '').slice(0, 300),
+          system_instruction: basePrompt,
+          first_message: agent.first_message || null
+        }
+      }).catch(err => console.warn(`[AI-AGENT TRAIN] version row failed: ${err.message}`));
+    }
+  }
+
+  let replay = null;
+  if (verifyReplay) {
+    const runner = simulateTurnFn || ((args) => simulateAgentTurn(args));
+    replay = await runner({
+      agent: updatedAgent?.system_instruction ? updatedAgent : { ...agent, system_instruction: updatedAgent?.system_instruction || agent.system_instruction },
+      user,
+      history: [],
+      customerMessage: cleanUtterance,
+      sampleContext
+    }).catch(() => null);
+  }
+
+  return {
+    trained: true,
+    mode,
+    customerUtterance: cleanUtterance,
+    idealReply: cleanIdeal,
+    checks,
+    kbUpdated: Boolean(kbResult),
+    kbSummary: kbResult?.knowledgeBase || null,
+    promptUpdated,
+    agent: updatedAgent,
+    replay
+  };
+}
+
 module.exports = {
   MAX_WORDS_PER_TURN,
   DEFERRAL_RE,
@@ -786,5 +1076,10 @@ module.exports = {
   queryAgentKnowledge,
   simulateAgentTurn,
   runAutoScenarios,
-  quickAddSimulatorFaq
+  quickAddSimulatorFaq,
+  compiledBlueprintToSimAgent,
+  simulateCompiledTurn,
+  runCompiledStressSuite,
+  upsertTrainedAnchorInPrompt,
+  trainTurnFromFeedback
 };
