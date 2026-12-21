@@ -77,6 +77,8 @@
 .ss-header-badge {
   display: flex;
   align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .ss-live-chip {
@@ -91,6 +93,28 @@
   font-size: 0.77rem;
   font-weight: 700;
   box-shadow: 0 2px 8px rgba(238, 92, 6, 0.08);
+}
+
+.ss-manual-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+  transition: all 0.15s ease;
+
+  &:hover {
+    border-color: #94a3b8;
+    background: #f8fafc;
+    color: #0f172a;
+  }
 }
 
 .ss-banner {
@@ -843,7 +867,7 @@
   border-radius: 10px;
   padding: 10px;
 
-  & + .ss-gap-item {
+  &+.ss-gap-item {
     margin-top: 8px;
   }
 }
@@ -1108,7 +1132,7 @@
   }
 }
 
-.ss-rag-group + .ss-rag-group {
+.ss-rag-group+.ss-rag-group {
   margin-top: 12px;
 }
 
@@ -1290,8 +1314,13 @@
 }
 
 @keyframes ss-rotate {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 // Step 5: Chat Trainer & Adversarial Stress Suite
@@ -1511,7 +1540,7 @@
   font-size: 0.73rem;
 }
 
-.ss-rag-hit-line + .ss-rag-hit-line {
+.ss-rag-hit-line+.ss-rag-hit-line {
   margin-top: 4px;
   padding-top: 4px;
   border-top: 1px dashed #e2e8f0;
@@ -1705,4 +1734,3 @@
 .ss-sc-line.is-agent {
   color: #0f172a;
 }
-

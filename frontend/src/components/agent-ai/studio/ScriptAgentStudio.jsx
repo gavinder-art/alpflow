@@ -10,7 +10,8 @@ import {
   AlertCircle,
   Loader2,
   PhoneCall,
-  Bot
+  Bot,
+  Wrench
 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import {
@@ -432,6 +433,14 @@ export default function ScriptAgentStudio() {
             <span className="ss-live-chip">
               <Sparkles size={13} /> Script-First Voice Engine
             </span>
+            <button
+              type="button"
+              id="ss-create-manually-btn"
+              className="ss-manual-btn"
+              onClick={() => navigate('/admin/agents/create?manual=1')}
+            >
+              <Wrench size={13} /> Create Manually
+            </button>
           </div>
         </header>
 
