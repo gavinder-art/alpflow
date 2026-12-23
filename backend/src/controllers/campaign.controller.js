@@ -276,38 +276,28 @@ const getCampaigns = async (req, res) => {
       const contactCountsByCampaign = new Map();
       const everConnectedByCampaign = new Map();
       if (campaignIds.length > 0) {
-        const [grouped, connectedHistory] = await Promise.all([
-          prisma.contact.groupBy({
-            by: ['campaign_id', 'status'],
-            where: {
-              campaign_id: { in: campaignIds },
-              is_deleted: false
-            },
-            _count: true
-          }),
-          prisma.callHistory.findMany({
-            where: {
-              campaign_id: { in: campaignIds },
-              status: { in: ['CONNECTED', 'COMPLETED'] }
-            },
-            select: {
-              campaign_id: true,
-              contact_id: true,
-              contact_number: true
-            }
-          })
+        const [contactRows, connectedRows] = await Promise.all([
+          prisma.$queryRaw`
+            SELECT campaign_id, status, COUNT(*)::int AS count
+            FROM "Contact"
+            WHERE is_deleted = false AND campaign_id = ANY(${campaignIds})
+            GROUP BY campaign_id, status
+          `,
+          prisma.$queryRaw`
+            SELECT campaign_id, COUNT(DISTINCT COALESCE(NULLIF(contact_id, ''), contact_number))::int AS connected
+            FROM "CallHistory"
+            WHERE status IN ('CONNECTED', 'COMPLETED') AND campaign_id = ANY(${campaignIds})
+            GROUP BY campaign_id
+          `
         ]);
-        for (const row of grouped) {
+        for (const row of contactRows) {
           if (!contactCountsByCampaign.has(row.campaign_id)) {
             contactCountsByCampaign.set(row.campaign_id, {});
           }
-          contactCountsByCampaign.get(row.campaign_id)[row.status] = row._count;
+          contactCountsByCampaign.get(row.campaign_id)[row.status] = Number(row.count) || 0;
         }
-        for (const row of connectedHistory) {
-          if (!everConnectedByCampaign.has(row.campaign_id)) {
-            everConnectedByCampaign.set(row.campaign_id, new Set());
-          }
-          everConnectedByCampaign.get(row.campaign_id).add(row.contact_id || row.contact_number);
+        for (const row of connectedRows) {
+          everConnectedByCampaign.set(row.campaign_id, Number(row.connected) || 0);
         }
       }
 
@@ -326,7 +316,7 @@ const getCampaigns = async (req, res) => {
         let callsMade = c.calls_made || 0;
         const contactConnected = statusCounts.CONNECTED || 0;
         const notConnected = statusCounts.NOT_CONNECTED || 0;
-        const everConnectedCount = everConnectedByCampaign.get(c.id)?.size || 0;
+        const everConnectedCount = everConnectedByCampaign.get(c.id) || 0;
         let connected = Math.max(contactConnected, everConnectedCount);
         if (totalContacts > 0) {
           connected = Math.min(connected, totalContacts);
@@ -428,38 +418,28 @@ const getCampaigns = async (req, res) => {
       const contactCountsByCampaign = new Map();
       const everConnectedByCampaign = new Map();
       if (campaignIds.length > 0) {
-        const [grouped, connectedHistory] = await Promise.all([
-          prisma.contact.groupBy({
-            by: ['campaign_id', 'status'],
-            where: {
-              campaign_id: { in: campaignIds },
-              is_deleted: false
-            },
-            _count: true
-          }),
-          prisma.callHistory.findMany({
-            where: {
-              campaign_id: { in: campaignIds },
-              status: { in: ['CONNECTED', 'COMPLETED'] }
-            },
-            select: {
-              campaign_id: true,
-              contact_id: true,
-              contact_number: true
-            }
-          })
+        const [contactRows, connectedRows] = await Promise.all([
+          prisma.$queryRaw`
+            SELECT campaign_id, status, COUNT(*)::int AS count
+            FROM "Contact"
+            WHERE is_deleted = false AND campaign_id = ANY(${campaignIds})
+            GROUP BY campaign_id, status
+          `,
+          prisma.$queryRaw`
+            SELECT campaign_id, COUNT(DISTINCT COALESCE(NULLIF(contact_id, ''), contact_number))::int AS connected
+            FROM "CallHistory"
+            WHERE status IN ('CONNECTED', 'COMPLETED') AND campaign_id = ANY(${campaignIds})
+            GROUP BY campaign_id
+          `
         ]);
-        for (const row of grouped) {
+        for (const row of contactRows) {
           if (!contactCountsByCampaign.has(row.campaign_id)) {
             contactCountsByCampaign.set(row.campaign_id, {});
           }
-          contactCountsByCampaign.get(row.campaign_id)[row.status] = row._count;
+          contactCountsByCampaign.get(row.campaign_id)[row.status] = Number(row.count) || 0;
         }
-        for (const row of connectedHistory) {
-          if (!everConnectedByCampaign.has(row.campaign_id)) {
-            everConnectedByCampaign.set(row.campaign_id, new Set());
-          }
-          everConnectedByCampaign.get(row.campaign_id).add(row.contact_id || row.contact_number);
+        for (const row of connectedRows) {
+          everConnectedByCampaign.set(row.campaign_id, Number(row.connected) || 0);
         }
       }
 
@@ -478,7 +458,7 @@ const getCampaigns = async (req, res) => {
         let callsMade = c.calls_made || 0;
         const contactConnected = statusCounts.CONNECTED || 0;
         const notConnected = statusCounts.NOT_CONNECTED || 0;
-        const everConnectedCount = everConnectedByCampaign.get(c.id)?.size || 0;
+        const everConnectedCount = everConnectedByCampaign.get(c.id) || 0;
         let connected = Math.max(contactConnected, everConnectedCount);
         if (totalContacts > 0) {
           connected = Math.min(connected, totalContacts);
