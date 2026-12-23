@@ -26,12 +26,14 @@ import {
   AlertTriangle,
   Play,
   BookOpen,
-  Pencil
+  Pencil,
+  PhoneForwarded
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { AGENT_USE_CASES, AGENT_OEMS } from '../config/constants';
 import AgentKnowledgeTab from '../components/AgentKnowledgeTab';
 import AgentSimulatorTab from '../components/AgentSimulatorTab';
+import AgentCallTransferSection from '../components/AgentCallTransferSection';
 import AiHelperDrawer from '../components/agent-ai/AiHelperDrawer';
 import VersionHistoryModal from '../components/agent-ai/VersionHistoryModal';
 import { safeStorage } from '../components/agent-ai/api';
@@ -147,6 +149,7 @@ export default function AgentFormPage() {
     tts_pace: 1.05,
     max_call_duration: 5,
     deliverables: [],
+    transfer_destinations: [],
     knowledge_bases: [],
     webhook_url: '',
     oem: '',
@@ -238,6 +241,25 @@ export default function AgentFormPage() {
       }
     }
 
+    let parsedTransferDestinations = [];
+    if (agent.transfer_destinations) {
+      if (Array.isArray(agent.transfer_destinations)) {
+        parsedTransferDestinations = agent.transfer_destinations.map(d => ({
+          label: d.label || '',
+          strategy: d.strategy || 'hierarchy',
+          ring_timeout: d.ring_timeout !== undefined && d.ring_timeout !== null ? Number(d.ring_timeout) : 20,
+          numbers: Array.isArray(d.numbers)
+            ? d.numbers.map(n => ({ label: n.label || '', phone_number: n.phone_number || '' }))
+            : []
+        }));
+      } else if (typeof agent.transfer_destinations === 'string') {
+        try {
+          const parsed = JSON.parse(agent.transfer_destinations);
+          if (Array.isArray(parsed)) parsedTransferDestinations = parsed;
+        } catch (e) { }
+      }
+    }
+
     const nextForm = {
       id: agent.id || '',
       agent_name: agent.agent_name || '',
@@ -257,6 +279,7 @@ export default function AgentFormPage() {
       tts_pace: agent.tts_pace !== undefined && agent.tts_pace !== null ? Number(agent.tts_pace) : 1.05,
       max_call_duration: agent.max_call_duration !== undefined && agent.max_call_duration !== null ? Number(agent.max_call_duration) : 5,
       deliverables: parsedDeliverables,
+      transfer_destinations: parsedTransferDestinations,
       knowledge_bases: Array.isArray(agent.knowledge_bases) ? agent.knowledge_bases : [],
       webhook_url: agent.webhook_url || '',
       oem: agent.oem || '',
@@ -449,6 +472,16 @@ export default function AgentFormPage() {
         tts_pace: agent.tts_pace !== undefined && agent.tts_pace !== null ? Number(agent.tts_pace) : 1.05,
         max_call_duration: agent.max_call_duration !== undefined && agent.max_call_duration !== null ? Number(agent.max_call_duration) : 5,
         deliverables: parsedDeliverables,
+        transfer_destinations: Array.isArray(agent.transfer_destinations)
+          ? agent.transfer_destinations.map(d => ({
+              label: d.label || '',
+              strategy: d.strategy || 'hierarchy',
+              ring_timeout: d.ring_timeout !== undefined && d.ring_timeout !== null ? Number(d.ring_timeout) : 20,
+              numbers: Array.isArray(d.numbers)
+                ? d.numbers.map(n => ({ label: n.label || '', phone_number: n.phone_number || '' }))
+                : []
+            }))
+          : [],
         knowledge_bases: Array.isArray(agent.knowledge_bases) ? [...agent.knowledge_bases] : [],
         oem: agent.oem || '',
         use_case: agent.use_case || ''
@@ -886,20 +919,96 @@ export default function AgentFormPage() {
       }
     }
 
+    // Validate & normalize transfer_destinations
+    let normalizedTransfers = [];
+    if (Array.isArray(agentForm.transfer_destinations) && agentForm.transfer_destinations.length > 0) {
+      const seenDeptLabels = new Set();
+      for (let i = 0; i < agentForm.transfer_destinations.length; i++) {
+        const dept = agentForm.transfer_destinations[i];
+        const deptLabel = String(dept?.label || '').trim();
+        if (!deptLabel) {
+          showToast(`Call Transfer: Department #${i + 1} needs a label (e.g. Sales).`, 'danger');
+          setActiveTab('transfer');
+          return { ok: false };
+        }
+        const deptKey = deptLabel.toLowerCase();
+        if (seenDeptLabels.has(deptKey)) {
+          showToast(`Call Transfer: Duplicate department label "${deptLabel}".`, 'danger');
+          setActiveTab('transfer');
+          return { ok: false };
+        }
+        seenDeptLabels.add(deptKey);
+
+        const timeoutNum = Number(dept?.ring_timeout ?? 20);
+        if (!Number.isFinite(timeoutNum) || timeoutNum < 5 || timeoutNum > 120) {
+          showToast(`Call Transfer: Ring timeout for "${deptLabel}" must be between 5 and 120 seconds.`, 'danger');
+          setActiveTab('transfer');
+          return { ok: false };
+        }
+
+        const rawNumbers = Array.isArray(dept?.numbers) ? dept.numbers : [];
+        if (rawNumbers.length === 0) {
+          showToast(`Call Transfer: Add at least one phone number in "${deptLabel}".`, 'danger');
+          setActiveTab('transfer');
+          return { ok: false };
+        }
+
+        const seenPhones = new Set();
+        const cleanNumbers = [];
+        for (let j = 0; j < rawNumbers.length; j++) {
+          const entry = rawNumbers[j];
+          const numLabel = String(entry?.label || '').trim();
+          if (!numLabel) {
+            showToast(`Call Transfer: Enter a contact name for number #${j + 1} in "${deptLabel}".`, 'danger');
+            setActiveTab('transfer');
+            return { ok: false };
+          }
+          let cleanedPhone = String(entry?.phone_number || '').replace(/[\s\-()]/g, '');
+          if (/^\d{10}$/.test(cleanedPhone)) cleanedPhone = `+91${cleanedPhone}`;
+          else if (/^[1-9]\d{7,14}$/.test(cleanedPhone)) cleanedPhone = `+${cleanedPhone}`;
+          if (!/^\+[1-9]\d{7,14}$/.test(cleanedPhone)) {
+            showToast(`Call Transfer: Enter a valid phone number for "${numLabel}" in "${deptLabel}" (e.g. +919876543210).`, 'danger');
+            setActiveTab('transfer');
+            return { ok: false };
+          }
+          if (seenPhones.has(cleanedPhone)) {
+            showToast(`Call Transfer: Duplicate phone number ${cleanedPhone} in "${deptLabel}".`, 'danger');
+            setActiveTab('transfer');
+            return { ok: false };
+          }
+          seenPhones.add(cleanedPhone);
+          cleanNumbers.push({ label: numLabel, phone_number: cleanedPhone });
+        }
+
+        normalizedTransfers.push({
+          label: deptLabel,
+          strategy: dept?.strategy === 'round_robin' ? 'round_robin' : 'hierarchy',
+          ring_timeout: Math.round(timeoutNum),
+          numbers: cleanNumbers
+        });
+      }
+    }
+
+    const submitPayload = {
+      ...agentForm,
+      transfer_destinations: normalizedTransfers
+    };
+
     setSaving(true);
     try {
       const csrfToken = document.cookie.match(/__Secure-csrf=([^;]+)/)?.[1] || '';
       if (isEditMode) {
-        const res = await axios.put(`/api/agent/${id}`, agentForm, {
+        const res = await axios.put(`/api/agent/${id}`, submitPayload, {
           headers: { 'X-CSRF-Token': csrfToken }
         });
         const saved = res.data?.data || res.data;
         if (saved?.content_rev) setContentRev(saved.content_rev);
-        baselineRef.current = JSON.stringify(agentForm);
+        setAgentForm(submitPayload);
+        baselineRef.current = JSON.stringify(submitPayload);
         showToast('Voice agent updated and synchronized with provider successfully.');
         return { ok: true, contentRev: saved?.content_rev || contentRev };
       } else {
-        const res = await axios.post('/api/agent', agentForm, {
+        const res = await axios.post('/api/agent', submitPayload, {
           headers: { 'X-CSRF-Token': csrfToken }
         });
         showToast('Voice agent created and provisioned successfully.');
@@ -1281,6 +1390,34 @@ export default function AgentFormPage() {
                   </span>
                 )}
               </button>
+              <button
+                type="button"
+                className={`btn btn-sm d-flex align-items-center gap-2 ${activeTab === 'transfer' ? 'btn-primary' : 'btn-light'}`}
+                onClick={() => {
+                  if (!agentForm.agent_name.trim()) {
+                    showToast('Agent display name is required.', 'danger');
+                    return;
+                  }
+                  if (!agentForm.oem || !agentForm.oem.trim()) {
+                    showToast('OEM (Manufacturer) is required.', 'danger');
+                    return;
+                  }
+                  if (!agentForm.use_case || !agentForm.use_case.trim()) {
+                    showToast('Use Case is required.', 'danger');
+                    return;
+                  }
+                  setActiveTab('transfer');
+                }}
+                style={{ borderRadius: '8px', fontWeight: 700, fontSize: '0.85rem', padding: '8px 16px' }}
+              >
+                <PhoneForwarded size={15} />
+                5. Call Transfer
+                {Array.isArray(agentForm.transfer_destinations) && agentForm.transfer_destinations.length > 0 && (
+                  <span className="badge rounded-pill bg-dark-subtle text-dark ms-1" style={{ fontSize: '0.7rem' }}>
+                    {agentForm.transfer_destinations.reduce((sum, d) => sum + (Array.isArray(d.numbers) ? d.numbers.length : 0), 0)}
+                  </span>
+                )}
+              </button>
               {isSuperAdminEdit && (
                 <button
                   type="button"
@@ -1289,7 +1426,7 @@ export default function AgentFormPage() {
                   style={{ borderRadius: '8px', fontWeight: 700, fontSize: '0.85rem', padding: '8px 16px' }}
                 >
                   <Play size={15} />
-                  5. Test & Simulate
+                  6. Test & Simulate
                 </button>
               )}
             </div>
@@ -2781,7 +2918,15 @@ export default function AgentFormPage() {
                 />
               )}
 
-              {/* TAB 5: PRE-FLIGHT SIMULATOR */}
+              {/* TAB 5: CALL TRANSFER */}
+              {activeTab === 'transfer' && (
+                <AgentCallTransferSection
+                  agentForm={agentForm}
+                  setAgentForm={setAgentForm}
+                />
+              )}
+
+              {/* TAB 6: PRE-FLIGHT SIMULATOR */}
               {activeTab === 'simulator' && isSuperAdminEdit && (
                 <AgentSimulatorTab
                   agentId={isEditMode ? id : agentForm.id}

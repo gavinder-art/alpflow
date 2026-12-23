@@ -166,6 +166,109 @@ function toProviderKnowledgePayload(items) {
   }));
 }
 
+function normalizeTransferPhone(rawPhone) {
+  const cleaned = String(rawPhone || '').replace(/[\s\-()]/g, '');
+  if (!cleaned) return '';
+  if (/^\d{10}$/.test(cleaned)) return `+91${cleaned}`;
+  if (/^[1-9]\d{7,14}$/.test(cleaned)) return `+${cleaned}`;
+  return cleaned;
+}
+
+const VALID_TRANSFER_STRATEGIES = new Set(['hierarchy', 'round_robin']);
+
+function normalizeAndValidateTransferDestinations(rawInput) {
+  if (rawInput === undefined) return { provided: false, items: undefined };
+  if (rawInput === null) return { provided: true, items: [] };
+
+  let parsed = rawInput;
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch (_) {
+      return { error: 'transfer_destinations must be a valid JSON array.' };
+    }
+  }
+  if (!Array.isArray(parsed)) {
+    return { error: 'transfer_destinations must be an array.' };
+  }
+
+  const seenDeptLabels = new Set();
+  const normalized = [];
+
+  for (let i = 0; i < parsed.length; i++) {
+    const dest = parsed[i];
+    if (!dest || typeof dest !== 'object') {
+      return { error: `Transfer department at position ${i + 1} is invalid.` };
+    }
+
+    const deptLabel = String(dest.label || '').trim();
+    if (!deptLabel) {
+      return { error: `Transfer department #${i + 1} must have a department label (e.g. "Sales").` };
+    }
+    if (deptLabel.length > 100) {
+      return { error: `Transfer department label "${deptLabel.slice(0, 30)}..." cannot exceed 100 characters.` };
+    }
+    const deptKey = deptLabel.toLowerCase();
+    if (seenDeptLabels.has(deptKey)) {
+      return { error: `Duplicate transfer department label "${deptLabel}". Each department must have a unique label.` };
+    }
+    seenDeptLabels.add(deptKey);
+
+    const strategy = dest.strategy !== undefined && dest.strategy !== null && String(dest.strategy).trim() !== ''
+      ? String(dest.strategy).trim().toLowerCase()
+      : 'hierarchy';
+    if (!VALID_TRANSFER_STRATEGIES.has(strategy)) {
+      return { error: `Invalid transfer strategy "${dest.strategy}" for department "${deptLabel}". Use "hierarchy" or "round_robin".` };
+    }
+
+    const rawTimeout = dest.ring_timeout !== undefined && dest.ring_timeout !== null && dest.ring_timeout !== ''
+      ? Number(dest.ring_timeout)
+      : 20;
+    if (!Number.isFinite(rawTimeout) || rawTimeout < 5 || rawTimeout > 120) {
+      return { error: `Ring timeout for department "${deptLabel}" must be between 5 and 120 seconds.` };
+    }
+    const ring_timeout = Math.round(rawTimeout);
+
+    if (!Array.isArray(dest.numbers) || dest.numbers.length === 0) {
+      return { error: `Department "${deptLabel}" must have at least one phone number.` };
+    }
+
+    const seenPhones = new Set();
+    const cleanNumbers = [];
+    for (let j = 0; j < dest.numbers.length; j++) {
+      const entry = dest.numbers[j];
+      if (!entry || typeof entry !== 'object') {
+        return { error: `Invalid number entry #${j + 1} in department "${deptLabel}".` };
+      }
+      const numLabel = String(entry.label || '').trim();
+      if (!numLabel) {
+        return { error: `Contact name/label is required for number #${j + 1} in department "${deptLabel}".` };
+      }
+      if (numLabel.length > 100) {
+        return { error: `Contact label "${numLabel.slice(0, 30)}..." in department "${deptLabel}" cannot exceed 100 characters.` };
+      }
+      const phone_number = normalizeTransferPhone(entry.phone_number);
+      if (!/^\+[1-9]\d{7,14}$/.test(phone_number)) {
+        return { error: `Invalid phone number for "${numLabel}" in department "${deptLabel}". Use E.164 format like +919876543210.` };
+      }
+      if (seenPhones.has(phone_number)) {
+        return { error: `Duplicate phone number ${phone_number} in department "${deptLabel}".` };
+      }
+      seenPhones.add(phone_number);
+      cleanNumbers.push({ label: numLabel, phone_number });
+    }
+
+    normalized.push({
+      label: deptLabel,
+      strategy,
+      ring_timeout,
+      numbers: cleanNumbers
+    });
+  }
+
+  return { provided: true, items: normalized };
+}
+
 function agentContentRevision(agent) {
   if (!agent) return '';
   const kbs = Array.isArray(agent.knowledge_bases)
@@ -181,6 +284,7 @@ function agentContentRevision(agent) {
     tts_pace: Number(agent.tts_pace ?? 1.05),
     max_call_duration: Number(agent.max_call_duration ?? 5),
     deliverables: filterOutSystemDeliverables(agent.deliverables || []),
+    transfer_destinations: Array.isArray(agent.transfer_destinations) ? agent.transfer_destinations : [],
     goal_key: agent.goal_key || '',
     goal_value: agent.goal_value || '',
     knowledge_bases: kbs.map(k => ({
@@ -222,5 +326,7 @@ module.exports = {
   toProviderKnowledgePayload,
   agentContentRevision,
   sanitizeAgentForClient,
-  validatePhone
+  validatePhone,
+  normalizeTransferPhone,
+  normalizeAndValidateTransferDestinations
 };

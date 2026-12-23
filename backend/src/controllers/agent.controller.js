@@ -13,7 +13,8 @@ const {
   stripKnowledgeBasesRelation,
   syncAgentKnowledgeBasesLocal,
   toProviderKnowledgePayload,
-  agentContentRevision
+  agentContentRevision,
+  normalizeAndValidateTransferDestinations
 } = require('../services/ai-agent/agent-helpers');
 
 function buildTestCallPayload(agent, mobileNumber, customerName, workflowId, body = {}) {
@@ -378,6 +379,9 @@ const getAgentById = async (req, res) => {
         if (Array.isArray(remote.deliverables)) {
           syncData.deliverables = remote.deliverables;
         }
+        if (Array.isArray(remote.transfer_destinations)) {
+          syncData.transfer_destinations = remote.transfer_destinations;
+        }
 
         if (Object.keys(syncData).length > 0) {
           syncedAgent = await prisma.callAgent.update({
@@ -446,6 +450,7 @@ const getAgentById = async (req, res) => {
     const payload = {
       ...formatted,
       deliverables: filterOutSystemDeliverables(syncedAgent.deliverables),
+      transfer_destinations: Array.isArray(syncedAgent.transfer_destinations) ? syncedAgent.transfer_destinations : [],
       webhook_url: vistaraService.getWebhookUrl()
     };
     payload.content_rev = agentContentRevision(payload);
@@ -560,6 +565,7 @@ const createAgent = async (req, res) => {
       tts_pace,
       max_call_duration,
       deliverables,
+      transfer_destinations,
       oem,
       use_case
     } = req.body;
@@ -668,6 +674,11 @@ const createAgent = async (req, res) => {
     }
     const providerKbPayload = kbValidation.provided ? toProviderKnowledgePayload(kbValidation.items) : undefined;
 
+    const transferValidation = normalizeAndValidateTransferDestinations(transfer_destinations);
+    if (transferValidation.error) {
+      return Responder.badRequest(res, transferValidation.error);
+    }
+
     // Synchronize / Create at Vistara AI Voice Provider
     try {
       if (!targetAgentId) {
@@ -684,6 +695,7 @@ const createAgent = async (req, res) => {
           max_call_duration: max_call_duration !== undefined ? Number(max_call_duration) : 5,
           deliverables: formatDeliverablesForProvider(finalDeliverables),
           ...(providerKbPayload !== undefined ? { knowledge_bases: providerKbPayload } : {}),
+          ...(transferValidation.provided ? { transfer_destinations: transferValidation.items } : {}),
           status: 'active',
           webhook_url: vistaraService.getWebhookUrl()
         });
@@ -703,6 +715,7 @@ const createAgent = async (req, res) => {
           ...(max_call_duration !== undefined ? { max_call_duration: Number(max_call_duration) } : {}),
           deliverables: formatDeliverablesForProvider(finalDeliverables),
           ...(providerKbPayload !== undefined ? { knowledge_bases: providerKbPayload } : {}),
+          ...(transferValidation.provided ? { transfer_destinations: transferValidation.items } : {}),
           status: 'active',
           webhook_url: vistaraService.getWebhookUrl()
         }).catch(err => console.warn(`[Agent Controller] Provider sync notice for ${targetAgentId}:`, err.message));
@@ -736,6 +749,7 @@ const createAgent = async (req, res) => {
             tts_pace: tts_pace !== undefined ? Number(tts_pace) : existing.tts_pace,
             max_call_duration: max_call_duration !== undefined ? Number(max_call_duration) : existing.max_call_duration,
             deliverables: finalDeliverables,
+            transfer_destinations: transferValidation.provided ? transferValidation.items : (existing.transfer_destinations || []),
             oem: oem !== undefined ? (oem ? oem.trim() : null) : undefined,
             use_case: use_case !== undefined ? (use_case ? use_case.trim() : null) : undefined,
             is_deleted: false
@@ -774,6 +788,7 @@ const createAgent = async (req, res) => {
         tts_pace: tts_pace !== undefined ? Number(tts_pace) : 1.05,
         max_call_duration: max_call_duration !== undefined ? Number(max_call_duration) : 5,
         deliverables: finalDeliverables,
+        transfer_destinations: transferValidation.provided ? transferValidation.items : [],
         oem: oem ? oem.trim() : null,
         use_case: use_case ? use_case.trim() : null
       }
@@ -816,6 +831,7 @@ const updateAgent = async (req, res) => {
       tts_pace,
       max_call_duration,
       deliverables,
+      transfer_destinations,
       oem,
       use_case
     } = req.body;
@@ -834,6 +850,11 @@ const updateAgent = async (req, res) => {
 
     if (system_instruction && typeof system_instruction === 'string' && system_instruction.length > 45000) {
       return Responder.badRequest(res, 'System instruction cannot exceed 45,000 characters.');
+    }
+
+    const transferValidation = normalizeAndValidateTransferDestinations(transfer_destinations);
+    if (transferValidation.error) {
+      return Responder.badRequest(res, transferValidation.error);
     }
 
     let parsedParams = undefined;
@@ -960,6 +981,7 @@ const updateAgent = async (req, res) => {
       tts_pace: tts_pace !== undefined ? Number(tts_pace) : undefined,
       max_call_duration: max_call_duration !== undefined ? Number(max_call_duration) : undefined,
       deliverables: finalDeliverables,
+      transfer_destinations: transferValidation.provided ? transferValidation.items : undefined,
       oem: oem !== undefined ? (oem ? oem.trim() : null) : undefined,
       use_case: use_case !== undefined ? (use_case ? use_case.trim() : null) : undefined
     };
@@ -995,7 +1017,7 @@ const updateAgent = async (req, res) => {
       const trackedFields = [
         'agent_name', 'system_instruction', 'first_message', 'language',
         'additional_languages', 'voice', 'tts_pace', 'max_call_duration',
-        'goal_key', 'goal_value'
+        'goal_key', 'goal_value', 'transfer_destinations'
       ];
       const snapshot = {};
       for (const k of trackedFields) {
@@ -1057,6 +1079,9 @@ const updateAgent = async (req, res) => {
       vistaraUpdateFields.deliverables = formatDeliverablesForProvider(updated.deliverables);
       if (providerKbPayload !== undefined) {
         vistaraUpdateFields.knowledge_bases = providerKbPayload;
+      }
+      if (transferValidation.provided) {
+        vistaraUpdateFields.transfer_destinations = transferValidation.items;
       }
 
       await vistaraService.updateAgent(id, vistaraUpdateFields);

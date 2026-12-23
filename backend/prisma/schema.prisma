@@ -117,10 +117,11 @@ model CallAgent {
   calling_method     String?       @default("traditional")
   calling_number_type String?      @default("general")
   calling_number     String?
-  tts_pace           Float?        @default(1.05)
-  max_call_duration  Int?          @default(5)
-  deliverables       Json?         @default("[]")
-  oem                String?
+  tts_pace              Float?        @default(1.05)
+  max_call_duration     Int?          @default(5)
+  deliverables          Json?         @default("[]")
+  transfer_destinations Json?         @default("[]")
+  oem                   String?
   use_case           String?
   dealer_name        String?
   created_at         DateTime      @default(now())
