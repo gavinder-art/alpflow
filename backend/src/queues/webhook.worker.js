@@ -904,23 +904,34 @@ async function processWebhookJob(jobData, jobId = null) {
                   });
                   console.log(`[Webhook Worker] Contact ${contact.id} connected but non-meaningful (Retry ${contact.attempts}/${campaign.retry_max}). Scheduled retry in ${delaySeconds}s.`);
                 } else {
-                  await prisma.$transaction([
-                    prisma.contact.update({
-                      where: { id: contact.id },
+                  await prisma.$transaction(async (tx) => {
+                    const updated = await tx.contact.updateMany({
+                      where: { id: contact.id, status: { not: 'CONNECTED' } },
                       data: {
                         status: 'CONNECTED',
                         is_called: true,
                         next_attempt_at: null,
                         additional_context: contactContextUpdate
                       }
-                    }),
-                    prisma.campaign.update({
-                      where: { id: campaign.id },
-                      data: {
-                        calls_connected: { increment: 1 }
-                      }
-                    })
-                  ]);
+                    });
+                    if (updated.count === 1) {
+                      await tx.campaign.update({
+                        where: { id: campaign.id },
+                        data: {
+                          calls_connected: { increment: 1 }
+                        }
+                      });
+                    } else {
+                      await tx.contact.update({
+                        where: { id: contact.id },
+                        data: {
+                          is_called: true,
+                          next_attempt_at: null,
+                          additional_context: contactContextUpdate
+                        }
+                      });
+                    }
+                  });
                   console.log(`[Webhook Worker] Contact ${contact.id} successfully connected. Marked as CONNECTED.`);
                 }
               }
@@ -947,23 +958,34 @@ async function processWebhookJob(jobData, jobId = null) {
                 });
                 console.log(`[Webhook Worker] Contact ${contact.id} call failed (Retry ${contact.attempts}/${campaign.retry_max}). Scheduled retry in ${delaySeconds}s.`);
               } else {
-                await prisma.$transaction([
-                  prisma.contact.update({
-                    where: { id: contact.id },
+                await prisma.$transaction(async (tx) => {
+                  const updated = await tx.contact.updateMany({
+                    where: { id: contact.id, status: { not: 'NOT_CONNECTED' } },
                     data: {
                       status: 'NOT_CONNECTED',
                       is_called: true,
                       next_attempt_at: null,
                       additional_context: contactContextUpdate
                     }
-                  }),
-                  prisma.campaign.update({
-                    where: { id: campaign.id },
-                    data: {
-                      calls_not_connected: { increment: 1 }
-                    }
-                  })
-                ]);
+                  });
+                  if (updated.count === 1) {
+                    await tx.campaign.update({
+                      where: { id: campaign.id },
+                      data: {
+                        calls_not_connected: { increment: 1 }
+                      }
+                    });
+                  } else {
+                    await tx.contact.update({
+                      where: { id: contact.id },
+                      data: {
+                        is_called: true,
+                        next_attempt_at: null,
+                        additional_context: contactContextUpdate
+                      }
+                    });
+                  }
+                });
                 console.log(`[Webhook Worker] Contact ${contact.id} call failed. No retries left. Marked as NOT_CONNECTED.`);
                 if (!campaign.workflow_enabled) {
                   await checkAndUpdateCampaignStatus(campaign.id);
