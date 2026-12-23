@@ -854,7 +854,7 @@ async function processWebhookJob(jobData, jobId = null) {
               return str === 'yes' || str === 'true' || str === 'success' || str === 'booked' || str === 'completed';
             };
 
-            const rawGoalVal = data[goalKey] !== undefined ? data[goalKey] : (extractedEntities[goalKey] ?? data.appointment_booked ?? data.appointment_status);
+            const rawGoalVal = data[goalKey] !== undefined ? data[goalKey] : (dbFields?.extracted_entities?.[goalKey] ?? data.appointment_booked ?? data.appointment_status);
             const isGoalMet = isGoalAchieved(rawGoalVal, goalValue);
 
             const contactContextUpdate = {
