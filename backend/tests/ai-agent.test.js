@@ -1771,3 +1771,71 @@ test('Adaptive Price Table Parser, Particular Vehicle Lineup Lock & Data-Grounde
   assert.ok(megaScriptOnly.factsAndPolicies.some(f => /Showroom Hours/i.test(f.topic)));
   assert.ok(megaScriptOnly.objections.some(o => /Accessories nahi chahiye/i.test(o.trigger)));
 });
+
+test('Script Compiler Resilience: disables thinking, compacts huge TSV rows for LLM, and falls back deterministically on LLM timeout', async () => {
+  const { compileScriptToBlueprint } = require('../src/services/ai-agent/script-compiler.service');
+  const bigTable = [
+    'SR. NO\tModel Name\tEx-Showroom\tInsurance\tRTO\tEW\tON ROAD\tACCESSORIES\tOn Road+Accessories\tHELMET\tTOTAL\tDiscount\tTOTAL',
+    ...Array.from({ length: 12 }, (_, idx) =>
+      `${idx + 1}\tMODEL-${idx + 1}\t${70000 + idx * 1000}\t7,000\t8,000\t700\t85,700\t2,000\t87,700\t1,000\t88,700\t1,500\t87,200`
+    )
+  ].join('\n');
+
+  let capturedCall = null;
+  const compiledFast = await compileScriptToBlueprint({
+    rawScript: [
+      'Opening: नमस्ते {{customer_name}} जी, मैं साहिल होंडा से बोल रही हूँ।',
+      'Stage 1: Confirm preferred model and share net price cleanly.',
+      bigTable
+    ].join('\n'),
+    essentials: { dealerName: 'Sahil Honda', language: 'Hindi' },
+    llmJsonFn: async (opts) => {
+      capturedCall = opts;
+      return {
+        model: 'mock',
+        data: {
+          inferredMeta: { dealerName: 'Sahil Honda', oem: 'Honda', useCase: 'Sales-lead inquiry', callDirection: 'outbound' },
+          openingLine: 'ignored',
+          flowStages: [{ id: 's1', title: 'Model & Price', goal: 'Share accurate net price', onYesNext: 'close', onNoNext: 'close' }],
+          fewShotTurns: [],
+          objections: [],
+          factsAndPolicies: [],
+          variables: [],
+          deliverables: [],
+          sttAliases: [],
+          unknownTopics: [],
+          gaps: []
+        }
+      };
+    }
+  });
+  assert.equal(capturedCall.thinking, false);
+  assert.match(capturedCall.user, /additional tabular price\/catalog rows omitted here/);
+  assert.equal(compiledFast.stats.priceModelsCount, 12);
+  assert.equal(compiledFast.compileMode, 'llm');
+
+  const fallbackCompiled = await compileScriptToBlueprint({
+    rawScript: [
+      'Opening: नमस्ते {{customer_name}} जी, मैं साहिल होंडा से राधिका बोल रही हूँ। क्या अभी बात हो सकती है?',
+      'Strictly sell only: ACTIVA STD-OBD2B, QC1',
+      'Showroom Hours: Mon-Sat 10 AM to 7 PM, Sunday closed.',
+      'Stage 1: Confirm customer interest and showroom visit timing.',
+      'Objection: Accessories nahi chahiye -> सर, बिना एक्सेसरीज़ के बेस ऑन-रोड रेट भी मिल जाएगा।',
+      bigTable
+    ].join('\n'),
+    essentials: { dealerName: 'Sahil Honda', oem: 'Honda', useCase: 'Sales-lead inquiry', language: 'Hindi' },
+    llmJsonFn: async () => {
+      const err = new Error('Gateway 504 timeout');
+      err.status = 504;
+      throw err;
+    }
+  });
+
+  assert.equal(fallbackCompiled.compileMode, 'deterministic_fallback');
+  assert.match(fallbackCompiled.openingLine, /साहिल होंडा से राधिका/);
+  assert.equal(fallbackCompiled.stats.priceModelsCount, 12);
+  assert.equal(fallbackCompiled.inventoryConfig.strictOnlyListed, true);
+  assert.ok(fallbackCompiled.flowStages.length >= 1);
+  assert.ok(fallbackCompiled.objections.some(o => /Accessories nahi chahiye/i.test(o.trigger)));
+  assert.ok(fallbackCompiled.factsAndPolicies.some(f => /Showroom Hours/i.test(f.topic)));
+});

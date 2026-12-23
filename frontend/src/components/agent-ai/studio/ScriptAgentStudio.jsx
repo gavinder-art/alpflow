@@ -248,7 +248,11 @@ export default function ScriptAgentStudio() {
         const priceNote = res.compiled.stats?.priceModelsCount
           ? ` (${res.compiled.stats.priceModelsCount} model prices + ${res.compiled.stats.totalObjectionPairsCount} objections auto-indexed for RAG!)`
           : '';
-        setStatusNotice(`Script compiled cleanly!${priceNote}`);
+        if (res.compiled.compileMode === 'deterministic_fallback') {
+          setStatusNotice(`Script compiled with fast parser!${priceNote} Review X-Ray on the right or deploy directly.`);
+        } else {
+          setStatusNotice(`Script compiled cleanly!${priceNote}`);
+        }
       }
       return res?.compiled || null;
     } catch (err) {
@@ -548,7 +552,10 @@ export default function ScriptAgentStudio() {
           <div className="ss-split-workspace">
             <ScriptChatPane
               rawScript={rawScript}
-              onScriptChange={setRawScript}
+              onScriptChange={(val) => {
+                if (errorMsg) setErrorMsg('');
+                setRawScript(val);
+              }}
               onCompile={handleCompile}
               onChatRefine={handleChatRefine}
               onLoadPreset={(metaPatch, filledScript) => {
@@ -561,6 +568,7 @@ export default function ScriptAgentStudio() {
               compiling={compiling}
               refining={refining}
               dealerName={essentials.dealerName}
+              compileError={errorMsg}
               disabled={busy}
             />
             <CompiledXRayPane

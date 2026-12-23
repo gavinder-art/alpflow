@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import {
   Sparkles,
   Send,
@@ -9,7 +9,8 @@ import {
   RotateCcw,
   BookOpen,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  AlertCircle
 } from 'lucide-react';
 import BuilderKnowledgePicker from '../BuilderKnowledgePicker';
 
@@ -115,16 +116,32 @@ export default function ScriptChatPane({
   compiling = false,
   refining = false,
   dealerName = '',
+  compileError = '',
   disabled = false
 }) {
   const [chatInput, setChatInput] = useState('');
   const [showPdfAttach, setShowPdfAttach] = useState(false);
+  const [inlineError, setInlineError] = useState('');
+  const textareaRef = useRef(null);
 
   const applyStarter = (starter) => {
     if (disabled) return;
+    setInlineError('');
     const filled = starter.script.replace(/\{\{dealer_name\}\}/g, dealerName.trim() || 'हमारे शोरूम');
     onScriptChange(filled);
     onLoadPreset?.({ useCase: starter.useCase, callDirection: starter.direction }, filled);
+  };
+
+  const handleCompileClick = () => {
+    if (busy) return;
+    const text = String(rawScript || '');
+    if (text.trim().length < 20) {
+      setInlineError('Pehle kam se kam 20 characters ki script paste karein — ya upar ek Sample Template par click karein.');
+      textareaRef.current?.focus();
+      return;
+    }
+    setInlineError('');
+    onCompile(text);
   };
 
   const handleChatSubmit = (e) => {
@@ -182,14 +199,24 @@ export default function ScriptChatPane({
       {/* Main Script Box */}
       <div className="ss-script-editor-wrap">
         <textarea
+          ref={textareaRef}
           id="ss-raw-script-input"
           className="ss-script-textarea"
           rows={14}
           disabled={busy}
           value={rawScript}
-          onChange={(e) => onScriptChange(e.target.value)}
-          placeholder={`Yahan apni poori script, models, Excel price list aur objections paste karein...\n\nExample:\nOpening: नमस्ते {{customer_name}} जी, मैं साहिल होंडा से राधिका बोल रही हूँ। आपकी {{vehicle_model}} के लिए कॉल किया है, क्या अभी बात हो सकती है?\n\nStrictly sell only: ACTIVA STD-OBD2B, ACTIVA 125 SMART, SHINE 125, SP 125\nShowroom Hours: Mon-Sat 10 AM to 7 PM, closed Sunday.\n\nObjection: बाहर का मैकेनिक सस्ता है -> सर, ऑथराइज़्ड वर्कशॉप में असली पार्ट्स और छह महीने की वारंटी मिलती है।`}
+          onChange={(e) => {
+            if (inlineError) setInlineError('');
+            onScriptChange(e.target.value);
+          }}
+          placeholder={`Yahan apni voice agent script paste karein (ya upar '+ Service Reminder' / '+ Sales Follow-Up' chip click karein)...\n\nTip: Opening line, vehicle models ('Strictly sell only: ...'), Excel price sheet aur Objections sab ek saath daal sakte hain.`}
         />
+        {(inlineError || compileError) && (
+          <div className="ss-inline-error" role="alert">
+            <AlertCircle size={14} />
+            <span>{inlineError || compileError}</span>
+          </div>
+        )}
         <div className="ss-script-footer-bar">
           <div className="ss-footer-left-tools">
             <span className="ss-char-count">
@@ -209,8 +236,8 @@ export default function ScriptChatPane({
             type="button"
             id="ss-compile-btn"
             className="ss-primary-btn"
-            disabled={busy || (rawScript || '').trim().length < 20}
-            onClick={() => onCompile(rawScript)}
+            disabled={busy}
+            onClick={handleCompileClick}
           >
             {compiling ? <Loader2 size={15} className="ss-spin" /> : <Sparkles size={15} />}
             {compiling ? 'Compiling Flow & RAG...' : 'Compile Script & Extract X-Ray'}

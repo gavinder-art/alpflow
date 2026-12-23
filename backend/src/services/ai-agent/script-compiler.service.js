@@ -264,7 +264,7 @@ function parsePriceTableText(tableText = '') {
     const cells = splitCols(tabularLines[i]);
     if (cells.length < 2) continue;
     const modelName = cleanStr(cells[effectiveModelIdx]);
-    if (!modelName || /^sr\.?\s*no|^model/i.test(modelName) || /^\d+$/.test(modelName)) continue;
+    if (!modelName || /^sr\.?\s*no\.?$|^s\.?\s*no\.?$|^model(?:\s+name)?$/i.test(modelName) || /^\d+$/.test(modelName)) continue;
 
     const pairs = [];
     let onRoadVal = '';
@@ -389,6 +389,39 @@ Strict rules:
 10. gaps: Report ONLY high-impact missing operational facts that could break live calls (at most 4), each with 2-4 concise 1-click chips.`;
 }
 
+/**
+ * Compacts long tabular price blocks before sending to LLM because
+ * parsePriceTableText + extractDeterministicLineupAndFacts already extract 100% of rows losslessly.
+ */
+function prepareScriptForLlm(rawScript = '') {
+  const lines = String(rawScript || '').split(/\r?\n/);
+  const out = [];
+  let tabularCount = 0;
+
+  for (const line of lines) {
+    const isTabular = line.includes('\t') || (line.match(/\|/g) || []).length >= 2;
+    if (isTabular) {
+      tabularCount += 1;
+      if (tabularCount <= 3) {
+        out.push(line);
+      }
+      continue;
+    }
+    if (tabularCount > 3) {
+      out.push(`[... ${tabularCount - 3} additional tabular price/catalog rows omitted here; deterministically indexed into Knowledge Base ...]`);
+    }
+    tabularCount = 0;
+    out.push(line);
+  }
+  if (tabularCount > 3) {
+    out.push(`[... ${tabularCount - 3} additional tabular price/catalog rows omitted here; deterministically indexed into Knowledge Base ...]`);
+  }
+
+  const compacted = out.join('\n').trim();
+  if (compacted.length <= 14000) return compacted;
+  return `${compacted.slice(0, 14000)}\n\n[... Remaining ${compacted.length - 14000} script characters parsed deterministically ...]`;
+}
+
 function buildCompileUserMessage({ rawScript, essentials, attachedKnowledgeBases }) {
   const kbSummary = (attachedKnowledgeBases || []).length
     ? attachedKnowledgeBases.map(k => `- ${k.name || k.id}`).join('\n')
@@ -410,7 +443,7 @@ function buildCompileUserMessage({ rawScript, essentials, attachedKnowledgeBases
     `- Attached Extra Knowledge Bases:\n${kbSummary}`,
     '',
     '## Raw Script / Conversation Flow / Objections',
-    rawScript
+    prepareScriptForLlm(rawScript)
   ].join('\n');
 }
 
@@ -914,6 +947,69 @@ function postProcessCompiledScript({
 }
 
 /**
+ * Builds a complete deterministic blueprint when the LLM provider times out or errors,
+ * so Compile Script & Extract X-Ray stays reliable without losing stages, objections, or price RAG.
+ */
+function buildDeterministicCompileFallback({ rawScript, essentials }) {
+  const split = extractPastedFlowAndObjections(rawScript);
+  const openingLine = sanitizeOpening('', rawScript, essentials);
+  const dealer = essentials.dealerName || 'हमारे शोरूम';
+  const flowLines = String(split.conversationFlowText || '')
+    .split(/\r?\n+/)
+    .map(l => cleanStr(l.replace(/^(?:stage|step)\s*\d+\s*[:.)-]?\s*/i, '')))
+    .filter(l => l.length >= 6 && !/^(?:opening|greeting|objection|strictly\s+sell)\s*[:—-]/i.test(l) && !l.includes('\t'));
+
+  const flowStages = (flowLines.length ? flowLines.slice(0, 5) : [
+    'Greet the customer politely and confirm if it is a good time to talk.',
+    `Understand customer interest or requirement for ${dealer}.`,
+    'Answer questions accurately from Knowledge Base and invite next step (visit or callback).'
+  ]).map((goal, idx, arr) => ({
+    id: `stage_${idx + 1}`,
+    title: idx === 0 ? 'Greeting & Purpose' : (idx === arr.length - 1 ? 'Next Step & Close' : `Conversation Step ${idx + 1}`),
+    goal: goal.slice(0, 240),
+    condition: idx === 0 ? 'Start of call' : 'Follow naturally based on customer response',
+    onYesNext: idx < arr.length - 1 ? `stage_${idx + 2}` : 'Close politely and save outcome',
+    onNoNext: 'Acknowledge politely once, answer concern, or close warmly'
+  }));
+
+  const fewShotTurns = [
+    {
+      stage: flowStages[0]?.title || 'Opening',
+      customerSays: 'हाँ बोलिए, क्या बात है?',
+      idealAgentReply: essentials.language === 'English'
+        ? `Thank you for your time. How may I assist you with ${dealer} today?`
+        : 'जी धन्यवाद, बस आपकी ज़रूरत समझने और सही जानकारी देने के लिए कॉल किया था। बताइए कैसे मदद करूँ?'
+    },
+    ...(split.objections || []).slice(0, 2).map(o => ({
+      stage: 'Objection Handling',
+      customerSays: o.trigger,
+      idealAgentReply: o.response
+    }))
+  ];
+
+  return {
+    inferredMeta: {
+      agentName: essentials.agentName || '',
+      dealerName: essentials.dealerName || '',
+      oem: essentials.oem || 'Other',
+      useCase: essentials.useCase || 'Other',
+      callDirection: essentials.callDirection || 'outbound',
+      primaryGoal: flowStages.map(s => s.goal).slice(0, 2).join(' ')
+    },
+    openingLine,
+    flowStages,
+    fewShotTurns,
+    objections: split.objections || [],
+    factsAndPolicies: [],
+    variables: [],
+    deliverables: [],
+    sttAliases: [],
+    unknownTopics: [],
+    gaps: []
+  };
+}
+
+/**
  * Compiles any pasted voice script / conversation flow into a telephony-ready structured blueprint.
  */
 async function compileScriptToBlueprint({
@@ -936,26 +1032,44 @@ async function compileScriptToBlueprint({
     ...(knowledgePack?.pricingPolicy ? { pricingPolicy: knowledgePack.pricingPolicy } : {})
   });
   const runJson = llmJsonFn || generateJson;
-  const { data } = await runJson({
-    system: compileSystemPrompt(),
-    user: buildCompileUserMessage({ rawScript: normalizedScript, essentials: normalizedEssentials, attachedKnowledgeBases }),
-    schema: COMPILE_SCHEMA,
-    models: getFastModels(),
-    temperature: 0.15,
-    maxOutputTokens: 8192,
-    timeoutMs: 90000,
-    signal,
-    usage,
-    label: 'script-compile'
-  });
 
-  return postProcessCompiledScript({
+  let data;
+  let compileMode = 'llm';
+  let compileWarning = '';
+  try {
+    const out = await runJson({
+      system: compileSystemPrompt(),
+      user: buildCompileUserMessage({ rawScript: normalizedScript, essentials: normalizedEssentials, attachedKnowledgeBases }),
+      schema: COMPILE_SCHEMA,
+      models: getFastModels(),
+      temperature: 0.15,
+      maxOutputTokens: 8192,
+      thinking: false,
+      timeoutMs: 42000,
+      signal,
+      usage,
+      label: 'script-compile'
+    });
+    data = out?.data;
+  } catch (err) {
+    if (err?.status === 400 || signal?.aborted) throw err;
+    compileMode = 'deterministic_fallback';
+    compileWarning = cleanStr(err?.message || 'LLM compiler timed out; compiled with fast offline parser.');
+    data = buildDeterministicCompileFallback({ rawScript: normalizedScript, essentials: normalizedEssentials });
+  }
+
+  const compiled = postProcessCompiledScript({
     rawLlmData: data,
     rawScript: normalizedScript,
     essentials: normalizedEssentials,
     attachedKnowledgeBases,
     knowledgePack
   });
+  return {
+    ...compiled,
+    compileMode,
+    ...(compileWarning ? { compileWarning } : {})
+  };
 }
 
 /**
@@ -1009,7 +1123,8 @@ Return structured JSON with:
     models: getFastModels(),
     temperature: 0.2,
     maxOutputTokens: 8192,
-    timeoutMs: 90000,
+    thinking: false,
+    timeoutMs: 42000,
     signal,
     usage,
     label: 'script-chat-refine'
