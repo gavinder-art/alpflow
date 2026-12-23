@@ -958,11 +958,22 @@ async function processWebhookJob(jobData, jobId = null) {
                 });
                 console.log(`[Webhook Worker] Contact ${contact.id} call failed (Retry ${contact.attempts}/${campaign.retry_max}). Scheduled retry in ${delaySeconds}s.`);
               } else {
+                const priorConnected = await prisma.callHistory.findFirst({
+                  where: {
+                    campaign_id: campaign.id,
+                    contact_id: contact.id,
+                    status: { in: ['CONNECTED', 'COMPLETED'] }
+                  },
+                  select: { id: true }
+                });
+                const finalStatus = priorConnected ? 'CONNECTED' : 'NOT_CONNECTED';
+                const counterField = priorConnected ? 'calls_connected' : 'calls_not_connected';
+
                 await prisma.$transaction(async (tx) => {
                   const updated = await tx.contact.updateMany({
-                    where: { id: contact.id, status: { not: 'NOT_CONNECTED' } },
+                    where: { id: contact.id, status: { not: finalStatus } },
                     data: {
-                      status: 'NOT_CONNECTED',
+                      status: finalStatus,
                       is_called: true,
                       next_attempt_at: null,
                       additional_context: contactContextUpdate
@@ -972,7 +983,7 @@ async function processWebhookJob(jobData, jobId = null) {
                     await tx.campaign.update({
                       where: { id: campaign.id },
                       data: {
-                        calls_not_connected: { increment: 1 }
+                        [counterField]: { increment: 1 }
                       }
                     });
                   } else {
@@ -986,7 +997,7 @@ async function processWebhookJob(jobData, jobId = null) {
                     });
                   }
                 });
-                console.log(`[Webhook Worker] Contact ${contact.id} call failed. No retries left. Marked as NOT_CONNECTED.`);
+                console.log(`[Webhook Worker] Contact ${contact.id} call failed. No retries left. Marked as ${finalStatus}${priorConnected ? ' (had prior connected call)' : ''}.`);
                 if (!campaign.workflow_enabled) {
                   await checkAndUpdateCampaignStatus(campaign.id);
                 }
