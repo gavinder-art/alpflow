@@ -274,20 +274,40 @@ const getCampaigns = async (req, res) => {
 
       const campaignIds = campaigns.map(c => c.id);
       const contactCountsByCampaign = new Map();
+      const everConnectedByCampaign = new Map();
       if (campaignIds.length > 0) {
-        const grouped = await prisma.contact.groupBy({
-          by: ['campaign_id', 'status'],
-          where: {
-            campaign_id: { in: campaignIds },
-            is_deleted: false
-          },
-          _count: true
-        });
+        const [grouped, connectedHistory] = await Promise.all([
+          prisma.contact.groupBy({
+            by: ['campaign_id', 'status'],
+            where: {
+              campaign_id: { in: campaignIds },
+              is_deleted: false
+            },
+            _count: true
+          }),
+          prisma.callHistory.findMany({
+            where: {
+              campaign_id: { in: campaignIds },
+              status: { in: ['CONNECTED', 'COMPLETED'] }
+            },
+            select: {
+              campaign_id: true,
+              contact_id: true,
+              contact_number: true
+            }
+          })
+        ]);
         for (const row of grouped) {
           if (!contactCountsByCampaign.has(row.campaign_id)) {
             contactCountsByCampaign.set(row.campaign_id, {});
           }
           contactCountsByCampaign.get(row.campaign_id)[row.status] = row._count;
+        }
+        for (const row of connectedHistory) {
+          if (!everConnectedByCampaign.has(row.campaign_id)) {
+            everConnectedByCampaign.set(row.campaign_id, new Set());
+          }
+          everConnectedByCampaign.get(row.campaign_id).add(row.contact_id || row.contact_number);
         }
       }
 
@@ -304,15 +324,20 @@ const getCampaigns = async (req, res) => {
         const pendingCallbacks = statusCounts.CALLBACK_SCHEDULED ?? (c._count?.contacts || 0);
         const totalContacts = c.total_contacts || 0;
         let callsMade = c.calls_made || 0;
-        let connected = statusCounts.CONNECTED || 0;
+        const contactConnected = statusCounts.CONNECTED || 0;
         const notConnected = statusCounts.NOT_CONNECTED || 0;
+        const everConnectedCount = everConnectedByCampaign.get(c.id)?.size || 0;
+        let connected = Math.max(contactConnected, everConnectedCount);
+        if (totalContacts > 0) {
+          connected = Math.min(connected, totalContacts);
+        }
 
         if (c.workflow_enabled) {
           callsMade = Math.min(callsMade, totalContacts);
           connected = Math.min(connected, totalContacts);
         }
 
-        let processedContacts = connected + notConnected;
+        let processedContacts = contactConnected + notConnected;
 
         // Deduct pending callbacks so a running campaign with active callbacks never shows premature 100% completion
         if (pendingCallbacks > 0) {
@@ -401,20 +426,40 @@ const getCampaigns = async (req, res) => {
 
       const campaignIds = campaigns.map(c => c.id);
       const contactCountsByCampaign = new Map();
+      const everConnectedByCampaign = new Map();
       if (campaignIds.length > 0) {
-        const grouped = await prisma.contact.groupBy({
-          by: ['campaign_id', 'status'],
-          where: {
-            campaign_id: { in: campaignIds },
-            is_deleted: false
-          },
-          _count: true
-        });
+        const [grouped, connectedHistory] = await Promise.all([
+          prisma.contact.groupBy({
+            by: ['campaign_id', 'status'],
+            where: {
+              campaign_id: { in: campaignIds },
+              is_deleted: false
+            },
+            _count: true
+          }),
+          prisma.callHistory.findMany({
+            where: {
+              campaign_id: { in: campaignIds },
+              status: { in: ['CONNECTED', 'COMPLETED'] }
+            },
+            select: {
+              campaign_id: true,
+              contact_id: true,
+              contact_number: true
+            }
+          })
+        ]);
         for (const row of grouped) {
           if (!contactCountsByCampaign.has(row.campaign_id)) {
             contactCountsByCampaign.set(row.campaign_id, {});
           }
           contactCountsByCampaign.get(row.campaign_id)[row.status] = row._count;
+        }
+        for (const row of connectedHistory) {
+          if (!everConnectedByCampaign.has(row.campaign_id)) {
+            everConnectedByCampaign.set(row.campaign_id, new Set());
+          }
+          everConnectedByCampaign.get(row.campaign_id).add(row.contact_id || row.contact_number);
         }
       }
 
@@ -431,15 +476,20 @@ const getCampaigns = async (req, res) => {
         const pendingCallbacks = statusCounts.CALLBACK_SCHEDULED ?? (c._count?.contacts || 0);
         const totalContacts = c.total_contacts || 0;
         let callsMade = c.calls_made || 0;
-        let connected = statusCounts.CONNECTED || 0;
+        const contactConnected = statusCounts.CONNECTED || 0;
         const notConnected = statusCounts.NOT_CONNECTED || 0;
+        const everConnectedCount = everConnectedByCampaign.get(c.id)?.size || 0;
+        let connected = Math.max(contactConnected, everConnectedCount);
+        if (totalContacts > 0) {
+          connected = Math.min(connected, totalContacts);
+        }
 
         if (c.workflow_enabled) {
           callsMade = Math.min(callsMade, totalContacts);
           connected = Math.min(connected, totalContacts);
         }
 
-        let processedContacts = connected + notConnected;
+        let processedContacts = contactConnected + notConnected;
 
         // Deduct pending callbacks so a running campaign with active callbacks never shows premature 100% completion
         if (pendingCallbacks > 0) {
