@@ -9,7 +9,9 @@ import {
   ChevronUp,
   ArrowUpRight,
   PhoneIncoming,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Plus,
+  X
 } from 'lucide-react';
 import BuilderSelect from '../BuilderSelect';
 import { AGENT_OEMS, AGENT_USE_CASES } from '../../../config/constants';
@@ -21,12 +23,15 @@ export default function StudioEssentialsBar({
   disabled = false
 }) {
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showLangPicker, setShowLangPicker] = useState(false);
 
   const primaryLang = essentials.language || 'Hindi';
   const additional = Array.isArray(essentials.additionalLanguages) ? essentials.additionalLanguages : [];
-  const advCount = (essentials.handoffPhone ? 1 : 0)
+  const advCount = (essentials.handoffMode === 'transfer' ? 1 : 0)
     + (essentials.callingNumberType === 'dedicated' && essentials.callingNumber ? 1 : 0)
-    + (essentials.oem && essentials.oem !== 'Other' ? 1 : 0);
+    + (essentials.oem && essentials.oem !== 'Other' ? 1 : 0)
+    + (essentials.useCase && essentials.useCase !== 'Other' ? 1 : 0)
+    + (essentials.honorificStyle === 'respectful_titles' ? 1 : 0);
 
   const toggleExtraLang = (lang) => {
     if (disabled || lang === primaryLang) return;
@@ -38,11 +43,11 @@ export default function StudioEssentialsBar({
   return (
     <section className="ss-essentials-card">
       <div className="ss-essentials-row-top">
-        {/* Dealer / Business Name */}
+        {/* Business / Dealer Name */}
         <div className="ss-field ss-col-dealer">
           <label className="ss-label" htmlFor="ss-dealer-name">
             <span className="ss-label-icon"><Building2 size={13} /></span>
-            Dealer / Business Name <span className="ss-req">*</span>
+            Business / Dealer Name <span className="ss-req">*</span>
           </label>
           <input
             id="ss-dealer-name"
@@ -59,7 +64,7 @@ export default function StudioEssentialsBar({
         <div className="ss-field ss-col-agent">
           <label className="ss-label" htmlFor="ss-agent-name">
             <span className="ss-label-icon"><Bot size={13} /></span>
-            Agent Display Name
+            Agent Name <span className="ss-opt-tag">(optional)</span>
           </label>
           <input
             id="ss-agent-name"
@@ -140,10 +145,64 @@ export default function StudioEssentialsBar({
         </div>
       </div>
 
-      {/* Multi-Language Selector Strip + Optional Advanced Pill */}
+      {/* Slim Extras Strip (Only selected languages shown inline; picker opens cleanly on demand) */}
       <div className="ss-essentials-subrow">
         <div className="ss-extra-langs">
-          <span className="ss-sub-label">Extra Spoken Languages:</span>
+          <button
+            type="button"
+            disabled={disabled}
+            className={`ss-toggle-adv-btn${showLangPicker ? ' is-open' : ''}`}
+            onClick={() => {
+              setShowLangPicker(p => !p);
+              setShowAdvanced(false);
+            }}
+          >
+            <Plus size={13} />
+            Extra Languages
+            {additional.length > 0 && <span className="ss-count-dot">{additional.length}</span>}
+            {showLangPicker ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+          </button>
+
+          {additional.length > 0 && (
+            <div className="ss-lang-chips">
+              {additional.map(lang => (
+                <span key={lang} className="ss-chip is-selected ss-chip-removable">
+                  {lang}
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    aria-label={`Remove ${lang}`}
+                    onClick={() => toggleExtraLang(lang)}
+                  >
+                    <X size={11} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <button
+          type="button"
+          className={`ss-toggle-adv-btn${showAdvanced ? ' is-open' : ''}`}
+          onClick={() => {
+            setShowAdvanced(prev => !prev);
+            setShowLangPicker(false);
+          }}
+        >
+          <SlidersHorizontal size={13} />
+          Advanced Settings
+          {advCount > 0 && <span className="ss-count-dot">{advCount}</span>}
+          {showAdvanced ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+        </button>
+      </div>
+
+      {showLangPicker && (
+        <div className="ss-lang-popover">
+          <div className="ss-lang-popover-head">
+            <span>Select additional languages the agent can switch to mid-call:</span>
+            <button type="button" className="ss-kb-btn" onClick={() => setShowLangPicker(false)}>Done</button>
+          </div>
           <div className="ss-lang-chips">
             {AGENT_LANGUAGES.filter(l => l !== primaryLang).map(lang => (
               <button
@@ -158,18 +217,7 @@ export default function StudioEssentialsBar({
             ))}
           </div>
         </div>
-
-        <button
-          type="button"
-          className={`ss-toggle-adv-btn${showAdvanced ? ' is-open' : ''}`}
-          onClick={() => setShowAdvanced(prev => !prev)}
-        >
-          <SlidersHorizontal size={13} />
-          Transfer, Brand &amp; Caller ID
-          {advCount > 0 && <span className="ss-count-dot">{advCount}</span>}
-          {showAdvanced ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-        </button>
-      </div>
+      )}
 
       {showAdvanced && (
         <div className="ss-advanced-drawer">
@@ -282,7 +330,7 @@ export default function StudioEssentialsBar({
             )}
 
             <div className="ss-field">
-              <label className="ss-label">OEM / Brand Tag</label>
+              <label className="ss-label">Brand / OEM</label>
               <BuilderSelect
                 options={AGENT_OEMS}
                 value={essentials.oem || 'Other'}
@@ -292,7 +340,7 @@ export default function StudioEssentialsBar({
             </div>
 
             <div className="ss-field">
-              <label className="ss-label">Category Tag</label>
+              <label className="ss-label">Use Case Category</label>
               <BuilderSelect
                 options={AGENT_USE_CASES}
                 value={essentials.useCase || 'Other'}

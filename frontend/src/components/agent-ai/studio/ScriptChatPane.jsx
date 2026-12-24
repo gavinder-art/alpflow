@@ -8,9 +8,8 @@ import {
   Loader2,
   RotateCcw,
   BookOpen,
-  ChevronDown,
-  ChevronUp,
-  AlertCircle
+  AlertCircle,
+  X
 } from 'lucide-react';
 import BuilderKnowledgePicker from '../BuilderKnowledgePicker';
 
@@ -98,10 +97,10 @@ Facts:
 ];
 
 const QUICK_CHAT_EDITS = [
-  'Sunday closed aur Mon-Sat timings add karo',
-  'Tone aur soft & warm Hinglish me karo',
-  'Agar customer price pooche to callback bolna hai add karo',
-  'Pickup & drop objection add karo'
+  'Add Sunday closed & Mon-Sat timings',
+  'Make tone warmer & more polite',
+  'Quote team callback when price is asked',
+  'Add free pickup & drop objection'
 ];
 
 export default function ScriptChatPane({
@@ -122,14 +121,17 @@ export default function ScriptChatPane({
   const [chatInput, setChatInput] = useState('');
   const [showPdfAttach, setShowPdfAttach] = useState(false);
   const [inlineError, setInlineError] = useState('');
+  const [selectedStarterId, setSelectedStarterId] = useState('');
   const textareaRef = useRef(null);
 
   const applyStarter = (starter) => {
     if (disabled) return;
     setInlineError('');
+    setSelectedStarterId(starter.id);
     const filled = starter.script.replace(/\{\{dealer_name\}\}/g, dealerName.trim() || 'हमारे शोरूम');
     onScriptChange(filled);
     onLoadPreset?.({ useCase: starter.useCase, callDirection: starter.direction }, filled);
+    requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
   const handleCompileClick = () => {
@@ -159,10 +161,10 @@ export default function ScriptChatPane({
       <div className="ss-pane-head">
         <div>
           <h3 className="ss-pane-title">
-            <FileText size={16} /> Conversation Script, Models &amp; Objections
+            <FileText size={16} /> Conversation Script
           </h3>
           <p className="ss-pane-sub">
-            Flow, vehicle models, Excel price sheet, aur objections ek saath paste karein — RAG sab auto-organize kar dega.
+            Paste your flow, vehicle models, price table, and objections — or load a template below.
           </p>
         </div>
         {rawScript?.trim() && (
@@ -170,7 +172,11 @@ export default function ScriptChatPane({
             type="button"
             className="ss-ghost-btn"
             disabled={busy}
-            onClick={() => onScriptChange('')}
+            onClick={() => {
+              setSelectedStarterId('');
+              setInlineError('');
+              onScriptChange('');
+            }}
             title="Clear script"
           >
             <RotateCcw size={13} /> Clear
@@ -180,17 +186,17 @@ export default function ScriptChatPane({
 
       {/* Quick Start Script Chips */}
       <div className="ss-starter-bar">
-        <span className="ss-sub-label">Sample Templates:</span>
+        <span className="ss-sub-label">Templates:</span>
         <div className="ss-starter-chips">
           {STARTER_SCRIPTS.map(st => (
             <button
               key={st.id}
               type="button"
               disabled={busy}
-              className="ss-starter-chip"
+              className={`ss-starter-chip${selectedStarterId === st.id ? ' is-selected' : ''}`}
               onClick={() => applyStarter(st)}
             >
-              + {st.label}
+              {selectedStarterId === st.id ? `✓ ${st.label}` : `+ ${st.label}`}
             </button>
           ))}
         </div>
@@ -207,9 +213,10 @@ export default function ScriptChatPane({
           value={rawScript}
           onChange={(e) => {
             if (inlineError) setInlineError('');
+            if (selectedStarterId) setSelectedStarterId('');
             onScriptChange(e.target.value);
           }}
-          placeholder={`Yahan apni voice agent script paste karein (ya upar '+ Service Reminder' / '+ Sales Follow-Up' chip click karein)...\n\nTip: Opening line, vehicle models ('Strictly sell only: ...'), Excel price sheet aur Objections sab ek saath daal sakte hain.`}
+          placeholder={`Paste your voice agent script here, or choose a template above...\n\nTip: You can include the opening greeting, vehicle models ('Strictly sell only: ...'), Excel price rows, and customer objections in one place.`}
         />
         {(inlineError || compileError) && (
           <div className="ss-inline-error" role="alert">
@@ -226,40 +233,92 @@ export default function ScriptChatPane({
               type="button"
               className={`ss-attach-pill${showPdfAttach || knowledgeBases.length ? ' is-active' : ''}`}
               disabled={busy}
-              onClick={() => setShowPdfAttach(prev => !prev)}
+              onClick={() => setShowPdfAttach(true)}
             >
-              <BookOpen size={12} /> Attach PDF / Link {knowledgeBases.length > 0 ? `(${knowledgeBases.length})` : ''}
-              {showPdfAttach ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+              <BookOpen size={12} /> Attach Excel / PDF / Link {knowledgeBases.length > 0 ? `(${knowledgeBases.length})` : ''}
             </button>
           </div>
           <button
             type="button"
             id="ss-compile-btn"
-            className="ss-primary-btn"
+            className="ss-primary-btn ss-compile-cta"
             disabled={busy}
             onClick={handleCompileClick}
           >
             {compiling ? <Loader2 size={15} className="ss-spin" /> : <Sparkles size={15} />}
-            {compiling ? 'Compiling Flow & RAG...' : 'Compile Script & Extract X-Ray'}
+            {compiling ? 'Compiling Script...' : 'Compile Script'}
           </button>
         </div>
       </div>
 
+      {knowledgeBases.length > 0 && (
+        <div className="ss-attached-kb-bar">
+          <span className="ss-sub-label">Attached KBs:</span>
+          {knowledgeBases.map(kb => (
+            <span key={kb.knowledge_base_id} className="ss-attached-kb-chip">
+              <span className="ss-attached-kb-name" title={kb.name}>{kb.name || 'Knowledge Base'}</span>
+              <button
+                type="button"
+                disabled={busy}
+                aria-label={`Remove ${kb.name}`}
+                onClick={() => onKnowledgeBasesChange(knowledgeBases.filter(x => x.knowledge_base_id !== kb.knowledge_base_id))}
+              >
+                <X size={11} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
       {showPdfAttach && (
-        <div className="ss-inline-kb-drawer">
-          <BuilderKnowledgePicker
-            selected={knowledgeBases}
-            onChange={onKnowledgeBasesChange}
-            disabled={disabled}
-          />
+        <div
+          className="ss-kb-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowPdfAttach(false);
+          }}
+        >
+          <div className="ss-kb-modal-card">
+            <div className="ss-kb-modal-head">
+              <div>
+                <h4>Attach Knowledge Sources</h4>
+                <p>Keep this agent&apos;s Excel sheets, pricing PDFs, links, and FAQs cleanly organized without crowding the editor.</p>
+              </div>
+              <button
+                type="button"
+                className="ss-kb-icon-close"
+                aria-label="Close modal"
+                onClick={() => setShowPdfAttach(false)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="ss-kb-modal-body">
+              <BuilderKnowledgePicker
+                selected={knowledgeBases}
+                onChange={onKnowledgeBasesChange}
+                disabled={disabled}
+              />
+            </div>
+            <div className="ss-kb-modal-foot">
+              <button
+                type="button"
+                className="ss-kb-btn is-primary"
+                onClick={() => setShowPdfAttach(false)}
+              >
+                Done ({knowledgeBases.length} attached)
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
       {/* Conversational Script Co-Author Chat */}
       <div className="ss-coauthor-box">
         <div className="ss-coauthor-head">
-          <MessageSquare size={14} /> Edit or Generate via Chat
-          <span className="ss-muted-hint">(Script ko bol kar update karwayein)</span>
+          <MessageSquare size={14} /> Edit with AI Chat
+          <span className="ss-muted-hint">(Describe any update cleanly)</span>
         </div>
 
         {chatHistory.length > 0 && (
@@ -300,7 +359,7 @@ export default function ScriptChatPane({
             disabled={busy}
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
-            placeholder="e.g. 'Add Sunday off rule' ya 'Sir/Ma'am hata kar sirf Ji rakho'..."
+            placeholder="e.g. 'Add Sunday off rule' or 'Use respectful Ji instead of Sir/Ma'am'..."
           />
           <button
             type="submit"

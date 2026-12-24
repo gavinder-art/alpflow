@@ -948,39 +948,126 @@ function postProcessCompiledScript({
 
 /**
  * Builds a complete deterministic blueprint when the LLM provider times out or errors,
- * so Compile Script & Extract X-Ray stays reliable without losing stages, objections, or price RAG.
+ * extracting real Stage/Step headings, spoken samples, branches, and objections from the pasted script.
  */
 function buildDeterministicCompileFallback({ rawScript, essentials }) {
-  const split = extractPastedFlowAndObjections(rawScript);
+  const split = extractPastedFlowAndObjections({
+    pastedFlowText: rawScript,
+    noBranchPhones: essentials.noBranchPhones
+  });
   const openingLine = sanitizeOpening('', rawScript, essentials);
-  const dealer = essentials.dealerName || 'हमारे शोरूम';
-  const flowLines = String(split.conversationFlowText || '')
-    .split(/\r?\n+/)
-    .map(l => cleanStr(l.replace(/^(?:stage|step)\s*\d+\s*[:.)-]?\s*/i, '')))
-    .filter(l => l.length >= 6 && !/^(?:opening|greeting|objection|strictly\s+sell)\s*[:—-]/i.test(l) && !l.includes('\t'));
+  const dealer = essentials.dealerName || 'your dealership';
 
-  const flowStages = (flowLines.length ? flowLines.slice(0, 5) : [
-    'Greet the customer politely and confirm if it is a good time to talk.',
-    `Understand customer interest or requirement for ${dealer}.`,
-    'Answer questions accurately from Knowledge Base and invite next step (visit or callback).'
-  ]).map((goal, idx, arr) => ({
-    id: `stage_${idx + 1}`,
-    title: idx === 0 ? 'Greeting & Purpose' : (idx === arr.length - 1 ? 'Next Step & Close' : `Conversation Step ${idx + 1}`),
-    goal: goal.slice(0, 240),
-    condition: idx === 0 ? 'Start of call' : 'Follow naturally based on customer response',
-    onYesNext: idx < arr.length - 1 ? `stage_${idx + 2}` : 'Close politely and save outcome',
-    onNoNext: 'Acknowledge politely once, answer concern, or close warmly'
-  }));
+  const STAGE_HEADING_RE = /^(?:[-*•]\s*)?(?:stage|step|phase)\s*\d*\s*(?:[:–—-]+|\s)\s*(.+)$/i;
+  const SECTION_STOP_RE = /^(?:facts?(?:\s*(?:&|and)\s*(?:timings?|policies?))?|objections?(?:\s*handling)?|faqs?|pricing|price\s*table)\s*[:–—-]?$/i;
+  const OPENING_PREFIX_RE = /^(?:opening|greeting|first[_\s-]*message)\s*[:–—-]/i;
+
+  const extractedStages = [];
+  let currentStage = null;
+  let inNonFlowSection = false;
+
+  for (const rawLine of String(rawScript || '').split(/\r?\n/)) {
+    const line = cleanStr(rawLine);
+    if (!line || rawLine.includes('\t') || (rawLine.match(/\|/g) || []).length >= 2) continue;
+
+    if (SECTION_STOP_RE.test(line) || /^(?:objection|if\s+customer|agar\s+(?:customer|grahak))\s*[:–—-]/i.test(line)) {
+      inNonFlowSection = true;
+      continue;
+    }
+    if (OPENING_PREFIX_RE.test(line)) {
+      inNonFlowSection = false;
+      continue;
+    }
+
+    const headingMatch = line.match(STAGE_HEADING_RE);
+    if (headingMatch && headingMatch[1]) {
+      inNonFlowSection = false;
+      const cleanTitle = cleanStr(headingMatch[1].replace(/[:：]+$/, '')).slice(0, 80);
+      currentStage = {
+        id: `stage_${extractedStages.length + 1}`,
+        title: cleanTitle || `Step ${extractedStages.length + 1}`,
+        goalParts: [],
+        spokenSample: '',
+        onYesNext: '',
+        onNoNext: ''
+      };
+      extractedStages.push(currentStage);
+      continue;
+    }
+
+    if (inNonFlowSection) continue;
+    if (line.includes('->') || line.includes('→') || line.includes('=>')) {
+      if (currentStage) {
+        if (/^[-*•]?\s*if\s*(?:ok|yes|haan|interested)/i.test(line)) {
+          currentStage.onYesNext = cleanStr(line.split(/->|→|=>/).slice(1).join(' '));
+        } else if (/^[-*•]?\s*if\s*(?:no|issue|busy|not)/i.test(line)) {
+          currentStage.onNoNext = cleanStr(line.split(/->|→|=>/).slice(1).join(' '));
+        }
+      }
+      continue;
+    }
+
+    if (currentStage) {
+      const cleanedBody = line.replace(/^[-*•]\s*/, '');
+      const agentMatch = cleanedBody.match(/^(?:agent|bot)\s*[:–—-]\s*(.+)$/i);
+      if (agentMatch && agentMatch[1]) {
+        if (!currentStage.spokenSample) {
+          currentStage.spokenSample = cleanStr(agentMatch[1]).slice(0, 220);
+        }
+        currentStage.goalParts.push(cleanStr(agentMatch[1]));
+      } else if (cleanedBody.length >= 6) {
+        currentStage.goalParts.push(cleanedBody);
+      }
+    }
+  }
+
+  let flowStages = [];
+  if (extractedStages.length > 0) {
+    flowStages = extractedStages.slice(0, 8).map((st, idx, arr) => {
+      const combinedGoal = cleanStr(st.goalParts.join(' ')).slice(0, 240);
+      return {
+        id: st.id,
+        title: st.title,
+        goal: combinedGoal || st.spokenSample || `Handle ${st.title} cleanly`,
+        condition: idx === 0 ? 'Follow opening smoothly' : 'Proceed based on caller response',
+        spokenSample: st.spokenSample || '',
+        onYesNext: st.onYesNext || (idx < arr.length - 1 ? `stage_${idx + 2}` : 'Close politely and save outcome'),
+        onNoNext: st.onNoNext || 'Acknowledge politely once, answer concern, or close warmly'
+      };
+    });
+  } else {
+    const fallbackFlowLines = (split.pastedFlowGoals || [])
+      .filter(l => !OPENING_PREFIX_RE.test(l) && !/^(?:strictly\s+sell|showroom\s+hours|facts?|timings?)\s*[:—-]/i.test(l));
+
+    flowStages = (fallbackFlowLines.length ? fallbackFlowLines.slice(0, 6) : [
+      'Greet the customer politely and confirm if it is a good time to talk.',
+      `Understand customer interest or requirement for ${dealer}.`,
+      'Answer questions accurately from Knowledge Base and invite next step (visit or callback).'
+    ]).map((goal, idx, arr) => ({
+      id: `stage_${idx + 1}`,
+      title: idx === 0 ? 'Greeting & Purpose' : (idx === arr.length - 1 ? 'Next Step & Close' : `Step ${idx + 1}`),
+      goal: cleanStr(goal).slice(0, 240),
+      condition: idx === 0 ? 'Start of call' : 'Follow naturally based on customer response',
+      onYesNext: idx < arr.length - 1 ? `stage_${idx + 2}` : 'Close politely and save outcome',
+      onNoNext: 'Acknowledge politely once, answer concern, or close warmly'
+    }));
+  }
 
   const fewShotTurns = [
-    {
-      stage: flowStages[0]?.title || 'Opening',
-      customerSays: 'हाँ बोलिए, क्या बात है?',
-      idealAgentReply: essentials.language === 'English'
-        ? `Thank you for your time. How may I assist you with ${dealer} today?`
-        : 'जी धन्यवाद, बस आपकी ज़रूरत समझने और सही जानकारी देने के लिए कॉल किया था। बताइए कैसे मदद करूँ?'
-    },
-    ...(split.objections || []).slice(0, 2).map(o => ({
+    ...(extractedStages[0]?.spokenSample
+      ? [{
+        stage: extractedStages[0].title || 'Opening Flow',
+        customerSays: 'हाँ बोलिए, क्या बात है?',
+        idealAgentReply: extractedStages[0].spokenSample
+      }]
+      : [{
+        stage: flowStages[0]?.title || 'Opening',
+        customerSays: 'हाँ बोलिए, क्या बात है?',
+        idealAgentReply: essentials.language === 'English'
+          ? `Thank you for your time. How may I assist you with ${dealer} today?`
+          : 'जी धन्यवाद, बस आपकी ज़रूरत समझने और सही जानकारी देने के लिए कॉल किया था। बताइए कैसे मदद करूँ?'
+      }]),
+    ...(split.pastedObjections || []).slice(0, 4).map(o => ({
       stage: 'Objection Handling',
       customerSays: o.trigger,
       idealAgentReply: o.response
@@ -999,7 +1086,7 @@ function buildDeterministicCompileFallback({ rawScript, essentials }) {
     openingLine,
     flowStages,
     fewShotTurns,
-    objections: split.objections || [],
+    objections: split.pastedObjections || [],
     factsAndPolicies: [],
     variables: [],
     deliverables: [],

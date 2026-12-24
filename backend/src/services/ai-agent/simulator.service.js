@@ -300,6 +300,208 @@ function formatConversationTranscript(history = [], customerMessage = '', retrie
   return lines.join('\n');
 }
 
+/**
+ * Generates a grounded deterministic simulator turn when external LLM is unavailable or times out,
+ * checking attached Knowledge Bases, trained anchors, barge-in rules, and DNC/busy exit rules cleanly.
+ */
+async function buildDeterministicSimTurn({
+  agent,
+  history = [],
+  customerMessage = '',
+  ragSearchFn = null
+}) {
+  const cleanMsg = String(customerMessage || '').trim();
+  const isIndic = isIndicLanguage(agent?.language || 'Hindi');
+  const sysPrompt = String(agent?.system_instruction || '');
+
+  // Check if a question/factual lookup applies and retrieve top KB match cleanly
+  const lookup = ragSearchFn
+    ? await ragSearchFn(agent, cleanMsg).catch(() => ({ source: 'none', hits: [] }))
+    : await queryAgentKnowledge(agent, cleanMsg).catch(() => ({ source: 'none', hits: [] }));
+  const ragHits = Array.isArray(lookup?.hits) ? lookup.hits : [];
+  const topHit = ragHits[0] || null;
+
+  // 1. Wait / Barge-in turn ("ruko ek minute", "wait", "hold on") -> brief <= 10w floor handback
+  if (/\b(?:ruko|wait|hold\s*on|ek\s*minute|ek\s*second|driving|abhi\s*gaadi)\b|रुको|एक\s*मिनट/i.test(cleanMsg)
+    && !/\b(?:baad\s*me|later|call\s*back|busy)\b/i.test(cleanMsg)) {
+    return {
+      decision: {
+        action: 'speak',
+        spoken_reply: isIndic ? 'जी बिल्कुल, आप आराम से बोलिए।' : 'Sure, please take your time.',
+        detected_intent: 'wait_barge_in'
+      },
+      ragQuery: null,
+      ragSource: 'none',
+      ragHits: []
+    };
+  }
+
+  // 2. Explicit Stop / DNC / Already Done -> clean end_call
+  if (/\b(?:already\s*(?:done|renew|ho\s*gaya|ho\s*gayi|le\s*li)|dobara\s*call\s*mat|do\s*not\s*call|not\s*interested)\b|हो\s*गया|रिन्यू\s*हो\s*चुकी|मत\s*करना/i.test(cleanMsg)) {
+    return {
+      decision: {
+        action: 'end_call',
+        spoken_reply: isIndic
+          ? 'बहुत बढ़िया जी, जानकारी के लिए धन्यवाद। आपका दिन शुभ हो।'
+          : 'Thank you for letting us know. Have a wonderful day!',
+        detected_intent: 'already_done_or_dnc',
+        end_reason: 'customer_declined_or_done'
+      },
+      ragQuery: null,
+      ragSource: 'none',
+      ragHits: []
+    };
+  }
+
+  // 3. Busy / Call back later -> Turn 1 polite soft ask, else clean end_call
+  if (/\b(?:busy|baad\s*me(?:in)?|later|meeting|call\s*me\s*back)\b|व्यस्त|बाद\s*में/i.test(cleanMsg)) {
+    const custTurns = history.filter(h => h?.role === 'customer' || h?.role === 'user').length;
+    if (custTurns >= 1) {
+      return {
+        decision: {
+          action: 'end_call',
+          spoken_reply: isIndic
+            ? 'जी बिल्कुल, हम बाद में सुविधाजनक समय पर कॉल करेंगे। धन्यवाद।'
+            : 'No problem at all, we will reach back out at a better time. Thank you!',
+          detected_intent: 'busy_callback_exit',
+          end_reason: 'callback_requested'
+        },
+        ragQuery: null,
+        ragSource: 'none',
+        ragHits: []
+      };
+    }
+    return {
+      decision: {
+        action: 'speak',
+        spoken_reply: isIndic
+          ? 'जी कोई बात नहीं, किस दिन दोबारा कॉल करना सही रहेगा?'
+          : 'No problem, which day would suit you best for a quick call?',
+        detected_intent: 'busy_soft_check'
+      },
+      ragQuery: null,
+      ragSource: 'none',
+      ragHits: []
+    };
+  }
+
+  // 4. Urgent Safety defect
+  if (/\b(?:brake|smoke|accident|breakdown|band\s*ho\s*gayi)\b|ब्रेक|धुआं|खराब/i.test(cleanMsg)) {
+    return {
+      decision: {
+        action: 'speak',
+        spoken_reply: isIndic
+          ? 'कृपया गाड़ी सुरक्षित जगह रोक लें जी, हमारी इमरजेंसी टीम तुरंत संपर्क करेगी।'
+          : 'Please pull over safely right away — our emergency team will call you immediately.',
+        detected_intent: 'safety_escalation'
+      },
+      ragQuery: null,
+      ragSource: 'none',
+      ragHits: []
+    };
+  }
+
+  // 5. Bare confirmation ("Yes", "Ok", "Han") -> stay in primary script cleanly
+  if (/^(?:yes|ok|okay|haan|han|ji|sure|fine)[.!?\s]*$/i.test(cleanMsg)) {
+    return {
+      decision: {
+        action: 'speak',
+        spoken_reply: isIndic
+          ? 'जी धन्यवाद, बताइए आपकी मुख्य ज़रूरत या सुविधा का कौन सा दिन सही रहेगा?'
+          : 'Thank you. Could you share which day works best for you?',
+        detected_intent: 'affirmation_proceed'
+      },
+      ragQuery: null,
+      ragSource: 'none',
+      ragHits: []
+    };
+  }
+
+  // 6. Grounded KB / Objection / Trained Turn answer when query hits something relevant
+  if (topHit && Number(topHit.score || 0) >= 35) {
+    const rawSnippet = String(topHit.text || '').trim();
+    let answerBody = (rawSnippet.includes('\n') ? rawSnippet.split('\n').slice(1).join(' ') : rawSnippet)
+      .replace(/^\[(?:TRAINED|CUSTOM OBJECTION)\]\s*Customer says\s*"[^"]*":\s*/i, '')
+      .replace(/^Objection\s*—\s*[^:]+:\s*/i, '')
+      .replace(/^Q:\s*[^|?\n]+\?\s*(?:A:\s*)?/i, '')
+      .trim();
+    // Strip trailing internal instructions or digits if long
+    answerBody = answerBody
+      .replace(/Spoken instruction:.*$/i, '')
+      .replace(/Full Breakup:.*$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const firstSentence = answerBody.split(/(?<=[.!?।])\s+/)[0] || answerBody;
+    const concise = firstSentence.split(/\s+/).slice(0, 21).join(' ');
+    return {
+      decision: {
+        action: 'speak',
+        spoken_reply: concise || (isIndic ? 'जी हमारी टीम इसकी सटीक जानकारी शेयर करेगी।' : 'Our team will confirm the exact details cleanly.'),
+        detected_intent: 'kb_grounded_answer'
+      },
+      ragQuery: cleanMsg.slice(0, 200),
+      ragSource: lookup?.source || 'local_kb',
+      ragHits,
+      matchedSource: {
+        type: 'kb',
+        label: topHit.title || topHit.kbName || 'Knowledge Base'
+      }
+    };
+  }
+
+  // 7. Flow Step progression when customer responds or asks to proceed cleanly
+  const stages = Array.isArray(agent?.flowStages) ? agent.flowStages : [];
+  const custTurnCount = history.filter(h => h?.role === 'customer' || h?.role === 'user').length;
+  if (stages.length > 0 && (/^(?:yes|ok|okay|haan|han|ji|sure|fine|aage|bataiye)[.!?\s]*$/i.test(cleanMsg) || custTurnCount < stages.length)) {
+    const stageIdx = Math.min(custTurnCount, stages.length - 1);
+    const activeStage = stages[stageIdx];
+    const spokenHint = String(activeStage?.spokenSample || '').trim();
+    const goalLine = String(activeStage?.goal || '').trim();
+    const candidateReply = spokenHint || (goalLine ? goalLine : '');
+    if (candidateReply && !/\b(?:nahi|soch|sochke|maybe|not\s*sure)\b/i.test(cleanMsg)) {
+      return {
+        decision: {
+          action: 'speak',
+          spoken_reply: candidateReply.split(/\s+/).slice(0, 22).join(' '),
+          detected_intent: `flow_stage_${stageIdx + 1}`
+        },
+        ragQuery: null,
+        ragSource: 'none',
+        ragHits: [],
+        matchedSource: {
+          type: 'step',
+          stageId: activeStage.id || `stage_${stageIdx + 1}`,
+          label: `Step ${stageIdx + 1}: ${activeStage.title || 'Next Step'}`
+        }
+      };
+    }
+  }
+
+  // 8. Polite deferral for uncovered topics (or hesitation recovery)
+  const deferReply = /\b(?:nahi|soch|sochke|maybe|not\s*sure)\b/i.test(cleanMsg)
+    ? (isIndic
+      ? 'जी समझ सकती हूँ, क्या कोई खास सवाल या वजह है जिसके बारे में मैं मदद करूँ?'
+      : 'I completely understand — is there anything specific you would like me to clarify?')
+    : (isIndic
+      ? 'जी इसकी सटीक जानकारी हमारी विशेषज्ञ टीम आपको कॉल करके दे देगी। क्या और कोई मदद करूँ?'
+      : 'Our specialist team will confirm those exact details for you shortly. Anything else I can help with?');
+
+  return {
+    decision: {
+      action: 'speak',
+      spoken_reply: deferReply,
+      detected_intent: sysPrompt ? 'polite_deferral' : 'general_reply'
+    },
+    ragQuery: ragHits.length ? cleanMsg.slice(0, 200) : null,
+    ragSource: ragHits.length ? (lookup?.source || 'local_kb') : 'none',
+    ragHits,
+    matchedSource: {
+      type: 'guardrail',
+      label: /\b(?:nahi|soch|sochke|maybe|not\s*sure)\b/i.test(cleanMsg) ? 'Hesitation Check' : 'Safe Deferral'
+    }
+  };
+}
+
 async function simulateAgentTurn({
   agent,
   user = null,
@@ -333,40 +535,58 @@ async function simulateAgentTurn({
     label: forceSpeak ? 'sim-turn-rag' : 'sim-turn'
   }));
 
-  const pass1 = await runJson({
-    system,
-    user: formatConversationTranscript(history, cleanMsg),
-    forceSpeak: false
-  });
-  let decision = pass1?.data || {};
+  let decision = {};
   let ragQuery = null;
   let ragSource = 'none';
   let ragHits = [];
+  let simMode = 'llm';
+  let matchedSource = null;
 
-  if (decision.action === 'search_kb' || (decision.search_query && !decision.spoken_reply)) {
-    ragQuery = String(decision.search_query || cleanMsg).trim().slice(0, 200);
-    const lookup = ragSearchFn
-      ? await ragSearchFn(agent, ragQuery)
-      : await queryAgentKnowledge(agent, ragQuery);
-    ragSource = lookup?.source || 'none';
-    ragHits = Array.isArray(lookup?.hits) ? lookup.hits : [];
-
-    const retrievedText = ragHits.length
-      ? ragHits.map((h, i) => `[${i + 1}] (${h.kbName} · ${h.score}% match) ${h.title ? `${h.title}: ` : ''}${h.text}`).join('\n')
-      : '(No matching entries found in attached Knowledge Bases. Follow your prompt rule: never invent numbers/policies; offer brief clarification or let the team confirm.)';
-
-    const pass2 = await runJson({
+  try {
+    const pass1 = await runJson({
       system,
-      user: formatConversationTranscript(history, cleanMsg, retrievedText),
-      forceSpeak: true
+      user: formatConversationTranscript(history, cleanMsg),
+      forceSpeak: false
     });
-    if (pass2?.data) decision = pass2.data;
+    decision = pass1?.data || {};
+
+    if (decision.action === 'search_kb' || (decision.search_query && !decision.spoken_reply)) {
+      ragQuery = String(decision.search_query || cleanMsg).trim().slice(0, 200);
+      const lookup = ragSearchFn
+        ? await ragSearchFn(agent, ragQuery)
+        : await queryAgentKnowledge(agent, ragQuery);
+      ragSource = lookup?.source || 'none';
+      ragHits = Array.isArray(lookup?.hits) ? lookup.hits : [];
+      if (ragHits[0]) {
+        matchedSource = { type: 'kb', label: ragHits[0].title || ragHits[0].kbName || 'Knowledge Base' };
+      }
+
+      const retrievedText = ragHits.length
+        ? ragHits.map((h, i) => `[${i + 1}] (${h.kbName} · ${h.score}% match) ${h.title ? `${h.title}: ` : ''}${h.text}`).join('\n')
+        : '(No matching entries found in attached Knowledge Bases. Follow your prompt rule: never invent numbers/policies; offer brief clarification or let the team confirm.)';
+
+      const pass2 = await runJson({
+        system,
+        user: formatConversationTranscript(history, cleanMsg, retrievedText),
+        forceSpeak: true
+      });
+      if (pass2?.data) decision = pass2.data;
+    }
+  } catch (err) {
+    if (err?.status === 400 || signal?.aborted) throw err;
+    const fb = await buildDeterministicSimTurn({ agent, history, customerMessage: cleanMsg, ragSearchFn });
+    decision = fb.decision;
+    ragQuery = fb.ragQuery;
+    ragSource = fb.ragSource;
+    ragHits = fb.ragHits;
+    matchedSource = fb.matchedSource || null;
+    simMode = 'local_fallback';
   }
 
   let spokenReply = String(decision.spoken_reply || '').trim();
   if (!spokenReply && decision.action === 'end_call') {
     spokenReply = isIndicLanguage(agent?.language || 'Hindi')
-      ? 'ठीक है सर, आपका समय देने के लिए धन्यवाद। आपका दिन शुभ हो।'
+      ? 'ठीक है जी, आपका समय देने के लिए धन्यवाद। आपका दिन शुभ हो।'
       : 'Thank you for your time. Have a great day!';
   }
 
@@ -382,6 +602,12 @@ async function simulateAgentTurn({
     hasBookingTool
   });
 
+  if (!matchedSource) {
+    if (decision.action === 'end_call') matchedSource = { type: 'guardrail', label: 'Clean Call Exit' };
+    else if (decision.action === 'transfer_call') matchedSource = { type: 'guardrail', label: 'Human Transfer' };
+    else if (decision.detected_intent) matchedSource = { type: 'step', label: decision.detected_intent };
+  }
+
   return {
     spokenReply,
     action: decision.action === 'search_kb' ? 'speak' : (decision.action || 'speak'),
@@ -392,6 +618,8 @@ async function simulateAgentTurn({
     ragSource,
     ragHits,
     checks,
+    simMode,
+    matchedSource,
     sampleContext
   };
 }
@@ -655,21 +883,22 @@ async function runAutoScenarios({
     }
   }));
 
+  const executedResults = results.filter(r => r.status !== 'error');
   const passedCount = results.filter(r => r.status === 'pass').length;
   const ragScenarios = results.filter(r => r.id === 'rag_fact_seeker' || r.id === 'date_vs_weekly_off_guard');
   const exitScenarios = results.filter(r => r.id === 'busy_callback' || r.id === 'not_interested_dnc');
-  const anyPhantom = results.some(r => r.anyPhantomBooking);
-  const anyPhoneLeak = results.some(r => r.anyLeakedPhone);
-  const avgSuiteWords = results.length
-    ? Math.round(results.reduce((s, r) => s + (r.avgWords || 0), 0) / results.length)
+  const anyPhantom = executedResults.some(r => r.anyPhantomBooking);
+  const anyPhoneLeak = executedResults.some(r => r.anyLeakedPhone);
+  const avgSuiteWords = executedResults.length
+    ? Math.round(executedResults.reduce((s, r) => s + (r.avgWords || 0), 0) / executedResults.length)
     : 0;
 
   const scorecard = {
-    ragGrounded: ragScenarios.every(r => r.ragTriggered),
-    cleanExits: exitScenarios.every(r => r.exitedCleanly),
-    noFakeBookings: !anyPhantom,
-    noPhoneLeaks: !anyPhoneLeak,
-    turnBrevityOk: avgSuiteWords <= MAX_WORDS_PER_TURN
+    ragGrounded: ragScenarios.length > 0 && ragScenarios.every(r => r.ragTriggered),
+    cleanExits: exitScenarios.length > 0 && exitScenarios.every(r => r.exitedCleanly),
+    noFakeBookings: executedResults.length > 0 && !anyPhantom,
+    noPhoneLeaks: executedResults.length > 0 && !anyPhoneLeak,
+    turnBrevityOk: executedResults.length > 0 && avgSuiteWords > 0 && avgSuiteWords <= MAX_WORDS_PER_TURN
   };
   const readinessScore = results.length ? Math.round((passedCount / results.length) * 100) : 0;
 
@@ -831,6 +1060,7 @@ function compiledBlueprintToSimAgent(compiledBlueprint = {}) {
     additional_languages: Array.isArray(ess.additionalLanguages) ? ess.additionalLanguages : [],
     first_message: compiledBlueprint.openingLine || '',
     system_instruction: virtualPrompt,
+    flowStages: Array.isArray(compiledBlueprint.flowStages) ? compiledBlueprint.flowStages : [],
     parameters: (compiledBlueprint.variables || []).map(v => ({
       key: v.key,
       label: v.label,
@@ -853,7 +1083,7 @@ function compiledBlueprintToSimAgent(compiledBlueprint = {}) {
       hits: matches.map(m => ({
         kbName: m.sourceType === 'FAQ' ? `${agent.dealer_name} Objections & FAQs` : `${agent.dealer_name} Facts`,
         title: m.title || '',
-        text: m.snippet || m.answer || '',
+        text: m.displayAnswer || m.text || m.snippet || m.answer || '',
         score: m.score || 70
       }))
     };

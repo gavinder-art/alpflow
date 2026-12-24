@@ -320,51 +320,71 @@ export default function ScriptAgentStudio() {
     setCompiled(prev => (prev ? { ...prev, openingLine: nextLine } : prev));
   };
 
+  const handleUpdateCompiled = (updater) => {
+    setCompiled(prev => {
+      if (!prev) return prev;
+      return typeof updater === 'function' ? updater(prev) : { ...prev, ...updater };
+    });
+  };
+
   const handleTeachUnsavedTurn = ({ customerUtterance, idealReply }) => {
     if (!compiled) return null;
     const cleanU = String(customerUtterance || '').trim();
     const cleanR = String(idealReply || '').trim();
     if (!cleanU || !cleanR) return null;
 
-    const nextTurns = [
-      ...(Array.isArray(compiled.fewShotTurns) ? compiled.fewShotTurns : []),
-      {
-        id: `trained_${Date.now().toString(36)}`,
-        stage: 'Chat Trained',
-        customerSays: cleanU,
-        idealAgentReply: cleanR,
-        hasDigitsHint: /[0-9०-९]/.test(cleanR)
-      }
-    ].slice(-8);
+    const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const targetNorm = norm(cleanU);
 
-    const nextObjections = [
-      { trigger: cleanU, response: cleanR, nextAction: 'Follow trained reply' },
-      ...(Array.isArray(compiled.objections) ? compiled.objections : [])
-    ];
+    // Upsert seamlessly into fewShotTurns without creating duplicate Q&A pairs
+    const existingTurns = Array.isArray(compiled.fewShotTurns) ? [...compiled.fewShotTurns] : [];
+    const tIdx = existingTurns.findIndex(t => norm(t?.customerSays) === targetNorm);
+    const updatedTurn = {
+      id: tIdx >= 0 ? existingTurns[tIdx].id : `trained_${Date.now().toString(36)}`,
+      stage: tIdx >= 0 ? (existingTurns[tIdx].stage || 'Trained Q&A') : 'Trained Q&A',
+      customerSays: cleanU,
+      idealAgentReply: cleanR,
+      hasDigitsHint: /[0-9०-९]/.test(cleanR)
+    };
+    if (tIdx >= 0) existingTurns[tIdx] = updatedTurn;
+    else existingTurns.unshift(updatedTurn);
+    const nextTurns = existingTurns.slice(0, 12);
 
-    const prevEntries = compiled?.objectionPlaybook?.entries || [];
+    const existingObj = Array.isArray(compiled.objections) ? [...compiled.objections] : [];
+    const oIdx = existingObj.findIndex(o => norm(o?.trigger) === targetNorm);
+    const updatedObj = { trigger: cleanU, response: cleanR, nextAction: 'Follow trained reply' };
+    if (oIdx >= 0) existingObj[oIdx] = updatedObj;
+    else existingObj.unshift(updatedObj);
+
+    const prevEntries = [...(compiled?.objectionPlaybook?.entries || [])];
+    const eIdx = prevEntries.findIndex(o => norm(o?.question || o?.trigger) === targetNorm);
     const trainedEntry = {
-      id: `trained_kb_${Date.now().toString(36)}`,
+      id: eIdx >= 0 ? prevEntries[eIdx].id : `trained_kb_${Date.now().toString(36)}`,
       source: 'custom_override',
       question: cleanU,
+      trigger: cleanU,
       answer: cleanR,
+      response: cleanR,
       chunkText: `[TRAINED] Customer says "${cleanU}": ${cleanR}`
     };
+    if (eIdx >= 0) prevEntries[eIdx] = { ...prevEntries[eIdx], ...trainedEntry };
+    else prevEntries.unshift(trainedEntry);
 
     const updatedCompiled = {
       ...compiled,
       fewShotTurns: nextTurns,
-      objections: nextObjections,
+      objections: existingObj,
       objectionPlaybook: {
         ...(compiled.objectionPlaybook || {}),
-        customCount: (compiled?.objectionPlaybook?.customCount || 0) + 1,
-        entries: [trainedEntry, ...prevEntries]
+        customCount: prevEntries.filter(o => o.source === 'custom_override').length,
+        autoSafetyCount: prevEntries.filter(o => o.source !== 'custom_override').length,
+        entries: prevEntries
       },
       stats: {
         ...(compiled.stats || {}),
         fewShotCount: nextTurns.length,
-        customObjectionsCount: nextObjections.length,
-        totalObjectionPairsCount: prevEntries.length + 1
+        customObjectionsCount: existingObj.length,
+        totalObjectionPairsCount: prevEntries.length
       }
     };
     setCompiled(updatedCompiled);
@@ -432,10 +452,10 @@ export default function ScriptAgentStudio() {
                 <h1 className="ss-title">
                   {isEditMode
                     ? `Edit Agent: ${editAgentTitle || essentials.agentName || 'Loading...'}`
-                    : 'Script-First Voice Agent Studio'}
+                    : 'Voice Agent Studio'}
                 </h1>
                 <p className="ss-subtitle">
-                  Paste your conversation flow &amp; objections — automatic RAG split, variables, deliverables &amp; voice guardrails.
+                  Paste your script &amp; objections — AI organizes your call steps, knowledge base, and test simulator cleanly.
                 </p>
               </div>
             </div>
@@ -443,7 +463,7 @@ export default function ScriptAgentStudio() {
 
           <div className="ss-header-badge">
             <span className="ss-live-chip">
-              <Sparkles size={13} /> Script-First Voice Engine
+              <Sparkles size={13} /> Smart Script Studio
             </span>
             <button
               type="button"
@@ -534,15 +554,17 @@ export default function ScriptAgentStudio() {
             className={`ss-ws-tab${workspaceTab === 'studio' ? ' is-active' : ''}`}
             onClick={() => setWorkspaceTab('studio')}
           >
-            <FileCode2 size={14} /> 1. Script &amp; Auto-RAG X-Ray
-            {compiled && <span className="ss-ws-badge">Compiled</span>}
+            <FileCode2 size={15} />
+            <span>1. Script &amp; Preview</span>
+            {compiled && <span className="ss-ws-badge">Ready</span>}
           </button>
           <button
             type="button"
             className={`ss-ws-tab${workspaceTab === 'trainer' ? ' is-active' : ''}`}
             onClick={() => setWorkspaceTab('trainer')}
           >
-            <MessageSquare size={14} /> 2. Test Chat &amp; Train
+            <MessageSquare size={15} />
+            <span>2. Test &amp; Train</span>
             <span className="ss-ws-badge is-soft">Simulator</span>
           </button>
         </div>
@@ -558,9 +580,10 @@ export default function ScriptAgentStudio() {
               }}
               onCompile={handleCompile}
               onChatRefine={handleChatRefine}
-              onLoadPreset={(metaPatch, filledScript) => {
+              onLoadPreset={(metaPatch) => {
                 updateEssentials(metaPatch);
-                handleCompile(filledScript);
+                setErrorMsg('');
+                setStatusNotice('Template loaded in script box — edit if needed, then click Compile Script.');
               }}
               knowledgeBases={knowledgeBases}
               onKnowledgeBasesChange={setKnowledgeBases}
@@ -574,6 +597,7 @@ export default function ScriptAgentStudio() {
             <CompiledXRayPane
               compiled={compiled}
               onUpdateOpeningLine={handleUpdateOpeningLine}
+              onUpdateCompiled={handleUpdateCompiled}
               onApplyGapChip={handleApplyGapChip}
               language={essentials.language}
               disabled={busy}
@@ -584,6 +608,8 @@ export default function ScriptAgentStudio() {
             compiled={compiled}
             deployedAgentId={builtResult?.agentId || (isEditMode ? routeState.fromAgentId : '')}
             onTeachUnsavedTurn={handleTeachUnsavedTurn}
+            onUpdateCompiled={handleUpdateCompiled}
+            onUpdateOpeningLine={handleUpdateOpeningLine}
             disabled={busy}
           />
         )}
@@ -598,11 +624,11 @@ export default function ScriptAgentStudio() {
                 <>
                   <CheckCircle2 size={15} className="ss-ok-icon" />
                   <span>
-                    Ready: <strong>{compiled.safetyAudit?.score || '12/12'} Guardrails</strong> · {compiled.stats?.stagesCount || 0} Stages · {compiled.stats?.totalObjectionPairsCount || 0} Objections
+                    Ready: <strong>{compiled.safetyAudit?.score || '12/12'} Quality Checks</strong> · {compiled.stats?.stagesCount || 0} Steps · {compiled.stats?.totalObjectionPairsCount || 0} Replies
                   </span>
                 </>
               ) : (
-                <span>Paste script above &amp; click Compile Script to inspect X-Ray before deploying.</span>
+                <span>Paste a script or choose a template above, then click <strong>Compile Script</strong> to preview.</span>
               )}
             </div>
             <div className="ss-footer-btns">
@@ -616,7 +642,7 @@ export default function ScriptAgentStudio() {
                 {submittingBuild || activeJobId ? <Loader2 size={15} className="ss-spin" /> : <Rocket size={15} />}
                 {submittingBuild || activeJobId
                   ? 'Deploying...'
-                  : (isEditMode ? 'Update Agent & Sync KB' : 'Build & Deploy Agent')}
+                  : (isEditMode ? 'Update & Save Agent' : 'Create & Deploy Agent')}
               </button>
             </div>
           </div>

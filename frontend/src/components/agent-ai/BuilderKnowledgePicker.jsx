@@ -1,20 +1,102 @@
 import { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
-import { BookOpen, FileText, Globe, HelpCircle, Loader2, Plus, Upload, X } from 'lucide-react';
+import * as XLSX from 'xlsx';
+import {
+  BookOpen,
+  FileSpreadsheet,
+  FileText,
+  FolderSearch,
+  Globe,
+  HelpCircle,
+  Loader2,
+  Plus,
+  Search,
+  Upload,
+  X
+} from 'lucide-react';
 import { getCsrfHeaders } from './api';
 
 const MAX_KBS = 5;
 
+function parseSpreadsheetFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read Excel/CSV file.'));
+    reader.onload = () => {
+      try {
+        const workbook = XLSX.read(reader.result, { type: 'array' });
+        const sections = [];
+        let totalRows = 0;
+
+        for (const sheetName of (workbook.SheetNames || []).slice(0, 5)) {
+          const sheet = workbook.Sheets[sheetName];
+          if (!sheet) continue;
+          const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' })
+            .map(row => row.map(cell => String(cell ?? '').replace(/\s+/g, ' ').trim()))
+            .filter(row => row.some(Boolean));
+          if (matrix.length < 2) continue;
+
+          // Locate actual header row (handles optional title rows above table)
+          let headerIdx = matrix.findIndex(r => r.filter(Boolean).length >= 2);
+          if (headerIdx < 0) headerIdx = 0;
+          const rawHeaders = matrix[headerIdx];
+          const seenTotals = new Map();
+          const headers = rawHeaders.map((h, i) => {
+            const label = h || `Column_${i + 1}`;
+            const count = (seenTotals.get(label.toLowerCase()) || 0) + 1;
+            seenTotals.set(label.toLowerCase(), count);
+            return count > 1 ? `${label} (${count})` : label;
+          });
+
+          const dataRows = matrix.slice(headerIdx + 1);
+          const formattedRows = [];
+          for (const row of dataRows) {
+            const pairs = [];
+            for (let c = 0; c < headers.length; c++) {
+              const val = row[c] || '';
+              if (!val) continue;
+              pairs.push(`${headers[c]}: ${val}`);
+            }
+            if (pairs.length) {
+              formattedRows.push(`- ${pairs.join(' | ')}`);
+            }
+          }
+          if (formattedRows.length) {
+            totalRows += formattedRows.length;
+            sections.push(`Sheet: ${sheetName}\n${formattedRows.join('\n')}`);
+          }
+        }
+
+        if (!sections.length || totalRows === 0) {
+          reject(new Error('No readable table rows were found in that spreadsheet.'));
+          return;
+        }
+        resolve({
+          text: sections.join('\n\n'),
+          rowCount: totalRows,
+          sheetCount: sections.length
+        });
+      } catch (e) {
+        reject(new Error(e?.message || 'Invalid Excel or CSV file.'));
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  });
+}
+
 export default function BuilderKnowledgePicker({ selected = [], onChange, disabled = false }) {
   const [library, setLibrary] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [showAdd, setShowAdd] = useState(false);
-  const [mode, setMode] = useState('pdf'); // 'pdf' | 'url' | 'faq' | 'text'
+  const [activePanel, setActivePanel] = useState(null); // null | 'existing' | 'add'
+  const [kbQuery, setKbQuery] = useState('');
+  const [mode, setMode] = useState('excel'); // 'excel' | 'pdf' | 'url' | 'faq' | 'text'
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [autoRefresh, setAutoRefresh] = useState('');
   const [text, setText] = useState('');
   const [pdfFile, setPdfFile] = useState(null);
+  const [excelFile, setExcelFile] = useState(null);
+  const [excelParsed, setExcelParsed] = useState(null);
   const [faqs, setFaqs] = useState([{ id: 1, question: '', answer: '' }]);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
@@ -75,8 +157,30 @@ export default function BuilderKnowledgePicker({ selected = [], onChange, disabl
     setAutoRefresh('');
     setText('');
     setPdfFile(null);
+    setExcelFile(null);
+    setExcelParsed(null);
     setFaqs([{ id: Date.now(), question: '', answer: '' }]);
     setErr('');
+  };
+
+  const handleExcelPick = async (file) => {
+    setErr('');
+    setExcelFile(file || null);
+    setExcelParsed(null);
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setErr('Spreadsheet file exceeds 10 MB limit.');
+      return;
+    }
+    try {
+      const parsed = await parseSpreadsheetFile(file);
+      setExcelParsed(parsed);
+      if (!name.trim()) {
+        setName(file.name.replace(/\.(xlsx|xls|csv)$/i, ''));
+      }
+    } catch (parseErr) {
+      setErr(parseErr.message || 'Could not parse spreadsheet.');
+    }
   };
 
   const handleAdd = async (e) => {
@@ -86,7 +190,17 @@ export default function BuilderKnowledgePicker({ selected = [], onChange, disabl
     try {
       let created = null;
       const csrfHeaders = getCsrfHeaders();
-      if (mode === 'pdf') {
+      if (mode === 'excel') {
+        if (!excelFile) throw new Error('Choose an Excel (.xlsx / .xls) or CSV file.');
+        const parsed = excelParsed || await parseSpreadsheetFile(excelFile);
+        const kbTitle = name.trim() || excelFile.name.replace(/\.(xlsx|xls|csv)$/i, '') || 'Excel Sheet Data';
+        const res = await axios.post('/api/knowledge-base/text', {
+          name: kbTitle,
+          source_type: 'text',
+          text: parsed.text
+        }, { withCredentials: true, headers: csrfHeaders });
+        created = res.data?.data?.knowledgeBase || res.data?.knowledgeBase;
+      } else if (mode === 'pdf') {
         if (!pdfFile) throw new Error('Choose a PDF file.');
         if (pdfFile.size > 10 * 1024 * 1024) throw new Error('PDF exceeds 10 MB limit.');
         const fd = new FormData();
@@ -137,7 +251,7 @@ export default function BuilderKnowledgePicker({ selected = [], onChange, disabl
         ]);
       }
       resetForm();
-      setShowAdd(false);
+      setActivePanel(null);
     } catch (error) {
       setErr(error.response?.data?.message || error.response?.data?.error || error.message || 'Could not add source');
     } finally {
@@ -145,81 +259,161 @@ export default function BuilderKnowledgePicker({ selected = [], onChange, disabl
     }
   };
 
-  return (
-    <div className="aib-q" style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid #e2e8f0' }}>
-      <div className="d-flex justify-content-between align-items-center gap-2 flex-wrap">
-        <label className="aib-q-label mb-0">
-          Knowledge Base files or website links (optional)
-        </label>
-        <button
-          type="button"
-          className="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1"
-          style={{ borderRadius: '8px', fontSize: '0.78rem', fontWeight: 600 }}
-          disabled={disabled || selected.length >= MAX_KBS}
-          onClick={() => { resetForm(); setShowAdd(v => !v); }}
-        >
-          <Plus size={13} /> Add PDF / Link / FAQ
-        </button>
-      </div>
-      <p className="aib-q-help">
-        Attach up to {MAX_KBS} sources (brochures, pricing PDFs, website pages, or FAQs). The AI searches them during live calls without bloating the script.
-      </p>
+  const filteredLibrary = library.filter(kb => {
+    if (!kbQuery.trim()) return true;
+    const q = kbQuery.trim().toLowerCase();
+    return String(kb.name || '').toLowerCase().includes(q)
+      || String(kb.source_type || '').toLowerCase().includes(q);
+  });
 
-      {!loading && library.length > 0 && (
-        <div className="aib-options" style={{ marginTop: 6 }}>
-          {library.map(kb => {
-            const isOn = selectedIds.has(kb.id);
-            const blocked = !isOn && selected.length >= MAX_KBS;
-            return (
-              <label key={kb.id} className={`aib-option${isOn ? ' aib-option-selected' : ''}${blocked ? ' aib-option-disabled' : ''}`}>
-                <input
-                  type="checkbox"
-                  checked={isOn}
-                  disabled={disabled || blocked}
-                  onChange={() => toggleKb(kb)}
-                />
-                <span>{kb.name}</span>
-                <span style={{ opacity: 0.72, fontSize: '0.74rem' }}>
-                  ({String(kb.source_type || 'text').toUpperCase()}{kb.status === 'processing' ? ' · indexing…' : ''})
-                </span>
-              </label>
-            );
-          })}
+  return (
+    <div className="ss-kb-picker">
+      <div className="ss-kb-head">
+        <div>
+          <div className="ss-kb-title">
+            Knowledge Sources <span className="ss-kb-count-pill">{selected.length}/{MAX_KBS}</span>
+          </div>
+          <p className="ss-kb-sub">
+            Attach Excel/CSV sheets, pricing PDFs, website links, or FAQs for this agent only.
+          </p>
+        </div>
+        <div className="ss-kb-actions">
+          <button
+            type="button"
+            className={`ss-kb-btn${activePanel === 'existing' ? ' is-active' : ''}`}
+            disabled={disabled || loading || library.length === 0}
+            title={library.length === 0 && !loading ? 'No existing Knowledge Bases found yet' : 'Browse existing Knowledge Bases'}
+            onClick={() => setActivePanel(prev => (prev === 'existing' ? null : 'existing'))}
+          >
+            <FolderSearch size={13} />
+            {loading ? 'Choose Existing (…)' : `Choose Existing (${library.length})`}
+          </button>
+          <button
+            type="button"
+            className={`ss-kb-btn is-accent${activePanel === 'add' ? ' is-active' : ''}`}
+            disabled={disabled || selected.length >= MAX_KBS}
+            onClick={() => {
+              resetForm();
+              setActivePanel(prev => (prev === 'add' ? null : 'add'));
+            }}
+          >
+            <Plus size={13} /> Add Excel / PDF / Link
+          </button>
+        </div>
+      </div>
+
+      {/* Empty placeholder when nothing attached yet */}
+      {selected.length === 0 && activePanel === null && (
+        <div className="ss-kb-empty">
+          No sources attached for this agent yet. Click <strong>Add Excel / PDF / Link</strong> to upload a sheet/file, or <strong>Choose Existing</strong> to pick one.
         </div>
       )}
 
+      {/* Selected / Attached KBs for THIS agent only */}
       {selected.length > 0 && (
-        <div className="d-flex flex-column gap-2 mt-2">
+        <div className="ss-kb-attached-list">
           {selected.map(item => {
             const live = libById.get(item.knowledge_base_id);
+            const kbName = live?.name || item.name || 'Knowledge Base';
+            const srcType = String(live?.source_type || item.source_type || 'text').toUpperCase();
             return (
-              <div key={item.knowledge_base_id} className="d-flex gap-2 align-items-center">
-                <span className="small fw-semibold text-dark" style={{ minWidth: 140 }}>
-                  {live?.name || item.name || 'Knowledge Base'}
-                </span>
+              <div key={item.knowledge_base_id} className="ss-kb-attached-item">
+                <div className="ss-kb-item-meta">
+                  <span className="ss-kb-type-tag">{srcType}</span>
+                  <span className="ss-kb-item-name" title={kbName}>{kbName}</span>
+                </div>
                 <input
-                  className="form-control form-control-sm"
-                  style={{ borderRadius: '8px', fontSize: '0.82rem' }}
+                  className="ss-kb-hint-input"
                   value={item.usage_hint || ''}
                   onChange={e => updateHint(item.knowledge_base_id, e.target.value)}
                   placeholder="Optional topic hint (e.g. Pricing & EMI plans)"
                   maxLength={300}
                   disabled={disabled}
                 />
+                <button
+                  type="button"
+                  className="ss-kb-remove-btn"
+                  disabled={disabled}
+                  title="Remove from this agent"
+                  onClick={() => onChange(selected.filter(s => s.knowledge_base_id !== item.knowledge_base_id))}
+                >
+                  <X size={13} />
+                </button>
               </div>
             );
           })}
         </div>
       )}
 
-      {showAdd && (
-        <div className="mt-3 p-3 border rounded-3 bg-light">
-          <div className="d-flex justify-content-between align-items-center mb-2">
-            <strong className="small text-dark">Add Knowledge Source</strong>
-            <button type="button" className="btn-close btn-sm" onClick={() => !saving && setShowAdd(false)} aria-label="Close" />
+      {/* On-demand Existing Library Picker (mutually exclusive with Add panel) */}
+      {activePanel === 'existing' && !loading && library.length > 0 && (
+        <div className="ss-kb-popover">
+          <div className="ss-kb-popover-top">
+            <div className="ss-kb-search-wrap">
+              <Search size={13} className="ss-kb-search-icon" />
+              <input
+                type="text"
+                className="ss-kb-search-input"
+                placeholder="Search existing Knowledge Bases..."
+                value={kbQuery}
+                onChange={e => setKbQuery(e.target.value)}
+              />
+            </div>
+            <button
+              type="button"
+              className="ss-kb-btn"
+              onClick={() => setActivePanel(null)}
+            >
+              Done
+            </button>
           </div>
-          <div className="d-grid gap-2 mb-3" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
+          <div className="ss-kb-library-scroll">
+            {filteredLibrary.map(kb => {
+              const isOn = selectedIds.has(kb.id);
+              const blocked = !isOn && selected.length >= MAX_KBS;
+              return (
+                <label
+                  key={kb.id}
+                  className={`ss-kb-lib-row${isOn ? ' is-selected' : ''}${blocked ? ' is-disabled' : ''}`}
+                >
+                  <span className="ss-kb-lib-left">
+                    <input
+                      type="checkbox"
+                      checked={isOn}
+                      disabled={disabled || blocked}
+                      onChange={() => toggleKb(kb)}
+                    />
+                    <span className="ss-kb-lib-name">{kb.name}</span>
+                  </span>
+                  <span className="ss-kb-type-tag">
+                    {String(kb.source_type || 'text').toUpperCase()}{kb.status === 'processing' ? ' · indexing…' : ''}
+                  </span>
+                </label>
+              );
+            })}
+            {filteredLibrary.length === 0 && (
+              <div className="ss-kb-empty">No matching Knowledge Bases found.</div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {activePanel === 'add' && (
+        <div className="ss-kb-form-card">
+          <div className="ss-kb-form-head">
+            <strong>Add Knowledge Source</strong>
+            <button
+              type="button"
+              className="ss-kb-icon-close"
+              onClick={() => !saving && setActivePanel(null)}
+              aria-label="Close"
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <div className="ss-kb-mode-tabs">
             {[
+              { id: 'excel', label: 'Excel / CSV', icon: FileSpreadsheet },
               { id: 'pdf', label: 'PDF', icon: Upload },
               { id: 'url', label: 'Website', icon: Globe },
               { id: 'faq', label: 'FAQs', icon: HelpCircle },
@@ -230,30 +424,77 @@ export default function BuilderKnowledgePicker({ selected = [], onChange, disabl
                 <button
                   key={m.id}
                   type="button"
-                  className={`btn btn-sm d-inline-flex align-items-center justify-content-center gap-1 ${mode === m.id ? 'btn-primary' : 'btn-outline-secondary'}`}
+                  className={`ss-kb-mode-tab${mode === m.id ? ' is-active' : ''}`}
                   onClick={() => { setMode(m.id); setErr(''); }}
                 >
-                  <Icon size={12} /> {m.label}
+                  <Icon size={13} /> <span>{m.label}</span>
                 </button>
               );
             })}
           </div>
 
-          <form onSubmit={handleAdd} className="d-flex flex-column gap-2">
+          <form onSubmit={handleAdd} className="ss-kb-form-fields">
             <input
-              className="form-control form-control-sm"
+              className="ss-kb-input"
               value={name}
               onChange={e => setName(e.target.value)}
-              placeholder={mode === 'url' || mode === 'pdf' ? 'Name (optional — defaults to filename/domain)' : 'Source name (e.g. Pricing & Timings)'}
+              placeholder={mode === 'excel' || mode === 'url' || mode === 'pdf' ? 'Name (optional — defaults to filename or domain)' : 'Source name (e.g. Pricing & Timings)'}
               maxLength={180}
             />
+            {mode === 'excel' && (
+              <>
+                <label className={`ss-kb-dropzone${excelFile ? ' has-file' : ''}`}>
+                  <input
+                    type="file"
+                    accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
+                    className="ss-kb-file-hidden"
+                    onChange={e => handleExcelPick(e.target.files?.[0] || null)}
+                  />
+                  <FileSpreadsheet size={18} className="ss-kb-drop-icon" />
+                  <div className="ss-kb-drop-copy">
+                    <strong>{excelFile ? excelFile.name : 'Click to upload Excel or CSV file'}</strong>
+                    <small>
+                      {excelParsed
+                        ? `Parsed ${excelParsed.rowCount} rows across ${excelParsed.sheetCount} sheet${excelParsed.sheetCount > 1 ? 's' : ''} — ready to index`
+                        : 'Supports .xlsx, .xls, and .csv up to 10 MB'}
+                    </small>
+                  </div>
+                </label>
+              </>
+            )}
             {mode === 'pdf' && (
-              <input type="file" accept="application/pdf,.pdf" className="form-control form-control-sm" onChange={e => setPdfFile(e.target.files?.[0] || null)} />
+              <label className={`ss-kb-dropzone${pdfFile ? ' has-file' : ''}`}>
+                <input
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  className="ss-kb-file-hidden"
+                  onChange={e => setPdfFile(e.target.files?.[0] || null)}
+                />
+                <Upload size={18} className="ss-kb-drop-icon" />
+                <div className="ss-kb-drop-copy">
+                  <strong>{pdfFile ? pdfFile.name : 'Click to upload PDF brochure or price list'}</strong>
+                  <small>
+                    {pdfFile
+                      ? `${Math.max(1, Math.round(pdfFile.size / 1024))} KB PDF selected`
+                      : 'Supports .pdf files up to 10 MB'}
+                  </small>
+                </div>
+              </label>
             )}
             {mode === 'url' && (
               <>
-                <input className="form-control form-control-sm" type="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://example.com/pricing" />
-                <select className="form-select form-select-sm" value={autoRefresh} onChange={e => setAutoRefresh(e.target.value)}>
+                <input
+                  className="ss-kb-input"
+                  type="url"
+                  value={url}
+                  onChange={e => setUrl(e.target.value)}
+                  placeholder="https://example.com/pricing"
+                />
+                <select
+                  className="ss-kb-input"
+                  value={autoRefresh}
+                  onChange={e => setAutoRefresh(e.target.value)}
+                >
                   <option value="">Manual sync only</option>
                   <option value="24">Auto-refresh daily</option>
                   <option value="168">Auto-refresh weekly</option>
@@ -261,27 +502,27 @@ export default function BuilderKnowledgePicker({ selected = [], onChange, disabl
               </>
             )}
             {mode === 'faq' && (
-              <div className="d-flex flex-column gap-2">
+              <div className="ss-kb-faq-stack">
                 {faqs.map((f, idx) => (
-                  <div key={f.id} className="d-flex flex-column gap-1">
+                  <div key={f.id} className="ss-kb-faq-pair">
                     <input
-                      className="form-control form-control-sm"
+                      className="ss-kb-input"
                       value={f.question}
                       onChange={e => setFaqs(list => list.map(x => x.id === f.id ? { ...x, question: e.target.value } : x))}
                       placeholder={`Question #${idx + 1}`}
                     />
                     <textarea
-                      className="form-control form-control-sm"
+                      className="ss-kb-textarea"
                       rows={2}
                       value={f.answer}
                       onChange={e => setFaqs(list => list.map(x => x.id === f.id ? { ...x, answer: e.target.value } : x))}
-                      placeholder="Answer..."
+                      placeholder="Ideal answer..."
                     />
                   </div>
                 ))}
                 <button
                   type="button"
-                  className="btn btn-sm btn-link text-start p-0 text-decoration-none"
+                  className="ss-kb-add-faq-link"
                   onClick={() => setFaqs(l => [...l, { id: Date.now(), question: '', answer: '' }])}
                 >
                   <Plus size={12} /> Add another FAQ
@@ -289,15 +530,32 @@ export default function BuilderKnowledgePicker({ selected = [], onChange, disabl
               </div>
             )}
             {mode === 'text' && (
-              <textarea className="form-control form-control-sm" rows={4} value={text} onChange={e => setText(e.target.value)} placeholder="Paste product details, policies, or notes..." />
+              <textarea
+                className="ss-kb-textarea"
+                rows={4}
+                value={text}
+                onChange={e => setText(e.target.value)}
+                placeholder="Paste product details, policies, or notes..."
+              />
             )}
 
-            {err && <div className="aib-q-error">{err}</div>}
-            <div className="d-flex justify-content-end gap-2 mt-1">
-              <button type="button" className="btn btn-sm btn-light" onClick={() => setShowAdd(false)} disabled={saving}>Cancel</button>
-              <button type="submit" className="btn btn-sm btn-primary d-inline-flex align-items-center gap-1" disabled={saving}>
-                {saving ? <Loader2 size={13} /> : <BookOpen size={13} />}
-                {saving ? 'Adding…' : 'Save & Attach'}
+            {err && <div className="ss-kb-err">{err}</div>}
+            <div className="ss-kb-form-actions">
+              <button
+                type="button"
+                className="ss-kb-btn"
+                onClick={() => setActivePanel(null)}
+                disabled={saving}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="ss-kb-btn is-primary"
+                disabled={saving}
+              >
+                {saving ? <Loader2 size={13} className="ss-spin" /> : <BookOpen size={13} />}
+                {saving ? 'Saving…' : 'Save & Attach'}
               </button>
             </div>
           </form>

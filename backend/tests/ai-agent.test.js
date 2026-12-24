@@ -1819,7 +1819,12 @@ test('Script Compiler Resilience: disables thinking, compacts huge TSV rows for 
       'Opening: नमस्ते {{customer_name}} जी, मैं साहिल होंडा से राधिका बोल रही हूँ। क्या अभी बात हो सकती है?',
       'Strictly sell only: ACTIVA STD-OBD2B, QC1',
       'Showroom Hours: Mon-Sat 10 AM to 7 PM, Sunday closed.',
-      'Stage 1: Confirm customer interest and showroom visit timing.',
+      'Stage 1 — Check Interest:',
+      'Agent: आपकी पसंद कौन सा मॉडल है जी?',
+      '- If ok -> Stage 2',
+      'Stage 2 — Showroom Visit:',
+      'Agent: किस दिन विज़िट करेंगे?',
+      'Objections:',
       'Objection: Accessories nahi chahiye -> सर, बिना एक्सेसरीज़ के बेस ऑन-रोड रेट भी मिल जाएगा।',
       bigTable
     ].join('\n'),
@@ -1835,7 +1840,47 @@ test('Script Compiler Resilience: disables thinking, compacts huge TSV rows for 
   assert.match(fallbackCompiled.openingLine, /साहिल होंडा से राधिका/);
   assert.equal(fallbackCompiled.stats.priceModelsCount, 12);
   assert.equal(fallbackCompiled.inventoryConfig.strictOnlyListed, true);
-  assert.ok(fallbackCompiled.flowStages.length >= 1);
+  assert.equal(fallbackCompiled.flowStages.length, 2);
+  assert.equal(fallbackCompiled.flowStages[0].title, 'Check Interest');
+  assert.equal(fallbackCompiled.flowStages[1].title, 'Showroom Visit');
+  assert.match(fallbackCompiled.flowStages[0].spokenSample, /पसंद कौन सा मॉडल/);
   assert.ok(fallbackCompiled.objections.some(o => /Accessories nahi chahiye/i.test(o.trigger)));
   assert.ok(fallbackCompiled.factsAndPolicies.some(f => /Showroom Hours/i.test(f.topic)));
+
+  const { simulateCompiledTurn, runCompiledStressSuite } = require('../src/services/ai-agent/simulator.service');
+  const failingLlm = async () => {
+    throw new Error('SARVAM_API_KEY is not configured in backend environment variables.');
+  };
+
+  const simTurn = await simulateCompiledTurn({
+    compiledBlueprint: fallbackCompiled,
+    customerMessage: 'Accessories nahi chahiye',
+    llmJsonFn: failingLlm
+  });
+  assert.equal(simTurn.simMode, 'local_fallback');
+  assert.equal(simTurn.ragUsed, true);
+  assert.equal(simTurn.matchedSource?.type, 'kb');
+  assert.match(simTurn.spokenReply, /बेस ऑन-रोड/);
+
+  const customStepBlueprint = {
+    ...fallbackCompiled,
+    flowStages: [
+      { id: 'step_custom', title: 'Pitch Offer', goal: 'Share seasonal discount', spokenSample: 'हमारे शोरूम में त्योहार ऑफर चल रहा है जी, किस दिन आ पाएंगे?' }
+    ]
+  };
+  const stepTurn = await simulateCompiledTurn({
+    compiledBlueprint: customStepBlueprint,
+    customerMessage: 'Yes, bataiye',
+    llmJsonFn: failingLlm
+  });
+  assert.equal(stepTurn.matchedSource?.type, 'step');
+  assert.match(stepTurn.spokenReply, /त्योहार ऑफर/);
+
+  const suiteOut = await runCompiledStressSuite({
+    compiledBlueprint: fallbackCompiled,
+    llmJsonFn: failingLlm
+  });
+  assert.ok(suiteOut.totalScenarios >= 7);
+  assert.ok(suiteOut.readinessScore > 0);
+  assert.equal(suiteOut.scenarios.some(s => s.status === 'error'), false);
 });
