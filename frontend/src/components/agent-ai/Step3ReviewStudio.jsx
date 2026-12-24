@@ -472,7 +472,7 @@ export default function Step3ReviewStudio({
             <div>
               <h2 className="aib-section-title">Main Knowledge Base &amp; RAG Inspector</h2>
               <p className="aib-section-desc">
-                Edit split text sections or FAQs below before syncing to Vistara RAG.
+                Edit split text sections or FAQs below before syncing to Knowledge Base RAG.
               </p>
             </div>
           </div>

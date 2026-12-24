@@ -6,7 +6,6 @@
 - Campaign Management
 - Contact Upload
 - In-process Async Queue Processing
-- Vistara AI Voice Agent Integration
 - Webhook Processing
 - Reporting APIs
 - React Frontend

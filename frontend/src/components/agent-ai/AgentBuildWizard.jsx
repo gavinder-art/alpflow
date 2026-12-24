@@ -61,7 +61,7 @@ const BUILD_STAGES = [
   { id: 'writing', label: 'Writing compact conversational voice script' },
   { id: 'checking', label: 'Checking spoken-form, no-price & RAG tool rules' },
   { id: 'saving', label: 'Syncing Knowledge Base & creating your agent' },
-  { id: 'verifying_rag', label: 'Verifying live Vistara RAG retrieval' }
+  { id: 'verifying_rag', label: 'Verifying live Knowledge Base retrieval' }
 ];
 
 const stageIndex = (stage) => {

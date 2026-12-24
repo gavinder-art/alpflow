@@ -55,7 +55,7 @@ const BUILD_STAGE_LABELS = {
   rewriting: 'Refining voice cadence...',
   tightening: 'Tightening prompt length...',
   checking: 'Running 12-point telephony guardrail check...',
-  saving: 'Deploying agent & syncing Vistara...',
+  saving: 'Deploying agent & syncing voice provider...',
   verifying_rag: 'Verifying live Knowledge Base retrieval...'
 };
 

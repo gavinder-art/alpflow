@@ -568,7 +568,7 @@ export default function AgentCallTransferSection({ agentForm, setAgentForm }) {
             <> (e.g. <code className="px-1 bg-white border rounded text-dark">Sales</code>)</>
           )}
           . Example: <em>&ldquo;Transfer to Sales if the caller asks for pricing or wants to speak with a human.&rdquo;</em> Click{' '}
-          <strong>Save</strong> to sync these numbers with Vistara AI.
+          <strong>Save</strong> to sync these transfer numbers with your voice agent.
         </div>
       </div>
     </div>

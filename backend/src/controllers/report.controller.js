@@ -1401,7 +1401,7 @@ const syncCallWithProvider = async (req, res) => {
     const authoritative = await vistaraService.getCall(callId);
     
     if (!authoritative) {
-      return Responder.error(res, 'No response received from Vistara AI.');
+      return Responder.error(res, 'No response received from voice provider.');
     }
 
     const vData = authoritative.data || authoritative;
@@ -1475,7 +1475,7 @@ const syncCallWithProvider = async (req, res) => {
     });
   } catch (error) {
     console.error('Error syncing call with Vistara AI:', error.message);
-    return Responder.error(res, `Failed to sync call with Vistara AI: ${error.message}`);
+    return Responder.error(res, `Failed to sync call with voice provider: ${error.message}`);
   }
 };
 
